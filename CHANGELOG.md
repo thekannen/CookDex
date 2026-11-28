@@ -4,9 +4,28 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
-### Changed
+## [2026.11.4] - 2026-11-28
+
+The stable release of everything in the 2026.11.4 betas: published as `latest` and `v2026.11.4`. Coming from 2026.11.3, it brings:
+
+- **Discover, checked against each site's terms.** The suggested sources are refreshed: 125 sites across nine cuisine groups, each checked against its terms of use, with the ones that ban automated access taken off. A banner offers the new suggestions and lists your sources that are no longer suggested. Nothing changes until you choose. (#209)
+- **Discover asks an owner to accept its responsible-use terms.** A banner on every page links to them until an owner does. The acceptance is tied to the exact wording and can't be edited by hand.
+- **Adding sources works on more sites, and says why it failed.** Sources that point at one section of a site, like a recipes section, stay in that section. (#209)
+- **Leave as is.** Recipes a cleanup flags but can't act on, like a page Mealie won't delete or a name that would match another recipe, can be left alone so they stop coming back after every scan.
+- **Runs that need attention say so.** A run that finished but didn't fully succeed shows "Needs attention" with the reason, and one that logged errors shows as failed. (#218)
+- **Tag & Categorize accepts an AI answer about a single recipe.** Thanks to Gen-X-Jim for the report and fix. (#218)
+- **The AI helper works with Gemini, OpenRouter and other OpenAI-compatible services,** picked from a list. (#222)
+- **Cleanups keep recipes safe:** a recipe Mealie refuses to delete is skipped instead of failing the job, and a delete that times out keeps its copy in Recently deleted.
+- **A redrawn CookDex logo** and an app that follows the brand style guide.
+
+**Before you upgrade:** scheduled Discover runs, and automations with a Discover step, are skipped until an owner accepts the terms on the Discover page.
+
+The beta notes below have the details. Before release, the betas went through a four-part review (security, data integrity, correctness and tests), and the release candidate was tested against a 12,194-recipe Mealie library, with the library scan, cleanup and Discover run as previews and then live.
+
+### Changed since 2026.11.4-beta.5
 - **Every page says when Discover has terms to accept** — Until an owner accepts Discover's responsible-use terms, a banner on every other page links to them. Owners see "Review the terms"; editors see that an owner has to accept them.
 - **The terms acceptance can't be edited by hand** — Accepting records a fingerprint of the exact wording shown and is signed with CookDex's master key. If the wording changes, or the saved acceptance is changed by hand, an owner has to accept again. An acceptance from an earlier beta needs accepting once more.
+- **Small fixes from testing** — On a narrow screen a run's details keep the title readable, a review that "Leave as is" has emptied closes itself, and the warning for one unclassified recipe reads correctly.
 
 ## [2026.11.4-beta.5] - 2026-11-28
 

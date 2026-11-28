@@ -101,3 +101,8 @@
 .scan-progress-top { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
 .discover-running { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
 .run-log-readable { max-height: 420px; overflow: auto; }
+
+/* On a narrow screen the buttons move under the title instead of squeezing it. */
+.run-sheet .review-sheet-head { flex-wrap: wrap; }
+.run-sheet .review-sheet-head > div:first-child { flex: 1 1 14rem; min-width: 0; }
+.run-sheet .run-sheet-head-side { margin-left: auto; }

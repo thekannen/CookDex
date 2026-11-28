@@ -5,7 +5,6 @@
 
 # Local-only files
 docs/superpowers/
-marketing/
 compose.dev.yml
 scripts/migrate_mealie_to_tandoor.py
 
@@ -53,7 +52,8 @@ reports/
 *.log
 qa-*.png
 data/
-state.db
+*.db
+*.sqlite
 
 # Local config workspace history
 configs/.history/
@@ -65,12 +65,8 @@ configs/.drafts/
 .DS_Store
 Thumbs.db
 
-# Local issue tracking state
-.beads/
-
 # CI/agent worktrees
 .ci-fix-worktree/
-%KEYDIR%/
 cookdex.code-workspace
 
 # Temp roots left by the web tests when a browser test fails

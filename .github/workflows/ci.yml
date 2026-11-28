@@ -75,7 +75,16 @@ jobs:
       - name: Run direct-database tests
         env:
           COOKDEX_TEST_PG_URL: postgresql://mealie:test@localhost:5432/mealie
-        run: python -m pytest tests/test_db_integration.py -rs
+        run: python -m pytest tests/test_db_integration.py -rs --junitxml="$RUNNER_TEMP/db-tests.xml"
+
+      # The PostgreSQL tests skip themselves when COOKDEX_TEST_PG_URL is
+      # missing, so a renamed variable would otherwise pass here unnoticed.
+      - name: Fail if any test was skipped
+        run: |
+          grep -q 'skipped="0"' "$RUNNER_TEMP/db-tests.xml" || {
+            echo "::error::Database tests were skipped (listed above); every one must run in this job."
+            exit 1
+          }
 
   lint:
     name: Lint and security scan
@@ -90,10 +99,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      # The db extra is here so pip-audit sees what the image ships.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e ".[dev,db]"
 
       - name: Ruff
         run: python -m ruff check src tests
@@ -102,6 +112,22 @@ jobs:
       # false positives, so this fails only on newly introduced ones.
       - name: Bandit
         run: python -m bandit -r src -ll -b .bandit-baseline.json
+
+      # PYSEC-2026-2858 (paramiko allows SHA-1 with RSA keys) is fixed only in
+      # paramiko 5, and paramiko<4 is held for sshtunnel, which Direct DB's SSH
+      # tunnel uses. Low risk: the setup script generates ed25519 keys. Drop the
+      # ignore once the cap in pyproject.toml is lifted.
+      - name: Python dependency advisories
+        run: python -m pip_audit --skip-editable --ignore-vuln PYSEC-2026-2858
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Reads the lockfile, so nothing needs installing first.
+      - name: Web dependency advisories
+        run: npm --prefix web audit --audit-level=high
 
   package:
     name: Packaging smoke test

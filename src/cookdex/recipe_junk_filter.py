@@ -49,7 +49,7 @@ DEFAULT_REPORT = "reports/recipe_junk_filter_report.json"
 DEFAULT_WORKERS = 8
 # Bump when what _inspect records or how it decides changes, so old cached
 # checks are thrown away.
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 STRENGTHS = ("cautious", "balanced", "strong")
 DEFAULT_STRENGTH = "cautious"
 CACHE_NAME = "junk_scan_cache.json"
@@ -65,8 +65,9 @@ _LISTICLE_RE = re.compile(
     r"\b(top|best)\b\s+\d+\b.*\b(recipes?|meals?|dishes?|desserts?|breakfasts?|lunches?|dinners?"
     r"|snacks?|drinks?|wines?|cocktails?|foods?|appetizers?|sides?|soups?|salads?)\b"
     # Starts with 2-3 digit number + food-plural or "ways to" → "32 Wines...", "21 Ways to..."
-    r"|^\s*\d{2,3}\b.*\b(recipes?|meals?|dishes?|wines?|cocktails?|foods?|appetizers?"
-    r"|ways\s+to|entrees?|dips?)\b",
+    r"|^\s*\d{2,3}\b.*\b(recipes|meals|dishes|wines|cocktails|foods|appetizers"
+    # Plurals only here: "12 Layer Dip" is one dish, "15 Dips" a roundup.
+    r"|ways\s+to|entrees|dips)\b",
     re.IGNORECASE,
 )
 
@@ -88,6 +89,13 @@ _HIGH_RISK_KEYWORDS = frozenset({
     "just launched", "just released",
     "is sabotaging", "start with these",
 })
+
+# Whole words only, with a hyphen or apostrophe counting as part of a word:
+# "Bishop's Bread" has no "shop", "Store-Bought Pesto" no "store",
+# "Diyarbakir Kebab" no "diy".
+_HIGH_RISK_RE = re.compile(
+    r"(?<![\w'-])(?:" + "|".join(sorted(map(re.escape, _HIGH_RISK_KEYWORDS), key=len, reverse=True)) + r")(?![\w'-])"
+)
 
 _UTILITY_SLUGS = frozenset({
     "privacy-policy", "contact", "about-us", "about", "login",
@@ -145,13 +153,14 @@ def _classify_name(name: str, slug: str) -> tuple[str | None, str]:
         return "digest", "Digest / weekly post"
 
     # 4. High-risk keywords
-    for kw in _HIGH_RISK_KEYWORDS:
-        if kw in name_lower:
-            return "keyword", f"High-risk keyword: '{kw}'"
+    keyword = _HIGH_RISK_RE.search(name_lower)
+    if keyword:
+        return "keyword", f"High-risk keyword: '{keyword.group()}'"
 
-    # 5. Utility pages
-    for util in _UTILITY_SLUGS:
-        if util in slug_lower:
+    # 5. Utility pages, by whole slug parts ("chicken-a-la-carte" isn't "cart")
+    padded_slug = f"-{slug_lower}-"
+    for util in sorted(_UTILITY_SLUGS):
+        if f"-{util}-" in padded_slug:
             return "utility", f"Utility page slug: '{util}'"
 
     return None, ""
@@ -240,7 +249,8 @@ def _classify_bad_scrape(recipe: dict[str, Any]) -> tuple[str | None, str]:
 # Content: does this read like a recipe, or like a page about something else?
 # ---------------------------------------------------------------------------
 
-_WORD_RE = re.compile(r"[a-z][a-z']*")
+# Letters in any script, so a recipe in Turkish or Greek has words too.
+_WORD_RE = re.compile(r"[^\W\d_][^\W\d_']*")
 
 _FRACTIONS = "½¼¾⅓⅔⅛⅜⅝⅞"
 _UNITS = (
@@ -291,6 +301,10 @@ vermouth soda juice tea coffee espresso ice mayonnaise mayo mustard ketchup soy 
 powder gelatin marshmallow jam jelly pretzel candy sprinkle tofu tempeh quinoa couscous barley bulgur farro seed
 sesame beet radish fennel artichoke asparagus eggplant okra herb spice zest seasoning dressing vinaigrette
 """.split())
+
+# Words common in any English text and rare in other languages, to tell an
+# English page from one the English cooking words can't read.
+_ENGLISH_WORDS = frozenset({"the", "and", "of", "with", "until", "for", "you", "your", "this", "is", "it", "to", "or", "from"})
 
 _FIRST_PERSON = frozenset({"i", "i'm", "i've", "i'd", "i'll", "me", "my", "mine", "we", "we're", "we've", "we'd", "us", "our", "ours"})
 
@@ -418,6 +432,7 @@ def _content_facts(recipe: dict[str, Any]) -> dict[str, Any]:
         "leading_verbs": leading,
         "time_or_yield": _has_time_or_yield(recipe),
         "first_person": sum(1 for w in body_words if w in _FIRST_PERSON),
+        "english_words": sum(1 for w in body_words if w in _ENGLISH_WORDS),
         "body_words": len(body_words),
         "travel_terms": sorted({w for w in body_words if w in _TRAVEL_TERMS}),
         "page_phrases": sorted({p for p in _PAGE_PHRASES if p in body}),
@@ -456,6 +471,11 @@ def _protected(facts: dict[str, Any]) -> bool:
     if _structure(facts) >= 4:
         return True
     return (facts["measured"] > 0 and facts["cooking_terms"] >= 2) or (_ingredient_list(facts) and facts["cooking_terms"] >= 2)
+
+
+def _reads_english(facts: dict[str, Any]) -> bool:
+    """Whether common English words make up a fair share of the text."""
+    return facts.get("english_words", 0) >= 0.05 * facts["body_words"]
 
 
 def _no_recipe(facts: dict[str, Any]) -> bool:
@@ -513,7 +533,14 @@ def _auto_delete(strength: str, *, content_code: str | None, name_code: str | No
     if content_code == "no_recipe":
         # Only the prose itself to go on, so Balanced wants no cooking words at
         # all, and a list of foods (a lazy recipe, perhaps) is always reviewed.
+        # Two or more ingredient lines may be a recipe in a language the
+        # cooking words don't cover: reviewed, never deleted on prose alone.
         if _ingredient_list(facts):
+            return False
+        # Two or more ingredient lines may be a recipe in a language the
+        # cooking words don't cover: Balanced always sends those to review,
+        # Strong whenever the text doesn't read as English.
+        if facts["ingredient_lines"] >= 2 and (strength == "balanced" or not _reads_english(facts)):
             return False
         return facts["cooking_terms"] == 0 or strength == "strong"
     if content_code:
@@ -536,7 +563,9 @@ def _inspect(full: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": str(full.get("name") or "").strip(),
         "has_ingredients": any(
-            isinstance(ing, dict) and any(ing.get(k) for k in ("note", "originalText", "food", "referencedRecipe"))
+            isinstance(ing, dict) and any(
+                ing.get(k) for k in ("note", "originalText", "display", "food", "unit", "quantity", "referencedRecipe")
+            )
             or isinstance(ing, str) and ing.strip()
             for ing in ingredients
         ),

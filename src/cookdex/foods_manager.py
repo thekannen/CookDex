@@ -54,35 +54,6 @@ class FoodsCleanupManager(MergeCheckpointMixin):
         self.allow_fuzzy = allow_fuzzy
         self.checkpoint_path = self.checkpoint_dir / "foods_cleanup_checkpoint.json"
 
-    def build_food_usage(self, recipes: list[dict[str, Any]]) -> dict[str, int]:
-        usage: dict[str, int] = {}
-        for recipe in recipes:
-            recipe_ingredients = recipe.get("recipeIngredient")
-            if isinstance(recipe_ingredients, list):
-                for item in recipe_ingredients:
-                    if not isinstance(item, dict):
-                        continue
-                    food = item.get("food")
-                    if not isinstance(food, dict):
-                        continue
-                    food_id = str(food.get("id") or "").strip()
-                    if not food_id:
-                        continue
-                    usage[food_id] = usage.get(food_id, 0) + 1
-            ingredients = recipe.get("ingredients")
-            if isinstance(ingredients, list):
-                for item in ingredients:
-                    if not isinstance(item, dict):
-                        continue
-                    food = item.get("food")
-                    if not isinstance(food, dict):
-                        continue
-                    food_id = str(food.get("id") or "").strip()
-                    if not food_id:
-                        continue
-                    usage[food_id] = usage.get(food_id, 0) + 1
-        return usage
-
     def build_duplicate_groups(self, foods: list[dict[str, Any]]) -> dict[tuple[str, str], list[dict[str, Any]]]:
         groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for food in foods:
@@ -184,12 +155,16 @@ class FoodsCleanupManager(MergeCheckpointMixin):
         dup_groups = self.build_duplicate_groups(foods)
         num_groups = len(dup_groups)
 
-        # Only fetch recipes for usage counts when duplicates actually exist.
+        # Mealie's recipe list carries no ingredients, so it can't say which
+        # food is used most, and counting each food would mean a request per
+        # food. The kept food is the one with the lowest id; say so.
+        usage: dict[str, int] = {}
         if dup_groups:
-            recipes = self.client.get_recipes(per_page=1000)
-            usage = self.build_food_usage(recipes)
-        else:
-            usage = {}
+            print(
+                "[info] In each group of duplicates the food with the lowest id is kept; "
+                "CookDex doesn't count how many recipes use each one.",
+                flush=True,
+            )
 
         plan = self.build_merge_plan(foods, usage)
         fuzzy_candidates = self.build_fuzzy_candidates(foods)

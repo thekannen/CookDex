@@ -126,3 +126,13 @@ def test_build_fuzzy_candidates_handles_reordered_tokens_with_unit_similarity():
             "similarity": 1.0,
         }
     ]
+
+
+def test_run_keeps_the_lowest_id_and_says_so_without_reading_recipes(tmp_path, capsys):
+    """Recipe summaries carry no ingredients, so reading 12k of them told nothing."""
+    client = FakeFoodsClient(foods=[{"id": "2", "name": "Onion", "groupId": "g"}, {"id": "1", "name": "onion", "groupId": "g"}])
+    client.get_recipes = None  # must not be called
+    manager = FoodsCleanupManager(client, apply=True, report_file=tmp_path / "r.json", checkpoint_dir=tmp_path / "cp")
+    manager.run()
+    assert client.merges == [("2", "1")]
+    assert "lowest id is kept" in capsys.readouterr().out

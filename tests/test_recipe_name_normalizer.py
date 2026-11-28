@@ -43,7 +43,6 @@ def test_normalize_strips_scraped_seo_decoration() -> None:
 
     cases = {
         "instant-pot-beef-stew-recipe": "Instant Pot Beef Stew",
-        "banana-bread-2": "Banana Bread",
         "vegan-lentil-soup-recipe-easy": "Vegan Lentil Soup",
         "chicken-tikka-masala-restaurant-style-recipe-video": "Chicken Tikka Masala Restaurant Style",
         "Easy Weeknight Chicken Stir Fry | The Best Recipe!": "Easy Weeknight Chicken Stir Fry",
@@ -81,7 +80,7 @@ def test_normalize_keeps_mealie_copy_marker() -> None:
         normalize_recipe_name("chicken-tikka-masala-restaurant-style-recipe-video (1)")
         == "Chicken Tikka Masala Restaurant Style (1)"
     )
-    assert normalize_recipe_name("banana-bread-2 (3)") == "Banana Bread (3)"
+    assert normalize_recipe_name("banana-bread-2 (3)", taken_slugs={"banana-bread"}) == "Banana Bread (3)"
 
 
 def test_renames_that_repeat_another_recipes_name_are_flagged() -> None:

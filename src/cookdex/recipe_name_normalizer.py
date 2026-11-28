@@ -6,8 +6,9 @@ turning strings like "how-to-make-chicken-pasta-recipe" into "Chicken Pasta".
 Transformations applied (in order):
   1. Replace hyphens and underscores with spaces.
   2. Collapse repeated whitespace.
-  3. Strip common URL-artifact prefixes: "recipe for", "how to make",
-     "how to cook", "how to", "make", "cook".
+  3. Strip common URL-artifact prefixes: "how to make", "how to cook",
+     "how to", and "recipe for" on slug-style names. A bare leading "make" or
+     "cook" stays ("Make-Ahead Mashed Potatoes", "Cook Out Burgers").
   4. Strip trailing word "recipe".
   5. Smart title-case (preserves small words, apostrophes, and acronyms).
 
@@ -27,7 +28,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Collection
 
 from titlecase import titlecase
 
@@ -43,11 +44,12 @@ DEFAULT_WORKERS = 8
 
 # Ordered from most-specific to least-specific.
 _PREFIX_PATTERNS: list[re.Pattern] = [
-    re.compile(r"^recipe\s+for\s+", re.IGNORECASE),
     re.compile(r"^how\s+to\s+(?:make|cook)\s+", re.IGNORECASE),
     re.compile(r"^how\s+to\s+", re.IGNORECASE),
-    re.compile(r"^(?:make|cook)\s+", re.IGNORECASE),
 ]
+# Only on a slug ("recipe-for-banana-bread"): a typed "Recipe for Disaster
+# Cake" is a title someone chose.
+_SLUG_PREFIX_RE = re.compile(r"^recipe\s+for\s+", re.IGNORECASE)
 _SUFFIX_PATTERN = re.compile(r"\s+recipe$", re.IGNORECASE)
 
 # SEO decoration scraped along with the title.
@@ -59,7 +61,7 @@ _RECIPE_TAIL_RE = re.compile(
 _VIDEO_TAIL_RE = re.compile(r"\s+(?:with\s+)?video\s*$", re.IGNORECASE)
 _SHOUTED_HYPE_RE = re.compile(r"^(?:THE\s+BEST|BEST\s+EVER|THE\s+ULTIMATE|THE\s+EASIEST)\b\s*")
 _SLUG_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)+$")
-_SLUG_COPY_SUFFIX_RE = re.compile(r"\s+\d{1,2}$")  # "banana-bread-2" from a slug collision
+_SLUG_COPY_SUFFIX_RE = re.compile(r"-\d{1,2}$")  # "banana-bread-2" from a slug collision
 _LETTERS_RE = re.compile(r"[^\W\d_]{2,}")
 
 # Common food/cooking abbreviations that should stay uppercase.
@@ -131,8 +133,13 @@ def repair_mojibake(text: str) -> str:
     return fixed
 
 
-def normalize_recipe_name(raw: str) -> str:
-    """Return a cleaned version of *raw*, or the original if no change needed."""
+def normalize_recipe_name(raw: str, *, taken_slugs: Collection[str] = ()) -> str:
+    """Return a cleaned version of *raw*, or the original if no change needed.
+
+    A slug-style name's trailing "-N" is a slug collision ("banana-bread-2")
+    only when another recipe holds the base slug (in *taken_slugs*);
+    otherwise it's part of the name ("french-75").
+    """
     repaired = repair_mojibake(raw)
     if _MOJIBAKE_RE.search(repaired):
         # Couldn't be repaired; changing its case would only garble it further.
@@ -140,26 +147,29 @@ def normalize_recipe_name(raw: str) -> str:
     if repaired != raw:
         # Quotes around a whole title are scraper leftovers once repaired.
         cleaned = repaired.strip().strip("\u201c\u201d\"'").strip()
-        return normalize_recipe_name(cleaned) if cleaned else raw
+        return normalize_recipe_name(cleaned, taken_slugs=taken_slugs) if cleaned else raw
     marker = _COPY_MARKER_RE.search(raw)
     if marker:
         # Clean the name itself, then keep Mealie's copy marker so the result
         # doesn't collide with the original recipe's name.
-        cleaned = normalize_recipe_name(raw[: marker.start()])
+        cleaned = normalize_recipe_name(raw[: marker.start()], taken_slugs=taken_slugs)
         return f"{cleaned} ({marker.group(1)})"
     from_slug = bool(_SLUG_NAME_RE.match(raw.strip()))
-    name = _SITE_TAIL_RE.sub("", unicodedata.normalize("NFC", raw))
+    name = raw
+    if from_slug:
+        collision = _SLUG_COPY_SUFFIX_RE.search(raw.strip())
+        if collision and raw.strip()[: collision.start()] in taken_slugs:
+            name = raw.strip()[: collision.start()]
+    name = _SITE_TAIL_RE.sub("", unicodedata.normalize("NFC", name))
     name = _EXCLAIM_PAREN_RE.sub("", name)
     name = _SHOUTED_HYPE_RE.sub("", name.strip())
     name = name.replace("-", " ").replace("_", " ")
     name = re.sub(r"\s+", " ", name).strip()
-    for pat in _PREFIX_PATTERNS:
+    for pat in _PREFIX_PATTERNS + ([_SLUG_PREFIX_RE] if from_slug else []):
         name = pat.sub("", name).strip()
     name = _RECIPE_TAIL_RE.sub("", name).strip()
     name = _VIDEO_TAIL_RE.sub("", name).strip()
     name = _SUFFIX_PATTERN.sub("", name).strip()
-    if from_slug:
-        name = _SLUG_COPY_SUFFIX_RE.sub("", name).strip()
     # Recompose after the case change: "İ" lowercases to "i" plus a combining dot.
     return unicodedata.normalize("NFC", _smart_title_case(name)) if name else raw
 
@@ -189,15 +199,15 @@ def _has_seo_noise(name: str) -> bool:
     )
 
 
-def _should_normalize(recipe: dict[str, Any], *, force_all: bool) -> bool:
+def _should_normalize(recipe: dict[str, Any], *, force_all: bool, taken_slugs: Collection[str] = ()) -> bool:
     name = str(recipe.get("name") or "").strip()
     slug = str(recipe.get("slug") or "").strip()
     if not name or not slug:
         return False
     if force_all:
-        return normalize_recipe_name(name) != name
+        return normalize_recipe_name(name, taken_slugs=taken_slugs) != name
     garbled = repair_mojibake(name) != name
-    return (garbled or _looks_unformatted(name) or _has_seo_noise(name)) and normalize_recipe_name(name) != name
+    return (garbled or _looks_unformatted(name) or _has_seo_noise(name)) and normalize_recipe_name(name, taken_slugs=taken_slugs) != name
 
 
 @dataclass
@@ -254,11 +264,13 @@ def _free_slug(name: str, taken: set[str]) -> str:
     return slug
 
 
-def _analyze_recipe(recipe: dict[str, Any], *, force_all: bool) -> NameAction | None:
-    if not _should_normalize(recipe, force_all=force_all):
+def _analyze_recipe(
+    recipe: dict[str, Any], *, force_all: bool, taken_slugs: Collection[str] = ()
+) -> NameAction | None:
+    if not _should_normalize(recipe, force_all=force_all, taken_slugs=taken_slugs):
         return None
     old_name = str(recipe.get("name") or "").strip()
-    new_name = normalize_recipe_name(old_name)
+    new_name = normalize_recipe_name(old_name, taken_slugs=taken_slugs)
     if new_name == old_name:
         return None
     return NameAction(slug=str(recipe.get("slug") or ""), old_name=old_name, new_name=new_name)
@@ -498,11 +510,12 @@ class RecipeNameNormalizer:
         actions: list[NameAction] = []
         kept = kept_recipes.load()
         left_as_is = 0
+        slugs = {str(r.get("slug") or "") for r in recipes}
         for r in recipes:
             if kept_recipes.is_kept(r, kept):
                 left_as_is += 1
                 continue
-            action = _analyze_recipe(r, force_all=self.force_all)
+            action = _analyze_recipe(r, force_all=self.force_all, taken_slugs=slugs)
             if action:
                 action.updated_at = kept_recipes.stamp(r)
                 actions.append(action)

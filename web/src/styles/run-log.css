@@ -548,10 +548,6 @@ details[open] > summary .log-progress-chevron {
   border-bottom: none;
 }
 
-.danger-text {
-  color: var(--error);
-}
-
 .icon-btn {
   padding: 0.3rem;
   display: flex;

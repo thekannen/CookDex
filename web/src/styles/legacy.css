@@ -1,4 +1,5 @@
-/* Older pages and components still in use (classic Tasks, Settings, About). */
+/* Older pages still in use (classic Tasks, Settings), plus sign-in, utility
+   classes and the app-wide narrow-screen breakpoints. */
 
 .settings-rows {
   display: grid;

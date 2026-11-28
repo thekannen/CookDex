@@ -505,7 +505,7 @@ select {
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(244, 122, 42, 0.16);
@@ -1554,7 +1554,7 @@ textarea {
 }
 
 .tag-add:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 

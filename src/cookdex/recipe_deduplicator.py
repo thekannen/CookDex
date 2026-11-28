@@ -4,10 +4,12 @@ Finds recipes in Mealie that share the same canonical source URL and keeps
 only the best one, deleting the duplicates.
 
 Canonical URL normalization:
+  - Only http(s) URLs with a host; free-text sources are never grouped
   - Lowercase scheme and host, strip "www."
   - Normalize path (collapse // slashes, strip trailing /)
   - Remove common tracking query parameters (utm_*, fbclid, gclid, ref, etc.)
   - Sort remaining query parameters alphabetically
+  - Keep the #fragment and ?s= (they can name one recipe on a shared page)
 
 "Best" recipe selection (when multiple share a URL):
   - Prefer the one whose name does NOT end with a duplicate suffix like "(2)" or "(copy)"
@@ -36,7 +38,6 @@ from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, r
 from .db_client import resolve_db_client, wants_db
 from .deleted_recipes import CopyError, RecipeArchive
 from .recipe_dredger.url_utils import canonicalize_url
-from .recipe_name_normalizer import normalize_recipe_name
 from .reporting import emit_items, emit_summary, load_apply_plan
 from .recipe_times import has_time
 
@@ -90,25 +91,26 @@ def _recipe_score(recipe: dict[str, Any]) -> tuple[int, int, int]:
 
 
 def _is_clean_name(name: str) -> bool:
-    """A name the name cleanup wouldn't touch."""
+    """A name worth giving the kept copy: no copy suffix, not all lowercase."""
     name = name.strip()
-    return bool(name) and not _has_duplicate_suffix(name) and any(c.isupper() for c in name) and normalize_recipe_name(name) == name
+    return bool(name) and not _has_duplicate_suffix(name) and any(c.isupper() for c in name)
 
 
 def best_name(group: list[dict[str, Any]], keeper: dict[str, Any]) -> str:
-    """The name the kept copy should have: the cleanest one in the group.
+    """The name the kept copy should have: one the group already uses.
 
-    Prefers the keeper's own name when it's clean, then another copy's clean
-    name (the shortest, as SEO extras only ever add words), and otherwise
-    the keeper's name as the name cleanup would write it.
+    The keeper's own title is never rewritten by the name cleanup (that
+    turned "Slow-Cooker Chili" into "Slow Cooker Chili"). It only takes
+    another copy's clean name, the shortest that its own name contains (SEO
+    extras only ever add words), or any clean name when its own is all
+    lowercase. Failing that, a copy suffix like "(1)" is dropped.
     """
     own = str(keeper.get("name") or "").strip()
-    if _is_clean_name(own):
-        return own
+    base = _DUPLICATE_SUFFIX_RE.sub("", own).strip() or own
+    lowercase = not any(c.isupper() for c in own)
     clean = sorted({str(r.get("name") or "").strip() for r in group if _is_clean_name(str(r.get("name") or ""))}, key=len)
-    if clean:
-        return clean[0]
-    return normalize_recipe_name(_DUPLICATE_SUFFIX_RE.sub("", own).strip() or own)
+    candidates = clean if lowercase else [n for n in clean if n.casefold() in base.casefold()]
+    return candidates[0] if candidates else base
 
 
 @dataclass
@@ -125,27 +127,40 @@ class DedupGroup:
         return self.keep_name if self.keep_name and self.keep_name != current else ""
 
 
+def _same_recipe(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two list rows are one recipe (the list can repeat a row)."""
+    return any(a.get(key) and a.get(key) == b.get(key) for key in ("id", "slug"))
+
+
 def _group_duplicates(recipes: list[dict[str, Any]]) -> list[DedupGroup]:
     by_url: dict[str, list[dict[str, Any]]] = {}
     for recipe in recipes:
         src = _extract_source(recipe)
         if not src:
             continue
-        canon = canonicalize_url(src)
+        # Only real web addresses: free text such as "Grandma" isn't a source.
+        canon = canonicalize_url(src, for_dedup=True)
         if not canon:
             continue
-        by_url.setdefault(canon, []).append(recipe)
+        bucket = by_url.setdefault(canon, [])
+        # A row repeated across list pages is the same recipe, not a copy.
+        if not any(_same_recipe(recipe, other) for other in bucket):
+            bucket.append(recipe)
 
     groups: list[DedupGroup] = []
     for canon_url, group in by_url.items():
         if len(group) < 2:
             continue
         sorted_group = sorted(group, key=_recipe_score, reverse=True)
+        keeper = sorted_group[0]
+        duplicates = [r for r in sorted_group[1:] if not _same_recipe(r, keeper)]
+        if not duplicates:
+            continue
         groups.append(DedupGroup(
             canonical_url=canon_url,
-            keeper=sorted_group[0],
-            duplicates=sorted_group[1:],
-            keep_name=best_name(sorted_group, sorted_group[0]),
+            keeper=keeper,
+            duplicates=duplicates,
+            keep_name=best_name(sorted_group, keeper),
         ))
     return groups
 

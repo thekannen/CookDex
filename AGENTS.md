@@ -20,6 +20,8 @@ Follow [docs/RELEASE.md](docs/RELEASE.md). It has two standing gates: the R5 fla
 
 **When ending a work session**, you MUST complete ALL steps below. Work is NOT complete until `git push` succeeds.
 
+The push rule applies to work the maintainer asked to have landed. Removal lists, merges into `main` or `beta`, and anything posted publicly (issues, PRs, comments) wait for the maintainer's approval. [R6 in docs/RELEASE.md](docs/RELEASE.md#r6-repo-cleanup) already requires this for removals and for touching `main` or `beta`.
+
 **MANDATORY WORKFLOW:**
 
 1. **File issues for remaining work** - Create issues for anything that needs follow-up

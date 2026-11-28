@@ -9,12 +9,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _router_paths() -> set[str]:
-    paths: set[str] = set()
+def _any_param_name(path: str) -> str:
+    """The docs may name a path parameter differently: {id} for {entry_id}."""
+    return re.sub(r"\{[^}]*\}", "{}", path)
+
+
+def _router_routes() -> set[tuple[str, str]]:
+    routes: set[tuple[str, str]] = set()
     for path in (ROOT / "src" / "cookdex" / "webui_server" / "routers").glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if not isinstance(node, ast.AsyncFunctionDef):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for decorator in node.decorator_list:
                 if not isinstance(decorator, ast.Call):
@@ -30,14 +35,20 @@ def _router_paths() -> set[str]:
                 if decorator.args and isinstance(decorator.args[0], ast.Constant):
                     value = decorator.args[0].value
                     if isinstance(value, str):
-                        paths.add(value)
-    return paths
+                        routes.add((func.attr.upper(), _any_param_name(value)))
+    return routes
 
 
 def test_api_reference_lists_current_routes() -> None:
     docs = (ROOT / "docs" / "API.md").read_text(encoding="utf-8")
+    # Method and path together: /settings is inside /settings/test/db, and
+    # GET and POST often share a path.
+    documented = {
+        (method, _any_param_name(path))
+        for method, path in re.findall(r"`(GET|POST|PUT|PATCH|DELETE) (/[^`\s]*)`", docs)
+    }
 
-    missing = sorted(path for path in _router_paths() if path not in docs)
+    missing = sorted(f"{method} {path}" for method, path in _router_routes() - documented)
 
     assert missing == []
 

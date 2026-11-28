@@ -141,3 +141,36 @@ test("Mealie's own unused flag wins over a zero count", async () => {
   assert.equal(onShoppingList({ count: 0, unused: true }), false);
   assert.deepEqual(unusedOffer([{ id: "a", count: 3, unused: false }, listed, { id: "c", count: 0, unused: true }]).unused.map((i) => i.id), ["c"]);
 });
+
+import { bulkSuggestedMerges, bulkUnusedDeletes } from "../src/features/organize/model.mjs";
+
+test("Delete all unused skips staged items and ones a cookbook uses", () => {
+  const rows = [
+    { id: "a", name: "Old", count: 0 },
+    { id: "b", name: "Holiday", count: 0, cookbooks: ["Holidays"] },
+    { id: "c", name: "Staged", count: 0 },
+    { id: "d", name: "Used", count: 4 },
+  ];
+  const staged = { c: { op: "rename", id: "c" } };
+  assert.deepEqual(bulkUnusedDeletes(rows, staged, "tags"), [
+    { op: "delete", kind: "tags", id: "a", name: "Old", unused: true },
+  ]);
+});
+
+test("Merge all suggested never merges into something staged or merged in the same batch", () => {
+  const rows = [
+    { id: "a", name: "salads", merge_into: { id: "b", name: "Salad" } },
+    { id: "b", name: "Salad", merge_into: { id: "c", name: "Salads" } },
+    { id: "d", name: "soups", merge_into: { id: "e", name: "Soup" } },
+    { id: "f", name: "stews", merge_into: { id: "g", name: "Stew" } },
+  ];
+  const staged = { e: { op: "delete", id: "e" } };
+  const merges = bulkSuggestedMerges(rows, staged, "tags");
+  // a→b is left out (b merges into c), d→e too (e is being deleted).
+  assert.deepEqual(merges.map((m) => `${m.id}>${m.target_id}`), ["b>c", "f>g"]);
+});
+
+test("Bulk actions only see the rows they're given", () => {
+  assert.deepEqual(bulkUnusedDeletes([], {}, "tags"), []);
+  assert.deepEqual(bulkSuggestedMerges(undefined, {}, "tags"), []);
+});

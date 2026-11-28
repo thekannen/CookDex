@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import signal
 import sqlite3
+import subprocess  # nosec B404
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +14,52 @@ from threading import Lock, local
 from typing import Any, Iterator
 
 from .migrations import hash_token
+
+logger = logging.getLogger(__name__)
+
+# Set in every job's environment by the runner (cookdex.deleted_recipes.RUN_ID_ENV).
+_RUN_ID_ENV = "COOKDEX_RUN_ID"
+
+
+def _group_belongs_to_run(pgid: int, run_id: str) -> bool:
+    """Whether the process leading *pgid* is still that run's job, not a reused id."""
+    if pgid <= 1 or pgid == os.getpid() or (hasattr(os, "getpgrp") and pgid == os.getpgrp()):
+        return False
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return True  # no way to look closer (macOS); the group id alone has to do
+    try:
+        environ = (proc / str(pgid) / "environ").read_bytes()
+    except OSError:
+        return False
+    return f"{_RUN_ID_ENV}={run_id}".encode() in environ.split(b"\0")
+
+
+def end_process_group(pgid: int, run_id: str, *, grace_seconds: float = 2.0) -> bool:
+    """End a job left running by a server that crashed. True when one was ended."""
+    if not _group_belongs_to_run(pgid, run_id):
+        return False
+    if not hasattr(os, "killpg"):  # Windows: no process groups, end the tree under the job
+        result = subprocess.run(  # nosec B603 B607
+            ["taskkill", "/PID", str(int(pgid)), "/T", "/F"], capture_output=True, check=False
+        )
+        return result.returncode == 0
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except OSError:
+        return False  # already gone, or not ours to signal
+    deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except OSError:
+            return True
+        time.sleep(0.1)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass
+    return True
 
 
 VALID_USER_ROLES = frozenset({"owner", "editor"})
@@ -505,6 +556,12 @@ class StateStore:
                     (status, started_at, finished_at, exit_code, error_text, run_id),
                 )
 
+    def set_run_process_group(self, run_id: str, pgid: int | None) -> None:
+        """Remember the process group a run's job runs in (None once it's done)."""
+        with self._write_lock:
+            with self._connect() as conn:
+                conn.execute("UPDATE runs SET process_group = ? WHERE run_id = ?;", (pgid, run_id))
+
     def set_run_warning(self, run_id: str, warning: str | None) -> None:
         """Note that a run finished but didn't do all it set out to (None clears it)."""
         with self._write_lock:
@@ -538,8 +595,17 @@ class StateStore:
 
         The run queue lives in memory, so after a restart nothing will ever
         pick up a queued run or finish a running one. Without this they show
-        as active forever. Returns how many rows were updated.
+        as active forever. A job a crashed server left running is ended first,
+        so it can't keep writing beside a new run. Returns how many rows were
+        updated.
         """
+        with self._connect(readonly=True) as conn:
+            orphans = conn.execute(
+                "SELECT run_id, process_group FROM runs WHERE status = 'running' AND process_group IS NOT NULL;"
+            ).fetchall()
+        for row in orphans:
+            if end_process_group(int(row["process_group"]), str(row["run_id"])):
+                logger.warning("Ended run %s, left running by an earlier CookDex", row["run_id"])
         now = utc_now_iso()
         with self._write_lock:
             with self._connect() as conn:

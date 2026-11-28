@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Query
 
 from ... import _read_version
 from ...db_client import is_db_enabled
+from ..env_catalog import ENV_VAR_SPECS
 from ..deps import (
     Services,
     build_runtime_env,
@@ -299,6 +300,7 @@ def _build_health_report(services: Services) -> dict[str, Any]:
     mealie_api_key = str(runtime_env.get("MEALIE_API_KEY", "")).strip()
     openai_api_key = str(runtime_env.get("OPENAI_API_KEY", "")).strip()
     openai_model = str(runtime_env.get("OPENAI_MODEL", "")).strip()
+    openai_base_url = str(runtime_env.get("OPENAI_BASE_URL", "")).strip()
     anthropic_api_key = str(runtime_env.get("ANTHROPIC_API_KEY", "")).strip()
     anthropic_model = str(runtime_env.get("ANTHROPIC_MODEL", "")).strip()
     ollama_url = str(runtime_env.get("OLLAMA_URL", "")).strip()
@@ -317,7 +319,7 @@ def _build_health_report(services: Services) -> dict[str, Any]:
         mealie_conn = _conn(False, "Not configured")
 
     if openai_api_key:
-        openai_conn = _conn(*_test_openai_connection(openai_api_key, openai_model or "gpt-4o-mini"))
+        openai_conn = _conn(*_test_openai_connection(openai_api_key, openai_model or "gpt-4o-mini", openai_base_url))
     else:
         openai_conn = _conn(False, "Not configured")
 
@@ -367,6 +369,20 @@ def _build_health_report(services: Services) -> dict[str, Any]:
     }
 
 
+def _mask_secrets(text: str, services: Services) -> str:
+    """Replace every saved secret's value, so a pasted report can't leak one."""
+    runtime_env = build_runtime_env(services.state, services.cipher)
+    values = {
+        str(runtime_env.get(spec.key) or "").strip()
+        for spec in ENV_VAR_SPECS
+        if spec.secret
+    }
+    # Longest first, so a secret that contains another is masked whole.
+    for value in sorted((v for v in values if len(v) >= 4), key=len, reverse=True):
+        text = text.replace(value, "********")
+    return text
+
+
 @router.get("/debug-log")
 async def get_debug_log(
     lines: int = Query(default=300, ge=10, le=2000),
@@ -385,7 +401,7 @@ async def get_debug_log(
                     ln for ln in text.splitlines()
                     if "Invalid HTTP request received" not in ln
                 ]
-                log_content = "\n".join(all_lines[-lines:])
+                log_content = _mask_secrets("\n".join(all_lines[-lines:]), services)
             except OSError:
                 log_content = "(unable to read log file)"
 

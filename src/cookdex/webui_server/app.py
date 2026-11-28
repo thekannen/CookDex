@@ -48,11 +48,75 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+# The largest body an API request may send. The biggest real one is a
+# taxonomy import: names only, so even a 10,000-tag library is well under 1 MB.
+MAX_API_BODY_BYTES = 2 * 1024 * 1024
+
+
+class BodySizeLimitMiddleware:
+    """Answer 413 to an API request whose body is over MAX_API_BODY_BYTES,
+    whether it says so in Content-Length or only streams that much."""
+
+    def __init__(self, app, max_bytes: int = MAX_API_BODY_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    @staticmethod
+    async def _reject(scope, receive, send) -> None:
+        await JSONResponse(status_code=413, content={"detail": "Request body too large."})(scope, receive, send)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or "/api/" not in scope.get("path", ""):
+            await self.app(scope, receive, send)
+            return
+        declared = dict(scope.get("headers") or []).get(b"content-length", b"")
+        if declared.isdigit() and int(declared) > self.max_bytes:
+            await self._reject(scope, receive, send)
+            return
+
+        received = 0
+        rejected = False
+        started = False
+
+        async def limited_receive():
+            nonlocal received, rejected
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes and not started:
+                    rejected = True
+                    await self._reject(scope, receive, send)
+                    # The app sees the client leave and stops reading.
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message):
+            nonlocal started
+            if rejected:
+                return  # 413 already sent
+            started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        except Exception:
+            if not rejected:
+                raise
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Add security headers to all responses."""
 
+    def __init__(self, app, *, hsts: bool = False) -> None:
+        super().__init__(app)
+        self.hsts = hsts
+
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
+        if self.hsts:
+            # Only over TLS: telling a plain-http install to insist on https
+            # would lock people out of it.
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -63,6 +127,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "img-src 'self' data:; "
             "font-src 'self'; "
             "object-src 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
             "frame-ancestors 'none'"
         )
         return response
@@ -284,12 +350,13 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="CookDex Web UI", version="1.0", lifespan=lifespan)
     # Starlette applies middleware outermost-last, so the request order is
-    # GZip -> CSRF -> SecurityHeaders -> ETag -> route. GZip has to stay
-    # outermost so ETag still hashes the uncompressed body.
+    # BodySizeLimit -> GZip -> CSRF -> SecurityHeaders -> ETag -> route. GZip
+    # has to stay outside ETag so ETag still hashes the uncompressed body.
     app.add_middleware(ETagMiddleware)
-    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, hsts=settings.ssl_enabled)
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=500)
+    app.add_middleware(BodySizeLimitMiddleware)
     api_prefix = f"{settings.base_path}/api/v1"
 
     # --- Include routers ---

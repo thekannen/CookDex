@@ -170,6 +170,40 @@ def wants_db(requested: bool) -> bool:
 # DBWrapper — thin abstraction over psycopg2 / sqlite3
 # ---------------------------------------------------------------------------
 
+def _known_hosts_path() -> str:
+    """The known_hosts file the SSH detect step saves host keys to."""
+    # Same lookup as webui_server/db_detect.py: ~/.ssh may not exist when
+    # running as the app user (HOME=/nonexistent).
+    kh_dir = os.path.realpath(os.path.expanduser("~/.ssh"))
+    if not os.path.isdir(kh_dir):
+        for alt in ["/tmp/.ssh-app", "/tmp"]:  # nosec B108
+            if os.path.isdir(alt) and os.access(alt, os.W_OK):
+                kh_dir = alt
+                break
+    return os.path.join(kh_dir, "known_hosts")
+
+
+def saved_ssh_host_key(ssh_host: str) -> Any:
+    """The host key saved for *ssh_host* (a paramiko key), or raise.
+
+    The tunnel only connects to a host whose key was trusted before, the
+    first time Detect in Settings reached it.
+    """
+    import paramiko  # type: ignore[import]  # installed with sshtunnel
+
+    path = _known_hosts_path()
+    host_keys = paramiko.HostKeys()
+    if os.path.isfile(path):
+        host_keys.load(path)
+    entry = host_keys.lookup(ssh_host)
+    if not entry:
+        raise RuntimeError(
+            f"CookDex hasn't seen {ssh_host}'s SSH host key yet, so it won't send the database login there. "
+            "In Settings, under Direct database, use Detect once to trust this host, then try again."
+        )
+    return next(iter(entry.values()))
+
+
 class DBWrapper:
     """Low-level connection wrapper for parameterised SQL execution.
 
@@ -252,6 +286,7 @@ class DBWrapper:
                 if os.path.isfile(alt) and os.access(alt, os.R_OK):
                     ssh_key = alt
                     break
+        host_key = saved_ssh_host_key(ssh_host)
         print(f"[db] Opening SSH tunnel -> {ssh_user}@{ssh_host} -> {pg_host}:{pg_port}", flush=True)
         print(f"[db] SSH key: {ssh_key} (exists={os.path.isfile(ssh_key)})", flush=True)
 
@@ -262,6 +297,9 @@ class DBWrapper:
             remote_bind_address=(pg_host, pg_port),
             allow_agent=False,
             host_pkey_directories=[],
+            # Refuses a server whose key differs, so the database login
+            # can't be handed to someone posing as the Mealie host.
+            ssh_host_key=host_key,
             set_keepalive=10,
         )
         tunnel.start()

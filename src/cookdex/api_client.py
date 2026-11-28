@@ -19,6 +19,17 @@ def _short_text(value: str, max_len: int = 240) -> str:
     return f"{text[: max_len - 3]}..."
 
 
+def _item_key(item: Any) -> str | None:
+    """What makes a listed item unique: its id, else its slug."""
+    if not isinstance(item, dict):
+        return None
+    for field in ("id", "slug"):
+        value = item.get(field)
+        if value not in (None, ""):
+            return f"{field}:{value}"
+    return None
+
+
 def collect_pages(fetch, url, on_page=None):
     """Collect Mealie envelopes using one shared next-link policy.
 
@@ -26,6 +37,8 @@ def collect_pages(fetch, url, on_page=None):
     is Mealie's reported item count, or None.
     """
     items = []
+    # Without a stable order a row can show up on two pages; keep the first.
+    seen: set[str] = set()
     while url:
         data = fetch(url)
         if isinstance(data, list):
@@ -35,7 +48,13 @@ def collect_pages(fetch, url, on_page=None):
         page = data["items"]
         if not isinstance(page, list):
             raise ValueError("Invalid Mealie pagination items")
-        items.extend(page)
+        for item in page:
+            key = _item_key(item)
+            if key is not None:
+                if key in seen:
+                    continue
+                seen.add(key)
+            items.append(item)
         if on_page is not None:
             total = data.get("total")
             on_page(len(items), total if isinstance(total, int) else None)
@@ -94,6 +113,9 @@ class MealieApiClient:
     # worker count exceeds the pool urllib3 discards connections and pays a
     # fresh TCP/TLS handshake per request, so the ceiling is set explicitly.
     pool_maxsize: int = 20
+    # The connection test turns this off: an address that redirects is
+    # reported, not followed, so the token only goes to the address checked.
+    follow_redirects: bool = True
 
     def __post_init__(self) -> None:
         self.base_url = self.base_url.rstrip("/")
@@ -142,7 +164,12 @@ class MealieApiClient:
                     read=retry_count,
                     backoff_factor=max(self.backoff_seconds, 0.0),
                     status_forcelist=(429, 500, 502, 503, 504),
-                    allowed_methods=frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"}),
+                    # Read and status retries only for methods safe to send twice.
+                    # A POST that timed out or got a 502 may already have been
+                    # done by Mealie, so replaying it can create a recipe twice.
+                    # urllib3 still retries any method on a failed connect,
+                    # where nothing reached Mealie.
+                    allowed_methods=frozenset({"GET", "PUT", "PATCH", "DELETE"}),
                     raise_on_status=False,
                 )
         except Exception:
@@ -164,7 +191,12 @@ class MealieApiClient:
         if not isinstance(next_link, str) or not next_link:
             return None
         if next_link.lower().startswith(("http://", "https://")):
-            return MealieApiClient._strip_none_params(next_link)
+            link = urlsplit(next_link)
+            if link.netloc.lower() == urlsplit(current_url).netloc.lower():
+                return MealieApiClient._strip_none_params(next_link)
+            # The bearer token goes with every page, so never follow a link
+            # to another host; ask this host for the same page instead.
+            next_link = urlunsplit(("", "", link.path or "/", link.query, ""))
 
         if next_link.startswith("/"):
             base = urlsplit(current_url)
@@ -232,6 +264,7 @@ class MealieApiClient:
                     headers=headers,
                     # Connecting should be quick; answering can take a while on a big library.
                     timeout=(CONNECT_TIMEOUT_SECONDS, timeout or self.timeout_seconds),
+                    allow_redirects=self.follow_redirects,
                 )
         except requests.RequestException as exc:
             raise requests.HTTPError(f"{method} {url} failed: {exc}") from exc

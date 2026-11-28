@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException
@@ -83,17 +83,29 @@ def _unreachable_message(base_url: str, exc: requests.RequestException) -> str:
     return message
 
 
+def _redirect_target(response: requests.Response, base_url: str) -> str:
+    """Where a redirect points, as scheme and host only (no path or query)."""
+    location = urlsplit(urljoin(base_url, response.headers.get("location") or ""))
+    return f"{location.scheme}://{location.netloc}" if location.netloc else "another address"
+
+
 def _test_mealie_connection(url: str, api_key: str) -> tuple[bool, str, dict[str, Any]]:
     """Test Mealie connection and return (ok, message, capabilities)."""
     base_url = _validate_service_url(normalize_mealie_url(url), allow_private=True)
     # One attempt: someone is waiting on the answer, and a retry only delays it.
-    client = MealieApiClient(base_url=base_url, api_key=api_key, retries=0)
+    # Redirects aren't followed, so the token only goes to the address
+    # checked above. Jobs need the real address anyway: a redirected POST
+    # turns into a GET.
+    client = MealieApiClient(base_url=base_url, api_key=api_key, retries=0, follow_redirects=False)
     capabilities: dict[str, Any] = {}
     try:
         response = client.request("GET", "/users/self", timeout=12)
     except requests.RequestException as exc:
         cause = exc.__cause__ if isinstance(exc.__cause__, requests.RequestException) else exc
         return False, _unreachable_message(base_url, cause), capabilities
+    if 300 <= response.status_code < 400:
+        where = _redirect_target(response, base_url)
+        return False, f"This address redirects to {where}. Enter that address instead.", capabilities
     if response.status_code in (401, 403):
         return False, "Mealie rejected the API token. Create a new one in Mealie (your profile, then API Tokens) and paste it here.", capabilities
     if response.status_code == 404:
@@ -142,6 +154,17 @@ def _openai_base_url(url: str) -> str:
     return _validate_service_url(base_url, allow_private=True).rstrip("/")
 
 
+def _rejected_param(response: requests.Response) -> str:
+    """The parameter an OpenAI-style 400 says isn't supported, or ''."""
+    if response.status_code != 400:
+        return ""
+    try:
+        error = response.json().get("error") or {}
+        return str(error.get("param") or "") if isinstance(error, dict) else ""
+    except (ValueError, AttributeError):
+        return ""
+
+
 def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tuple[bool, str]:
     if not api_key:
         return False, "An API key is required."
@@ -153,10 +176,13 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
         # The OpenAI default model doesn't exist on other services.
         return False, "Choose a model first. Load models lists the ones this service offers."
     endpoint = f"{base_url}/chat/completions"
-    body = {
+    # OpenAI deprecated max_tokens, and its reasoning models reject it. Some
+    # gateways only know max_tokens, so fall back to it once if refused.
+    # A few tokens of room: reasoning models spend some before answering.
+    body: dict[str, Any] = {
         "model": model or "gpt-4o-mini",
         "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 1,
+        "max_completion_tokens": 16,
     }
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -166,6 +192,9 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
         # URL validated by _openai_base_url above (scheme + metadata block).
         # Redirects aren't followed: only the address checked above is contacted.
         response = requests.post(endpoint, headers=headers, json=body, timeout=15, allow_redirects=False)  # nosec B113
+        if _rejected_param(response) == "max_completion_tokens":
+            body["max_tokens"] = body.pop("max_completion_tokens")
+            response = requests.post(endpoint, headers=headers, json=body, timeout=15, allow_redirects=False)  # nosec B113
         response.raise_for_status()
         if base_url != OPENAI_DEFAULT_BASE_URL:
             return True, f"{urlsplit(base_url).netloc} answered with model {body['model']}."
@@ -191,7 +220,7 @@ def _test_anthropic_connection(api_key: str, model: str) -> tuple[bool, str]:
         "Content-Type": "application/json",
     }
     try:
-        response = requests.post(endpoint, headers=headers, json=body, timeout=15)
+        response = requests.post(endpoint, headers=headers, json=body, timeout=15, allow_redirects=False)
         response.raise_for_status()
         return True, "Anthropic API key validated."
     except requests.RequestException as exc:
@@ -202,12 +231,13 @@ def _ollama_models(base_url: str) -> list[dict[str, Any]] | None:
     """The models Ollama lists at ``/tags``, or None when it doesn't send a list.
 
     Callers validate *base_url* with ``_validate_service_url`` first (scheme and
-    metadata-address block). Raises ``requests.RequestException`` or
-    ``ValueError`` like ``requests`` does.
+    metadata-address block); redirects aren't followed, so nothing else is
+    contacted. Raises ``requests.RequestException`` or ``ValueError`` like
+    ``requests`` does.
     """
     # The same API base the jobs post to, so a passing test means jobs reach it too.
     tags_url = f"{normalize_ollama_url(base_url)}/tags"
-    response = requests.get(tags_url, timeout=12)  # nosec B113
+    response = requests.get(tags_url, timeout=12, allow_redirects=False)  # nosec B113
     response.raise_for_status()
     payload = response.json()
     models = payload.get("models") if isinstance(payload, dict) else None
@@ -336,18 +366,20 @@ def put_settings(
     # environments by build_runtime_env, so every key has to be a known
     # catalog variable — otherwise a caller could define PATH or PYTHONPATH
     # and take over the next task run.
-    if payload.settings:
-        validated_settings: dict[str, Any] = {}
-        for key, value in payload.settings.items():
-            key_name = key.strip().upper()
-            spec = _require_catalog_spec(key_name)
-            if spec.secret:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{key_name} is a secret; send it under 'env' or 'secrets' so it is encrypted at rest.",
-                )
-            validated_settings[key_name] = _validate_env_value(key_name, str(value))
-        services.state.set_settings(validated_settings)
+    # Every key is checked before anything is written, so a save that fails
+    # on one field changes nothing (an address saved without the step below
+    # that forgets its old key would send that key to the new address).
+    # Each change is (is_secret, key, value); a value of None deletes.
+    changes: list[tuple[bool, str, str | None]] = []
+    for key, value in payload.settings.items():
+        key_name = key.strip().upper()
+        spec = _require_catalog_spec(key_name)
+        if spec.secret:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{key_name} is a secret; send it under 'env' or 'secrets' so it is encrypted at rest.",
+            )
+        changes.append((False, key_name, _validate_env_value(key_name, str(value))))
 
     for key, value in payload.secrets.items():
         key_name = key.strip().upper()
@@ -359,10 +391,7 @@ def put_settings(
                 status_code=422,
                 detail=f"{key_name} is not a secret; send it under 'env' or 'settings'.",
             )
-        if value is None or str(value) == "":
-            services.state.delete_secret(key_name)
-            continue
-        services.state.set_secret(key_name, services.cipher.encrypt(str(value)))
+        changes.append((True, key_name, None if value is None or str(value) == "" else str(value)))
 
     for key, value in payload.env.items():
         key_name = key.strip().upper()
@@ -370,14 +399,18 @@ def put_settings(
             continue
         spec = _require_catalog_spec(key_name)
         if value is None or str(value).strip() == "":
-            if spec.secret:
+            changes.append((spec.secret, key_name, None))
+        else:
+            changes.append((spec.secret, key_name, _validate_env_value(key_name, str(value))))
+
+    for is_secret, key_name, value_text in changes:
+        if is_secret:
+            if value_text is None:
                 services.state.delete_secret(key_name)
             else:
-                services.state.delete_setting(key_name)
-            continue
-        value_text = _validate_env_value(key_name, str(value))
-        if spec.secret:
-            services.state.set_secret(key_name, services.cipher.encrypt(value_text))
+                services.state.set_secret(key_name, services.cipher.encrypt(value_text))
+        elif value_text is None:
+            services.state.delete_setting(key_name)
         else:
             services.state.set_settings({key_name: value_text})
 
@@ -393,15 +426,40 @@ def put_settings(
         if not key_follows_address(address_key, addresses_before[address_key], addresses_after[address_key]):
             services.state.delete_secret(key)
             cleared.append(key)
+    # The database URL holds its password and belongs to the SSH host it
+    # was saved with, the same way.
+    if (
+        _DB_URL_KEY not in supplied_keys
+        and _DB_URL_KEY in stored
+        and _ssh_endpoint_changed(addresses_before, addresses_after, ("MEALIE_DB_SSH_HOST",))
+    ):
+        services.state.delete_secret(_DB_URL_KEY)
+        cleared.append(_DB_URL_KEY)
 
     result = get_settings(_session, services)
     result["cleared_secrets"] = cleared
     return result
 
 
+_DB_URL_KEY = "MEALIE_DB_URL"
+_SSH_ENDPOINT_KEYS = ("MEALIE_DB_SSH_HOST", "MEALIE_DB_SSH_USER")
+
+
 def _key_addresses(services: Services) -> dict[str, str]:
     runtime_env = build_runtime_env(services.state, services.cipher)
-    return {address_key: runtime_env.get(address_key, "") for address_key in KEY_ADDRESS.values()}
+    return {key: runtime_env.get(key, "") for key in (*KEY_ADDRESS.values(), *_SSH_ENDPOINT_KEYS)}
+
+
+def _ssh_endpoint_changed(before: dict[str, str], after: dict[str, str], keys: tuple[str, ...]) -> bool:
+    """Whether a saved SSH host (or user) was changed to a different one.
+
+    A URL saved before any SSH host was set may go to the first one entered.
+    """
+    for key in keys:
+        old = str(before.get(key) or "").strip().lower()
+        if old and old != str(after.get(key) or "").strip().lower():
+            return True
+    return False
 
 
 # Recommended chat-capable models for recipe categorization tasks.
@@ -464,7 +522,7 @@ def _list_anthropic_models(api_key: str) -> list[str]:
         "anthropic-version": "2023-06-01",
     }
     try:
-        response = requests.get("https://api.anthropic.com/v1/models", headers=headers, timeout=12)
+        response = requests.get("https://api.anthropic.com/v1/models", headers=headers, timeout=12, allow_redirects=False)
         response.raise_for_status()
         data = response.json()
         return sorted(
@@ -606,9 +664,15 @@ def test_db_settings(
         "MEALIE_DB_SSH_USER": payload.ssh_user,
         "MEALIE_DB_SSH_KEY": payload.ssh_key,
     }
+    stored = dict(runtime_env)
     for key, value in overrides.items():
         if value is not None:
             runtime_env[key] = value
+    # The stored URL (with its password) only goes through the SSH host and
+    # user it was saved with. To test another, type the URL as well.
+    if payload.db_url is None and _ssh_endpoint_changed(stored, runtime_env, _SSH_ENDPOINT_KEYS):
+        for key in (_DB_URL_KEY, "MEALIE_PG_PASS"):
+            runtime_env.pop(key, None)
     ok, detail = _test_db_connection(runtime_env)
     return {"ok": ok, "detail": detail}
 
@@ -728,14 +792,19 @@ def update_dredger_site(
             raise HTTPException(status_code=422, detail="URL must start with http:// or https://")
         payload.url = url
 
+    import sqlite3 as _sqlite3
+
     store = _get_dredger_store()
-    updated = store.update_site(
-        site_id,
-        url=payload.url,
-        label=payload.label,
-        group=payload.group,
-        enabled=payload.enabled,
-    )
+    try:
+        updated = store.update_site(
+            site_id,
+            url=payload.url,
+            label=payload.label,
+            group=payload.group,
+            enabled=payload.enabled,
+        )
+    except _sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="This site URL already exists.")
     if not updated:
         raise HTTPException(status_code=404, detail="Site not found.")
     return {"ok": True}

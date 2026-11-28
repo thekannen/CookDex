@@ -20,6 +20,7 @@ from ..mealie_backup import backup_timeout_seconds
 from ..mealie_slots import LANE_ENV, SLOTS_DIR_ENV
 from ..reporting import PROGRESS_PREFIX, RESULT_PATH_ENV, read_results
 from .env_catalog import DEFAULT_MAX_RUN_DURATION_SECONDS, MAX_RUN_DURATION_SECONDS_CAP
+from .run_grading import grade_run
 from . import lanes
 from .state import StateStore, utc_now_iso
 from .tasks import WORKFLOW_TASK, TaskRegistry
@@ -75,6 +76,10 @@ def _slots_dir(logs_dir: Path) -> Path:
     # unreliable on network shares and some bind mounts (see #102).
     key = sha256(str(logs_dir.resolve()).encode("utf-8")).hexdigest()[:12]
     return Path(tempfile.gettempdir()) / f"cookdex-mealie-slots-{key}"
+
+
+# One run's results are moved into state.db by whoever asks first.
+_INGEST_LOCK = Lock()
 
 
 class RunQueueManager:
@@ -285,22 +290,53 @@ class RunQueueManager:
     def _result_path(self, run_id: str) -> Path:
         return (self.logs_dir / f"{run_id}.result.jsonl").resolve()
 
+    def _kept_path(self, run_id: str) -> Path:
+        return (self.logs_dir / f"{run_id}.kept.json").resolve()
+
+    def _grade_finished_run(self, run_id: str, results: list[dict[str, Any]]) -> None:
+        """A run that exited cleanly is a complete success only if nothing needs attention.
+
+        Errors it logged make it failed; warnings it logged, items it skipped or
+        couldn't change, or a warning its summary declares leave it succeeded
+        with a warning, so it isn't shown as all done.
+        """
+        run = self.state.get_run(run_id)
+        if not run or run.get("status") != "succeeded":
+            return
+        outcome = grade_run(Path(str(run.get("log_path") or "")), results)
+        if outcome["errors"]:
+            self.state.update_run_status(
+                run_id,
+                status="failed",
+                exit_code=run.get("exit_code"),
+                error_text=outcome["error_text"],
+            )
+        elif outcome["warning_text"]:
+            self.state.set_run_warning(run_id, outcome["warning_text"])
+
     def ingest_results(self, run_id: str) -> list[dict[str, Any]] | None:
         """Move a finished run's result file into state.db and return the results.
 
-        Safe to call more than once: once the file is gone, stored results are
-        returned unchanged.
+        Safe to call more than once, and from more than one thread (the worker
+        and a page asking for the results): once the file is gone, stored
+        results are returned unchanged.
         """
-        path = self._result_path(run_id)
-        if not path.exists():
-            return self.state.get_run_results(run_id)
-        results = read_results(path)
-        self.state.set_run_results(run_id, results)
-        try:
-            path.unlink()
-        except OSError:
-            pass
-        return results
+        with _INGEST_LOCK:
+            path = self._result_path(run_id)
+            if not path.exists():
+                return self.state.get_run_results(run_id)
+            results = read_results(path)
+            self.state.set_run_results(run_id, results)
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            return results
+
+    def finish_results(self, run_id: str) -> None:
+        """Store a finished run's results and grade it, results file or not."""
+        results = self.ingest_results(run_id)
+        self._grade_finished_run(run_id, results or [])
 
     def read_log(self, run_id: str, max_bytes: int = 200_000) -> str:
         record = self.state.get_run(run_id)
@@ -366,9 +402,13 @@ class RunQueueManager:
                     pass
         finally:
             try:
-                self.ingest_results(run_id)
+                self.finish_results(run_id)
             except Exception:
                 logger.exception("run %s failed while storing its results", run_id)
+            try:
+                self._kept_path(run_id).unlink(missing_ok=True)
+            except OSError:
+                pass
             with self._cond:
                 self._running.pop(run_id, None)
                 self._run_threads.pop(run_id, None)
@@ -390,7 +430,13 @@ class RunQueueManager:
         log_path = Path(str(run["log_path"]))
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
+        from .responsible_use import blocked_reason
+
         try:
+            # Checked again here, for runs queued before an owner's acceptance was withdrawn.
+            blocked = blocked_reason(self.state, task_id, dict(run.get("options") or {}))
+            if blocked:
+                raise ValueError(blocked)
             execution = self.registry.build_execution(task_id, dict(run.get("options") or {}))
         except (KeyError, ValueError, TypeError) as exc:
             message = f"Task build failed: {exc}"
@@ -418,6 +464,14 @@ class RunQueueManager:
                 env[key] = os.environ[key]
         env.update(self.environment_provider())
         env.update(execution.env)
+        # Recipes someone chose to leave as they are; cleanup jobs skip them.
+        # Passed as a file: a long list overflows an environment variable.
+        from . import kept
+        from ..kept_recipes import PATH_ENV_KEY as KEPT_PATH_ENV_KEY
+
+        kept_path = self._kept_path(run_id)
+        kept_path.write_text(json.dumps(kept.job_env(self.state)), encoding="utf-8")
+        env[KEPT_PATH_ENV_KEY] = str(kept_path)
         # Suppress urllib3's LibreSSL warning — macOS ships LibreSSL which triggers
         # a noisy NotOpenSSLWarning on every import; it's harmless and clutters logs.
         # Filter format: action:message:category:module:lineno
@@ -515,7 +569,7 @@ class RunQueueManager:
                     bufsize=1,
                     start_new_session=True,
                 )
-            except FileNotFoundError as exc:
+            except OSError as exc:
                 message = f"Failed to start process: {exc}"
                 log_file.write(message + "\n")
                 self.state.update_run_status(

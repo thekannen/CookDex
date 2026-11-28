@@ -30,7 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .api_client import MealieApiClient
+from . import kept_recipes
+from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
 from .db_client import resolve_db_client, wants_db
 from .deleted_recipes import CopyError, RecipeArchive
@@ -181,6 +182,17 @@ class RecipeDeduplicator:
         total = len(recipes)
 
         groups = _group_duplicates(recipes)
+        # Recipes someone chose to leave as they are aren't removed, and a kept
+        # copy isn't renamed.
+        kept = kept_recipes.load()
+        kept_keepers: set[str] = set()
+        if kept:
+            for group in groups:
+                group.duplicates = [d for d in group.duplicates if not kept_recipes.is_kept(d, kept)]
+                if kept_recipes.is_kept(group.keeper, kept):
+                    group.keep_name = ""
+                    kept_keepers.add(str(group.keeper.get("slug") or ""))
+            groups = [g for g in groups if g.duplicates]
         total_dupes = sum(len(g.duplicates) for g in groups)
         print(
             f"[start] {total} recipes scanned -> {len(groups)} duplicate groups, "
@@ -191,6 +203,7 @@ class RecipeDeduplicator:
         action_log: list[dict] = []
         deleted = 0
         failed = 0
+        refused = 0
         action_idx = 0
 
         plan = load_apply_plan("dedup")
@@ -210,6 +223,7 @@ class RecipeDeduplicator:
                             "keeper_name": str(group.keeper.get("name") or ""),
                             "removed_slug": str(dupe.get("slug") or ""),
                             "removed_name": str(dupe.get("name") or ""),
+                            "updated_at": kept_recipes.stamp(dupe),
                             "status": "skipped",
                         })
                         continue
@@ -228,6 +242,7 @@ class RecipeDeduplicator:
                     "keeper_name": keeper_name,
                     "removed_slug": dupe_slug,
                     "removed_name": dupe_name,
+                    "updated_at": kept_recipes.stamp(dupe),
                 }
                 # Keep a copy first, whichever way it's deleted; without one, it stays.
                 try:
@@ -238,17 +253,24 @@ class RecipeDeduplicator:
                     entry["status"] = "error"
                     entry["error"] = f"Not deleted: {exc}"
                     return entry
+                uncertain = False
                 try:
                     self.client.delete_recipe(dupe_slug)
                     entry["status"] = "deleted"
                 except Exception as api_exc:
+                    uncertain = isinstance(api_exc, RecipeDeleteUncertain)
                     if self._try_db_delete(dupe_slug):
                         entry["status"] = "deleted"
                         entry["method"] = "db"
+                    elif isinstance(api_exc, RecipeDeleteRefused):
+                        # One stubborn recipe shouldn't fail the run; it's left as it was.
+                        entry["status"] = "skipped"
+                        entry["error"] = str(api_exc)
                     else:
                         entry["status"] = "error"
                         entry["error"] = str(api_exc)
-                if entry["status"] == "deleted":
+                # Kept when it's gone, or when Mealie couldn't say whether it is.
+                if entry["status"] == "deleted" or uncertain:
                     entry["copy_id"] = copy["id"]
                 else:
                     self.archive.forget(copy["id"])
@@ -263,6 +285,9 @@ class RecipeDeduplicator:
                         deleted += 1
                         method = f" (via {entry['method']})" if entry.get("method") else ""
                         print(f"[ok] {action_idx}/{to_delete} {entry['removed_slug']} kept={entry['keeper_slug']}{method}", flush=True)
+                    elif entry["status"] == "skipped":
+                        refused += 1
+                        print(f"[skip] {entry['removed_slug']}: {entry['error']}", flush=True)
                     else:
                         failed += 1
                         print(f"[error] {entry['removed_slug']}: {entry.get('error', 'unknown')}", flush=True)
@@ -281,6 +306,7 @@ class RecipeDeduplicator:
                         "keeper_name": keeper_name,
                         "removed_slug": dupe_slug,
                         "removed_name": dupe_name,
+                        "updated_at": kept_recipes.stamp(dupe),
                         "status": "planned",
                     }
                     better = f" (renamed '{group.rename_to}')" if group.rename_to else ""
@@ -295,7 +321,9 @@ class RecipeDeduplicator:
             removed = {entry["removed_slug"] for entry in action_log if entry.get("status") == "deleted"}
             for group in groups:
                 keeper_slug = str(group.keeper.get("slug") or "")
-                new_name = group.rename_to if keep_names is None else keep_names.get(keeper_slug, "")
+                new_name = "" if keeper_slug in kept_keepers else (
+                    group.rename_to if keep_names is None else keep_names.get(keeper_slug, "")
+                )
                 if not new_name or not any(str(d.get("slug") or "") in removed for d in group.duplicates):
                     continue
                 entry = {"slug": keeper_slug, "old_name": str(group.keeper.get("name") or ""), "new_name": new_name}
@@ -327,6 +355,7 @@ class RecipeDeduplicator:
                 **({"keep_new_name": keep_new[entry["keeper_slug"]]} if keep_new.get(entry["keeper_slug"]) else {}),
                 "source_url": entry["canonical_url"],
                 "status": {"deleted": "applied"}.get(entry["status"], entry["status"]),
+                **({"updated_at": entry["updated_at"]} if entry.get("updated_at") else {}),
                 **({"error": entry["error"]} if entry.get("error") else {}),
             }
             for entry in action_log
@@ -339,6 +368,7 @@ class RecipeDeduplicator:
                 "duplicates_found": total_dupes,
                 "deleted": deleted,
                 "failed": failed,
+                "not_deleted": refused,
                 "mode": "apply" if executable else "audit",
             },
             "actions": action_log,
@@ -365,6 +395,7 @@ class RecipeDeduplicator:
             "Duplicates Found": total_dupes,
             "Deleted": deleted,
             "Failed": failed,
+            **({"Not Deleted": refused} if refused else {}),
             "Mode": mode,
         })
         return report

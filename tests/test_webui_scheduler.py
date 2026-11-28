@@ -267,6 +267,54 @@ class TestFireRechecksPolicy:
         svc.runner.enqueue.assert_called_once()
 
 
+def _signed_acceptance() -> dict:
+    """An acceptance as an owner's click stores it: hashed and signed."""
+    from cookdex.webui_server import responsible_use
+
+    responsible_use.configure("test-master-key")
+    stored: dict = {}
+
+    class _State:
+        def set_document(self, key, value):
+            stored["record"] = value
+
+    responsible_use.accept(_State(), "owner")
+    return stored["record"]
+
+
+class TestFireChecksDiscoverTerms:
+    """A schedule that runs Discover waits for an owner to accept its terms."""
+
+    def _svc(self, tmp_path, schedule: dict, accepted: bool):
+        from unittest.mock import MagicMock
+
+        svc = _make_service(tmp_path)
+        svc.state.get_schedule.return_value = {"enabled": True, **schedule}
+        svc.registry.task_ids = {"recipe-dredger", "workflow"}
+        svc.registry.build_execution.return_value = MagicMock(dangerous_requested=False)
+        svc.state.list_task_policies.return_value = {}
+        svc.state.get_document.return_value = _signed_acceptance() if accepted else None
+        return svc
+
+    DREDGER = {"task_id": "recipe-dredger", "options": {"dry_run": True}}
+    AUTOMATION = {"task_id": "workflow", "options": {"workflow": {"steps": [{"task_id": "recipe-dredger", "options": {}}]}}}
+
+    @pytest.mark.parametrize("schedule", [DREDGER, AUTOMATION])
+    def test_skipped_until_accepted(self, tmp_path, schedule):
+        svc = self._svc(tmp_path, schedule, accepted=False)
+        svc._fire_schedule("s1")
+        svc.runner.enqueue.assert_not_called()
+        svc.runner.record_skipped.assert_called_once()
+        assert "responsible-use" in svc.runner.record_skipped.call_args.args[3]
+        svc.state.touch_schedule_enqueue.assert_called_once_with("s1")
+
+    @pytest.mark.parametrize("schedule", [DREDGER, AUTOMATION])
+    def test_runs_once_accepted(self, tmp_path, schedule):
+        svc = self._svc(tmp_path, schedule, accepted=True)
+        svc._fire_schedule("s1")
+        svc.runner.enqueue.assert_called_once()
+
+
 
 def test_last_due_time_is_the_latest_occurrence_before_now():
     start = datetime(2030, 1, 6, 8, 0, tzinfo=timezone.utc)
@@ -327,6 +375,7 @@ def test_state_db_migrations_are_numbered_and_run_once(tmp_path):
     conn = sqlite3.connect(db)
     assert migrations.current_version(conn) == applied[-1]
     assert {"role", "last_sign_in", "force_password_reset"} <= migrations._columns(conn, "users")
+    assert "warning_text" in migrations._columns(conn, "runs")
     assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'apscheduler_jobs'").fetchone() is None
     conn.close()
     assert migrations.migrate(str(db)) == []

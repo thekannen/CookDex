@@ -2,13 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
-import wordmark from "./assets/CookDex_wordmark.webp";
-import emblem from "./assets/CookDex_light.webp";
 
 import { DOCS_URL, NAV_ITEMS, PAGE_META } from "./constants";
 import { api, normalizeErrorMessage, isOwnerRole, userRoleLabel } from "./utils.jsx";
 import Icon from "./components/Icon";
+import { BrandLockup, BrandMark } from "./components/BrandLogo.jsx";
 import UpdateNotice from "./components/UpdateNotice.jsx";
+import TermsNotice from "./components/TermsNotice.jsx";
 import MealieStatus from "./components/MealieStatus";
 import { JOBS } from "./features/tools/catalog.mjs";
 import LibraryPage from "./features/library/LibraryPage";
@@ -292,7 +292,10 @@ export default function App() {
       for (const run of runs) {
         if (announcedHere && run.task_id === "recipe-restore") continue;
         const old = prev.find((r) => r.run_id === run.run_id);
-        if (old && old.status === "running" && run.status === "succeeded") {
+        if (old && old.status === "running" && run.status === "succeeded" && run.warning) {
+          const title = taskTitleById.get(run.task_id) || run.task_id;
+          showNotice(`${title} finished, but something needs attention. Open it under Recent activity in Tools.`, { tone: "warning" });
+        } else if (old && old.status === "running" && run.status === "succeeded") {
           showNotice(runFinishedMessage(run), { tone: run.options?.dry_run === false ? "success" : "info" });
         } else if (old && old.status === "running" && run.status === "failed") {
           const title = taskTitleById.get(run.task_id) || run.task_id;
@@ -652,7 +655,7 @@ export default function App() {
     return (
       <main className="auth-shell">
         <section className="auth-left">
-          <img src={wordmark} alt="CookDex" className="auth-wordmark" />
+          <BrandLockup className="auth-wordmark" />
           <p className="auth-badge">Let's get you set up</p>
           <h1>A tidier Mealie library, without the busywork.</h1>
           <p>
@@ -732,7 +735,7 @@ export default function App() {
     return (
       <main className="auth-shell">
         <section className="auth-left">
-          <img src={wordmark} alt="CookDex" className="auth-wordmark" />
+          <BrandLockup className="auth-wordmark" />
           <p className="auth-badge">Welcome back</p>
           <h1>Sign in to CookDex.</h1>
           <p>Keeps your Mealie library tidy: clean-ups, tags and categories, new recipes, and backups.</p>
@@ -772,13 +775,13 @@ export default function App() {
         <button className="icon-btn" onClick={() => setMobileSidebarOpen(true)} aria-label="Open menu">
           <Icon name="menu" />
         </button>
-        <img src={wordmark} alt="CookDex" className="brand-mark" />
+        <BrandLockup className="brand-mark" />
       </div>
       {mobileSidebarOpen && <div className="mobile-sidebar-backdrop" onClick={() => setMobileSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileSidebarOpen ? "mobile-open" : ""}`}>
         <div className="sidebar-top">
           <div className="brand-wrap">
-            <img src={sidebarCollapsed ? emblem : wordmark} alt="CookDex" className="brand-mark" />
+            {sidebarCollapsed ? <BrandMark className="brand-mark" /> : <BrandLockup className="brand-mark" />}
           </div>
           <button className="icon-btn" onClick={() => {
             if (window.innerWidth <= 760) {
@@ -853,6 +856,12 @@ export default function App() {
 
       <section className="content-shell">
         {session ? <MealieStatus isOwner={isOwnerRole(session?.role)} onOpenSettings={() => navigateTo("settings")} /> : null}
+        <TermsNotice
+          signedIn={Boolean(session)}
+          isOwner={isOwner}
+          onPage={activePage === "discover"}
+          onOpen={() => navigateTo("discover")}
+        />
         {showPageHeader ? (
           <header className="page-header card">
             <div>

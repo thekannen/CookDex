@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from .. import automations as store
 from ..deps import ROLE_OWNER, Services, enforce_safety, require_editor_session, require_services
+from ..responsible_use import blocked_reason
 from ..state import utc_now_iso
 from ..tasks import WORKFLOW_TASK
 
@@ -254,5 +255,9 @@ def run_automation(
     doc = store.load(services.state)
     record = _get(doc, automation_id)
     options = store.workflow_options(record, mode="preview" if payload.preview else None)
+    # Refused now, like a direct run, rather than failing once it starts.
+    blocked = blocked_reason(services.state, WORKFLOW_TASK, options)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
     enforce_safety(services, WORKFLOW_TASK, options, confirmed_by_owner=bool(payload.confirmed and _is_owner(session)))
     return services.runner.enqueue(task_id=WORKFLOW_TASK, options=options, triggered_by=str(session["username"]))

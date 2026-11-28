@@ -53,3 +53,6 @@
 .settings-deploy-list li { display: grid; gap: 0.1rem; }
 
 .settings-deploy-list code { font-size: 0.74rem; overflow-wrap: anywhere; }
+
+/* The AI service picker: a service, its address when it's another one, and where to get a key. */
+.ai-service { display: grid; gap: 0.4rem; }

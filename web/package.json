@@ -1,7 +1,7 @@
 {
   "name": "cookdex-web",
   "private": true,
-  "version": "2026.11.3",
+  "version": "2026.11.4",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
@@ -16,6 +16,9 @@
     "qa:smoke": "node scripts/webui_smoke_playwright.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource/bricolage-grotesque": "^5.3.0",
+    "@fontsource/cascadia-code": "^5.3.0",
     "@radix-ui/react-dialog": "^1.1.23",
     "@tanstack/react-query": "^5.104.0",
     "date-fns": "^4.1.0",

@@ -4,6 +4,94 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.11.4] - 2026-11-28
+
+The stable release of everything in the 2026.11.4 betas: published as `latest` and `v2026.11.4`. Coming from 2026.11.3, it brings:
+
+- **Discover, checked against each site's terms.** The suggested sources are refreshed: 125 sites across nine cuisine groups, each checked against its terms of use, with the ones that ban automated access taken off. A banner offers the new suggestions and lists your sources that are no longer suggested. Nothing changes until you choose. (#209)
+- **Discover asks an owner to accept its responsible-use terms.** A banner on every page links to them until an owner does. The acceptance is tied to the exact wording and can't be edited by hand.
+- **Adding sources works on more sites, and says why it failed.** Sources that point at one section of a site, like a recipes section, stay in that section. (#209)
+- **Leave as is.** Recipes a cleanup flags but can't act on, like a page Mealie won't delete or a name that would match another recipe, can be left alone so they stop coming back after every scan.
+- **Runs that need attention say so.** A run that finished but didn't fully succeed shows "Needs attention" with the reason, and one that logged errors shows as failed. (#218)
+- **Tag & Categorize accepts an AI answer about a single recipe.** Thanks to Gen-X-Jim for the report and fix. (#218)
+- **The AI helper works with Gemini, OpenRouter and other OpenAI-compatible services,** picked from a list. (#222)
+- **Cleanups keep recipes safe:** a recipe Mealie refuses to delete is skipped instead of failing the job, and a delete that times out keeps its copy in Recently deleted.
+- **A redrawn CookDex logo** and an app that follows the brand style guide.
+
+**Before you upgrade:** scheduled Discover runs, and automations with a Discover step, are skipped until an owner accepts the terms on the Discover page.
+
+The beta notes below have the details. Before release, the betas went through a four-part review (security, data integrity, correctness and tests), and the release candidate was tested against a 12,194-recipe Mealie library, with the library scan, cleanup and Discover run as previews and then live.
+
+### Changed since 2026.11.4-beta.5
+- **Every page says when Discover has terms to accept** — Until an owner accepts Discover's responsible-use terms, a banner on every other page links to them. Owners see "Review the terms"; editors see that an owner has to accept them.
+- **The terms acceptance can't be edited by hand** — Accepting records a fingerprint of the exact wording shown and is signed with CookDex's master key. If the wording changes, or the saved acceptance is changed by hand, an owner has to accept again. An acceptance from an earlier beta needs accepting once more.
+- **Small fixes from testing** — On a narrow screen a run's details keep the title readable, a review that "Leave as is" has emptied closes itself, and the warning for one unclassified recipe reads correctly.
+
+## [2026.11.4-beta.5] - 2026-11-28
+
+The fifth 2026.11.4 beta, and the release candidate: published as `beta` and `v2026.11.4-beta.5` only; `latest` stays on 2026.11.3. It brings the fixes from the release review, makes it clear the AI helper works with Gemini and other OpenAI-compatible services, and keeps "Leave as is" and recipe copies safe in every cleanup.
+
+### Fixed
+- **"Leave as is" holds everywhere** — A recipe left as is could still be renamed by applying an older review, or removed as a duplicate, and a long list of them could stop every job from starting. Now every cleanup leaves those recipes alone, however long the list.
+- **A delete that times out keeps its copy** — If Mealie answered a delete with an error but finished it anyway, the saved copy in Recently deleted could be thrown away too. CookDex now checks whether the recipe is really still there before dropping its copy, and keeps the copy when it can't tell.
+- **Sources for one section of a site stay in that section** — If none of the pages CookDex read from a site's sitemap were under the source's section, Discover crawled the whole site instead. It now reads the sitemaps named for that section and visits nothing outside it. The suggested Nosher source finds its recipes this way.
+- **Runs that recovered aren't marked failed** — An AI answer that couldn't be read but was retried, or a backup that couldn't trim older ones before a change, no longer marks the run as failed. A run that wrote no results is now checked too.
+- **The AI service picker resets** — After saving or discarding, Settings shows the service that's actually saved, and switching service clears the model list.
+- **Safer outside requests** — Adding a source doesn't wait on a site's retry delay, robots.txt and sitemap downloads are size-limited, and the AI connection test doesn't follow redirects.
+
+### Changed
+- **The AI helper shows it works with Gemini and other compatible services** — "OpenAI or compatible" now has a Service choice: OpenAI, Google Gemini, OpenRouter, or another service with an OpenAI-compatible API. Picking one fills in its address and links to where to get a key. The key and model settings no longer assume OpenAI, and testing a service without a model chosen asks you to pick one instead of failing on OpenAI's default model. (#222)
+
+## [2026.11.4-beta.4] - 2026-11-26
+
+The fourth 2026.11.4 beta: published as `beta` and `v2026.11.4-beta.4` only; `latest` stays on 2026.11.3. Tag & Categorize accepts an AI answer about a single recipe, and a run that finished but needs attention now shows a warning instead of looking fully done. Thanks to Gen-X-Jim for the report and fix (#218).
+
+### Changed
+- **Runs that need attention say so** — A run that finished but didn't fully succeed now shows "Finished with a warning", with the reason, in Recent activity, the run's details, Tools and the notice when it ends. That covers warnings in its log, changes it skipped or couldn't make, and recipes the AI couldn't classify. A run that logged errors shows as failed, even if the job itself exited cleanly. Before, all of these showed as finished. (#218)
+
+### Fixed
+- **Tag & Categorize accepts an AI answer about one recipe** — Asked about a single recipe, models such as OpenAI's gpt-4o-mini and gpt-4.1-mini often answer with that recipe's entry on its own instead of a list holding it. CookDex treated that as unreadable, retried four more times, and left the recipe unclassified. It now reads it like any other answer. Thanks to Gen-X-Jim for tracking this down. (#218)
+
+## [2026.11.4-beta.3] - 2026-11-24
+
+The third 2026.11.4 beta: published as `beta` and `v2026.11.4-beta.3` only; `latest` stays on 2026.11.3. Recipes a cleanup flags but can't act on can be left as they are, so they stop coming back after every scan, and Organize no longer offers to delete tags a cookbook uses.
+
+### Added
+- **Leave as is** — In a cleanup review, "Leave as is" (or "Leave all as is" for a whole list) tells CookDex to stop flagging a recipe: a page Mealie won't delete, or a name that can't be cleaned up without matching another recipe. The Library stops listing it, and cleanups skip it, including scheduled ones, until the recipe changes in Mealie. "N recipes left as is", beside Needs attention, lists them, with Check again to bring any back. Before, those recipes came back after every scan.
+
+### Fixed
+- **Tags, categories and tools a cookbook uses aren't offered as unused** — Organize listed a tag with no recipes as unused, and "Delete all unused" included it, even when a cookbook's filter used it. Applying then skipped it, because Mealie won't delete it. It now shows which cookbook uses it, stays out of the unused list, and its Delete button explains why it's unavailable.
+
+## [2026.11.4-beta.2] - 2026-11-24
+
+The second 2026.11.4 beta: published as `beta` and `v2026.11.4-beta.2` only; `latest` stays on 2026.11.3. Discover is clearly locked until its terms are accepted, adding a source explains why it failed, and a recipe Mealie can't delete no longer stops a cleanup.
+
+### Changed
+- **Discover is clearly locked until its terms are accepted** — The responsible-use terms now float over the Discover page, and everything under them is dimmed and can't be used until an owner accepts. Before, the run controls just disappeared, which was easy to miss.
+
+### Fixed
+- **Adding a source says why it failed** — Instead of "Site is not reachable: HTTP 403", it explains what the site's answer means: the site refused CookDex and may block automated visitors, nothing was found at that address, the site asked CookDex to slow down, or it took too long to answer. (#209)
+- **Discover groups with sources switched on can be collapsed** — A group opens on its own when a source in it is on, but clicking its name now closes it, too.
+- **One recipe Mealie can't delete no longer stops the cleanup** — Mealie sometimes refuses to delete a recipe because of leftover rows in its own database, answering with a confusing "Recipe already exists" (a known Mealie bug, [mealie#6890](https://github.com/mealie-recipes/mealie/issues/6890)). The junk filter and duplicate finder now skip that recipe with a plain explanation, count it under "Not Deleted", and carry on. Before, the job failed, and the rest of the data maintenance pipeline stopped with it.
+
+## [2026.11.4-beta.1] - 2026-11-24
+
+The first 2026.11.4 beta: published as `beta` and `v2026.11.4-beta.1` only; `latest` stays on 2026.11.3. Discover gets a refreshed list of 125 suggested sources, checked against each site's terms of use, and asks an owner to accept its responsible-use terms before it runs. Adding a source and finding sitemaps work on more sites, and the CookDex logo is redrawn.
+
+**Before you upgrade:** scheduled Discover runs, and automations with a Discover step, are skipped until an owner accepts the terms on the Discover page.
+
+### Changed
+- **A refreshed list of suggested sources, checked against each site's terms** — We read the terms of use of every suggested site. 15 ban automated access, including Serious Eats, Bon Appétit, Food & Wine, Simply Recipes and King Arthur Baking, and 3 couldn't be read, so they're no longer suggested. 6 more were gone or refuse CookDex, and Woks of Life moved to a new address. 65 new sites were added, with new European, Vegan & Gluten-Free and Southern & Soul groups and many more cuisines in the others. There are now 125 suggestions, and each records what its terms say and when they were checked.
+- **Discover shows when the suggestions change** — A banner lists the new suggestions and any of your sources that aren't suggested any more, with the reason. Nothing changes until you choose: new sources are added switched off, and you pick which old ones to remove. You can also dismiss it and keep everything.
+- **Discover asks an owner to accept its responsible-use terms first** — You choose which sites Discover visits, so following their terms is up to you. Until an owner accepts this on the Discover page, Discover's previews, imports, schedules and automation steps don't run. Scheduled runs are skipped with a note saying why.
+- **A sharper CookDex logo** — The chef's-hat-and-book logo is redrawn as a clean vector, so it stays crisp at any size and in both themes. The sidebar, sign-in, and setup screens use it instead of the old blurred image, and the browser tab icon, home-screen icon, and favicon are new. The full brand kit (logo files, colors, type, and usage notes) lives in `branding/`.
+- **Brand fonts and colors throughout** — Page titles use the brand's display font, and the app now ships its own copy of Inter and Cascadia Code instead of relying on fonts installed on your computer. Badges, the run log, warning banners, and the Preview/Live switch use the brand palette, and buttons, small orange text, and icons use a darker orange so their text is easier to read.
+
+### Fixed
+- **Adding a source no longer fails on sites that block unknown clients** — The check when you add a source now sends the same CookDex request headers as Discover itself, so sites such as Just One Cookbook (HTTP 403) and King Arthur Baking (HTTP 406) can be added. It also finds a site's sitemap the same way Discover does. (#209)
+- **Sources that point at a section of a site, such as King Arthur Baking's /recipes, find their recipes** — Discover looked for robots.txt and the sitemap under /recipes instead of at the site's root, so it reported no accessible sitemap. It now reads them from the root and keeps only the pages under that section. (#209)
+- **Smitten Kitchen finds its recipes** — When a site's robots.txt lists a Google News sitemap first, Discover read that and found nothing, since a news sitemap lists only the last few days of posts. It now tries the site's full sitemaps first. (#209)
+
 ## [2026.11.3] - 2026-11-21
 
 The stable release of everything in the 2026.11.3 betas: published as `latest` and `v2026.11.3`. Coming from 2026.11.2, it brings:

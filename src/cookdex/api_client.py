@@ -62,6 +62,26 @@ def mealie_unreachable(exc: BaseException) -> bool:
     return False
 
 
+class RecipeDeleteRefused(Exception):
+    """Mealie refused to delete a recipe because of a conflict in its own database."""
+
+    def __init__(self, slug: str) -> None:
+        super().__init__(
+            "Mealie couldn't delete this recipe because of a database conflict on its side "
+            "(a known Mealie bug, mealie-recipes/mealie#6890). The recipe is unchanged."
+        )
+        self.slug = slug
+
+
+class RecipeDeleteUncertain(Exception):
+    """A delete failed in an unclear way (a timeout, say) and Mealie couldn't
+    say afterwards whether the recipe is still there. Keep its copy."""
+
+    def __init__(self, slug: str, cause: Exception) -> None:
+        super().__init__(f"{cause} (couldn't confirm it's still in Mealie, so its copy is kept)")
+        self.slug = slug
+
+
 @dataclass
 class MealieApiClient:
     base_url: str
@@ -293,6 +313,18 @@ class MealieApiClient:
             raise requests.HTTPError(f"GET /recipes/{slug} returned invalid payload type: {type(data).__name__}")
         return data
 
+    def recipe_exists(self, slug: str) -> bool | None:
+        """Whether Mealie still has a recipe: True, False, or None if it couldn't tell."""
+        try:
+            response = self._request_raw("GET", f"/recipes/{slug}", timeout=60, check=False)
+        except requests.RequestException:
+            return None
+        if response.status_code == 404:
+            return False
+        if response.status_code == 200:
+            return True
+        return None
+
     def patch_recipe(self, slug: str, payload: dict[str, Any]) -> dict[str, Any]:
         data = self.request_json("PATCH", f"/recipes/{slug}", json=payload, timeout=60)
         if isinstance(data, dict):
@@ -300,7 +332,25 @@ class MealieApiClient:
         return {}
 
     def delete_recipe(self, slug: str) -> None:
-        self._request_raw("DELETE", f"/recipes/{slug}", timeout=60)
+        """Delete a recipe. Returns once it's gone, even if the delete itself
+        answered with an error (a busy Mealie can time out on a delete it still
+        finishes). Raises if it's still there, RecipeDeleteRefused when Mealie's
+        own database blocks it, and RecipeDeleteUncertain when it can't tell."""
+        try:
+            self._request_raw("DELETE", f"/recipes/{slug}", timeout=60)
+        except requests.HTTPError as exc:
+            response = exc.response
+            # Mealie answers every database integrity error on a recipe with
+            # 400 "Recipe already exists", even on a delete. There it means
+            # leftover rows in Mealie's database block the delete.
+            if response is not None and response.status_code == 400 and "already exists" in (response.text or ""):
+                raise RecipeDeleteRefused(slug) from exc
+            still_there = self.recipe_exists(slug)
+            if still_there is False:
+                return
+            if still_there is None:
+                raise RecipeDeleteUncertain(slug, exc) from exc
+            raise
 
     def create_recipe(self, name: str) -> str:
         """Create an empty recipe and return its slug."""

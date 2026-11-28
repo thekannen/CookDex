@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import logging
+import re
 import zlib
 from typing import List, Optional
 from urllib import robotparser
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
 
 from ..url_security import request_with_url_validation, validate_service_url
+from .rate_limiter import read_capped, read_robots_txt
 from .models import RecipeCandidate
 from .storage import DredgerStore
 
@@ -19,6 +21,35 @@ logger = logging.getLogger("dredger")
 
 # Sitemaps are capped at 50 MB uncompressed by the sitemaps protocol.
 MAX_SITEMAP_BYTES = 50 * 1024 * 1024
+# Sub-sitemaps read per index: a few for a whole site, more for a section,
+# whose pages may be spread through the site's sitemaps.
+SUB_SITEMAPS = 3
+SECTION_SUB_SITEMAPS = 10
+
+
+def _site_root(site_url: str) -> str:
+    """The scheme and host of a source address: where robots.txt lives."""
+    parts = urlsplit(site_url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _site_path(site_url: str) -> str:
+    """The section a source points at, such as ``/recipes``, or "" for a whole site."""
+    return urlsplit(site_url).path.rstrip("/")
+
+
+def _host(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _in_section(url: str, site_url: str) -> bool:
+    """Whether ``url`` sits under the section of the site that ``site_url`` names."""
+    section = _site_path(site_url)
+    if _host(url) != _host(site_url):
+        return False
+    path = urlsplit(url).path
+    return path == section or path.startswith(f"{section}/")
 
 
 def _sitemap_body(content: bytes) -> bytes:
@@ -33,7 +64,7 @@ def _sitemap_body(content: bytes) -> bytes:
 
 
 class SitemapCrawler:
-    def __init__(self, session: requests.Session, store: DredgerStore,
+    def __init__(self, session: requests.Session, store: Optional[DredgerStore],
                  cache_expiry_days: int = 7) -> None:
         self.session = session
         self.store = store
@@ -43,32 +74,34 @@ class SitemapCrawler:
     def _sitemaps_from_robots(self, base_url: str) -> List[str]:
         robots_url = f"{base_url.rstrip('/')}/robots.txt"
         try:
-            response = request_with_url_validation(self.session, "GET", robots_url, timeout=5)
-            if response.status_code != 200:
+            text = read_robots_txt(self.session, robots_url)
+            if text is None:
                 return []
 
             parser = robotparser.RobotFileParser(robots_url)
-            parser.parse(response.text.splitlines())
+            parser.parse(text.splitlines())
             return parser.site_maps() or []
         except Exception:
             return []
 
     def find_sitemap(self, base_url: str) -> Optional[str]:
         normalized_base = base_url.rstrip("/")
-        for sitemap in self._sitemaps_from_robots(normalized_base):
+        # robots.txt only ever lives at the root of a host, even when the
+        # source points at a section such as /recipes.
+        root = _site_root(normalized_base)
+        # A Google News sitemap only lists the last few days of posts, so it
+        # is tried after the site's full sitemaps.
+        robots_sitemaps = sorted(self._sitemaps_from_robots(root), key=lambda url: "news" in url.lower())
+        for sitemap in robots_sitemaps:
             try:
-                sitemap_url = urljoin(f"{normalized_base}/", sitemap.strip())
+                sitemap_url = urljoin(f"{root}/", sitemap.strip())
                 return validate_service_url(sitemap_url)
             except Exception:
                 continue
 
-        candidates = [
-            f"{normalized_base}/sitemap_index.xml",
-            f"{normalized_base}/sitemap.xml",
-            f"{normalized_base}/wp-sitemap.xml",
-            f"{normalized_base}/post-sitemap.xml",
-            f"{normalized_base}/recipe-sitemap.xml",
-        ]
+        names = ["sitemap_index.xml", "sitemap.xml", "wp-sitemap.xml", "post-sitemap.xml", "recipe-sitemap.xml"]
+        bases = [normalized_base] if normalized_base == root else [normalized_base, root]
+        candidates = [f"{base}/{name}" for base in bases for name in names]
 
         for url in candidates:
             try:
@@ -88,7 +121,7 @@ class SitemapCrawler:
     def fetch_sitemap_urls(self, url: str, depth: int = 0) -> List[str]:
         return self._collect_sitemap_urls(url, depth, failures=[])
 
-    def _collect_sitemap_urls(self, url: str, depth: int, failures: List[str]) -> List[str]:
+    def _collect_sitemap_urls(self, url: str, depth: int, failures: List[str], section: str = "") -> List[str]:
         """URLs from a sitemap or sitemap index. Sitemaps that couldn't be
         fetched or read are added to ``failures``, so a partial or empty
         result from a bad fetch isn't mistaken for the site's real list."""
@@ -96,12 +129,13 @@ class SitemapCrawler:
             return []
 
         try:
-            response = request_with_url_validation(self.session, "GET", url, timeout=10)
+            response = request_with_url_validation(self.session, "GET", url, timeout=10, stream=True)
             if response.status_code != 200:
+                response.close()
                 failures.append(url)
                 return []
 
-            soup = BeautifulSoup(_sitemap_body(response.content), "xml")
+            soup = BeautifulSoup(_sitemap_body(read_capped(response, MAX_SITEMAP_BYTES)), "xml")
             all_urls: List[str] = []
 
             if soup.find("sitemap"):
@@ -111,12 +145,17 @@ class SitemapCrawler:
                     if loc_tag and loc_tag.text:
                         sub_maps.append(loc_tag.text.strip())
 
-                targets = [s for s in sub_maps if "post" in s or "recipe" in s]
+                # Sub-sitemaps named for the section first: /the-nosher -> nosher-sitemap.xml.
+                words = [w for w in re.split(r"[^a-z0-9]+", section.rsplit("/", 1)[-1].lower()) if len(w) > 3]
+                targets = [s for s in sub_maps if any(w in s.rsplit("/", 1)[-1].lower() for w in words)]
+                if not targets:
+                    targets = [s for s in sub_maps if "post" in s or "recipe" in s]
                 if not targets:
                     targets = sub_maps
 
-                for sub_map in targets[:3]:
-                    all_urls.extend(self._collect_sitemap_urls(sub_map, depth + 1, failures))
+                limit = SECTION_SUB_SITEMAPS if section else SUB_SITEMAPS
+                for sub_map in targets[:limit]:
+                    all_urls.extend(self._collect_sitemap_urls(sub_map, depth + 1, failures, section))
                 return all_urls
 
             if soup.find("url"):
@@ -152,7 +191,19 @@ class SitemapCrawler:
             return []
 
         failures: List[str] = []
-        urls = self._collect_sitemap_urls(sitemap_url, 0, failures)
+        section = _site_path(site_url)
+        urls = self._collect_sitemap_urls(sitemap_url, 0, failures, section)
+        if section:
+            # A source like example.com/recipes means just that section, but
+            # the site's sitemap usually lists every page it has. Only the
+            # section is visited, even if that leaves nothing.
+            urls = [url for url in urls if _in_section(url, site_url)]
+            if not urls and not failures:
+                self.last_error = (
+                    f"None of the pages in this site's sitemap are under {section}. "
+                    "Check the source address, or add the whole site instead."
+                )
+                return []
         if failures:
             self.last_error = "One or more sitemaps couldn't be read. This source was only partly checked; try again later."
         # Only a complete, non-empty list is cached: caching a failed fetch

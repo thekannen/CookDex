@@ -212,3 +212,22 @@ test("applied categorize items read in the past tense, with skips first", async 
   const order = sortCategorize([{ slug: "a", status: "applied" }, { slug: "b", status: "skipped" }, { slug: "c", status: "error" }]);
   assert.deepEqual(order.map((item) => item.slug), ["c", "b", "a"]);
 });
+
+test("withoutKept hides recipes left as is until they change", async () => {
+  const { withoutKept } = await import("../src/features/run-results/model.mjs");
+  const collected = {
+    deleteGroups: {
+      junk: [{ slug: "about-us", updated_at: "t1" }, { slug: "contact", updated_at: "t1" }],
+      duplicate: [{ slug: "chili-2", updated_at: "t1" }, { slug: "soup-2", updated_at: "t1" }],
+      review: [],
+    },
+    renames: [{ slug: "plum-jam", updated_at: "t1" }, { slug: "constructor", updated_at: "t1" }],
+    categorize: [],
+  };
+  const kept = { "about-us": "t1", contact: "t0", "chili-2": "t1", "plum-jam": "" };
+  const out = withoutKept(collected, kept);
+  assert.deepEqual(out.deleteGroups.junk.map((item) => item.slug), ["contact"]); // changed since: shown again
+  assert.deepEqual(out.deleteGroups.duplicate.map((item) => item.slug), ["soup-2"]);
+  assert.deepEqual(out.renames.map((item) => item.slug), ["constructor"]); // not mistaken for a built-in key
+  assert.equal(withoutKept(collected, {}), collected);
+});

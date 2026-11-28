@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+
 import sqlite3
 import socket
 import tempfile
@@ -313,6 +315,18 @@ class _FakeResponse:
         self.content = text.encode("utf-8")
         self.url = url
         self.headers = headers or {}
+        self.encoding = "utf-8"
+
+    @property
+    def raw(self):
+        # Streamed reads, like urllib3's response body.
+        body = io.BytesIO(self.content)
+
+        class _Raw:
+            def read(self, amount=None, decode_content=False):
+                return body.read(amount)
+
+        return _Raw()
 
     def close(self):
         pass
@@ -437,6 +451,29 @@ class TestDefaultSites:
         for entry in DEFAULT_SITES:
             assert entry.get("group"), f"Missing group for {entry['url']}"
 
+    def test_every_suggestion_records_a_checked_terms_verdict(self):
+        # A site is only suggested once its terms were read and they don't ban
+        # automated access. Re-check a site's terms before adding it here.
+        import datetime
+
+        for entry in DEFAULT_SITES:
+            terms = entry.get("terms") or {}
+            assert terms.get("verdict") in dredger_sites_module.TERMS_VERDICTS, f"No allowed terms verdict for {entry['url']}"
+            datetime.date.fromisoformat(terms.get("checked", ""))
+
+    def test_no_suggestion_is_also_retired(self):
+        retired = {dredger_sites_module.site_key(entry["url"]) for entry in dredger_sites_module.load_retired_sites()}
+        suggested = [dredger_sites_module.site_key(entry["url"]) for entry in DEFAULT_SITES]
+        assert not retired & set(suggested)
+        assert len(suggested) == len(set(suggested)), "A site is suggested twice"
+
+    def test_retired_sites_say_why(self):
+        for entry in dredger_sites_module.load_retired_sites():
+            assert entry["reason"] in dredger_sites_module.RETIRED_REASONS, entry["url"]
+            assert entry.get("retired"), entry["url"]
+            if entry["reason"] == "moved":
+                assert entry.get("moved_to"), entry["url"]
+
     def test_load_default_sites_uses_cookdex_root_when_module_path_is_installed(self, monkeypatch, tmp_path):
         config_dir = tmp_path / "configs"
         config_dir.mkdir()
@@ -445,7 +482,7 @@ class TestDefaultSites:
             encoding="utf-8",
         )
         monkeypatch.setenv("COOKDEX_ROOT", str(tmp_path))
-        monkeypatch.setattr(dredger_sites_module, "_SITES_JSON", tmp_path / "site-packages" / "missing.json")
+        monkeypatch.setattr(dredger_sites_module, "_CONFIGS", tmp_path / "site-packages" / "configs")
 
         assert dredger_sites_module.load_default_sites() == [
             {"url": "https://example.com", "group": "General"}
@@ -1315,3 +1352,99 @@ def test_build_passes_only_tags():
 def test_parser_splits_only_tags():
     args = dredger_main.build_parser().parse_args(["--only-tags", "vegan, gluten free,"])
     assert args.only_tags == ["vegan", "gluten free"]
+
+
+def test_section_source_reads_robots_at_site_root(store, monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    robots = "Sitemap: https://example.com/sitemap.xml\n"
+    session = _RoutingSession({
+        ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
+    })
+
+    assert SitemapCrawler(session, store).find_sitemap("https://example.com/recipes") == "https://example.com/sitemap.xml"
+
+
+def test_section_source_falls_back_to_root_sitemap(store, monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    url = "https://example.com/sitemap.xml"
+    session = _RoutingSession({("HEAD", url): _FakeResponse(200, url=url)})
+
+    assert SitemapCrawler(session, store).find_sitemap("https://example.com/recipes") == url
+
+
+def test_section_source_keeps_only_its_section(store, monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    xml = """<urlset>
+      <url><loc>https://www.example.com/shop/flour</loc></url>
+      <url><loc>https://www.example.com/recipes/soup</loc></url>
+      <url><loc>https://www.example.com/recipes-and-more</loc></url>
+    </urlset>"""
+    robots = "Sitemap: https://www.example.com/sitemap.xml\n"
+    session = _RoutingSession({
+        ("GET", "https://www.example.com/robots.txt"): _FakeResponse(200, robots, url="https://www.example.com/robots.txt"),
+        ("GET", "https://www.example.com/sitemap.xml"): _FakeResponse(200, xml),
+    })
+
+    candidates = SitemapCrawler(session, store).get_urls_for_site("https://www.example.com/recipes")
+    assert [c.url for c in candidates] == ["https://www.example.com/recipes/soup"]
+
+
+def test_crawl_session_says_what_it_accepts():
+    from cookdex.recipe_dredger.rate_limiter import get_crawl_session
+
+    session = get_crawl_session()
+    assert session.headers["User-Agent"].startswith("CookDex/")
+    assert "text/html" in session.headers["Accept"]
+
+
+def test_news_sitemap_is_tried_after_full_sitemaps(store, monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    robots = "Sitemap: https://example.com/news-sitemap.xml\nSitemap: https://example.com/sitemap.xml\n"
+    session = _RoutingSession({
+        ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
+    })
+
+    assert SitemapCrawler(session, store).find_sitemap("https://example.com") == "https://example.com/sitemap.xml"
+
+
+def test_section_source_with_no_section_pages_crawls_nothing(store, monkeypatch):
+    # Falling back to the whole site would visit pages the person didn't choose.
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    xml = "<urlset><url><loc>https://example.com/shop/flour</loc></url></urlset>"
+    robots = "Sitemap: https://example.com/sitemap.xml\n"
+    session = _RoutingSession({
+        ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
+        ("GET", "https://example.com/sitemap.xml"): _FakeResponse(200, xml),
+    })
+    crawler = SitemapCrawler(session, store)
+    assert crawler.get_urls_for_site("https://example.com/recipes") == []
+    assert "under /recipes" in crawler.last_error
+
+
+def test_section_source_reads_the_sitemaps_named_for_it(store, monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    index = "<sitemapindex>" + "".join(
+        f"<sitemap><loc>https://example.com/{name}.xml</loc></sitemap>"
+        for name in ("post-sitemap1", "post-sitemap2", "post-sitemap3", "page-sitemap", "nosher-sitemap")
+    ) + "</sitemapindex>"
+    nosher = "<urlset><url><loc>https://example.com/the-nosher/latkes</loc></url></urlset>"
+    robots = "Sitemap: https://example.com/sitemap_index.xml\n"
+    session = _RoutingSession({
+        ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
+        ("GET", "https://example.com/sitemap_index.xml"): _FakeResponse(200, index),
+        ("GET", "https://example.com/nosher-sitemap.xml"): _FakeResponse(200, nosher),
+    })
+    candidates = SitemapCrawler(session, store).get_urls_for_site("https://example.com/the-nosher")
+    assert [c.url for c in candidates] == ["https://example.com/the-nosher/latkes"]
+    assert ("GET", "https://example.com/post-sitemap1.xml") not in session.calls
+
+
+def test_oversized_robots_txt_is_ignored(store, monkeypatch):
+
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    monkeypatch.setattr("cookdex.recipe_dredger.rate_limiter.MAX_ROBOTS_BYTES", 64)
+    robots = "Sitemap: https://example.com/sitemap.xml\n" + "#" * 200
+    session = _RoutingSession({
+        ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
+    })
+    assert SitemapCrawler(session, store)._sitemaps_from_robots("https://example.com") == []

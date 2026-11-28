@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 
 import Icon from "../../components/Icon";
-import { api } from "../../utils.jsx";
+import { api, copyText, scrollBehavior } from "../../utils.jsx";
 import RunResultPanel from "../run-results/RunResultPanel";
 import StopRunButton from "./StopRunButton";
 import StructuredLog from "./StructuredLog";
@@ -16,7 +16,12 @@ const LIVE = new Set(["queued", "running"]);
 
 // Everything about one run, readable first: what happened in a sentence, the
 // numbers that matter, what went wrong. The raw log is one click away.
-export default function RunSheet({ runId, open, onOpenChange, taskTitle, canApply, onApplyForReal, onError }) {
+export default function RunSheet({ runId: givenRunId, open, onOpenChange, taskTitle, canApply, onApplyForReal, onError }) {
+  // Applying a review from here starts a new run; the sheet follows it, so the
+  // preview (and its "Review changes") isn't left one click from a second run.
+  const [appliedRunId, setAppliedRunId] = useState(null);
+  useEffect(() => setAppliedRunId(null), [givenRunId, open]);
+  const runId = appliedRunId || givenRunId;
   const runQuery = useQuery({
     queryKey: ["run", runId],
     queryFn: () => api(`/runs/${runId}`),
@@ -48,7 +53,7 @@ export default function RunSheet({ runId, open, onOpenChange, taskTitle, canAppl
 
   function showLog() {
     setLogOpen(true);
-    window.requestAnimationFrame(() => logRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    window.requestAnimationFrame(() => logRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "start" }));
   }
 
   const story = useMemo(() => (run && finished ? runStory(run, resultQuery.data?.results) : null), [run, finished, resultQuery.data]);
@@ -165,7 +170,13 @@ export default function RunSheet({ runId, open, onOpenChange, taskTitle, canAppl
                     ) : null}
                   </section>
                 ))}
-                <RunResultPanel run={run} taskTitle={taskTitle} canApply={allowed} onError={onError} />
+                <RunResultPanel
+                  run={run}
+                  taskTitle={taskTitle}
+                  canApply={typeof canApply === "function" ? canApply : allowed}
+                  onApplied={(newRun) => newRun?.run_id && setAppliedRunId(newRun.run_id)}
+                  onError={onError}
+                />
               </>
             ) : null}
 
@@ -221,14 +232,13 @@ const TechnicalLog = React.forwardRef(function TechnicalLog({ run, text, live, o
   useEffect(() => {
     if (live && open) logEnd.current?.scrollIntoView({ block: "nearest" });
   }, [text, live, open, raw]);
+  const [copyFailed, setCopyFailed] = useState(false);
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard can be blocked; the text is still selectable below.
-    }
+    // Clipboard can be blocked; then say so, since the text is still selectable below.
+    const ok = await copyText(text);
+    setCopied(ok);
+    setCopyFailed(!ok);
+    setTimeout(() => { setCopied(false); setCopyFailed(false); }, ok ? 1500 : 4000);
   }
   return (
     <details ref={ref} className="run-technical" open={open} onToggle={(e) => onOpenChange?.(e.currentTarget.open)}>
@@ -239,7 +249,7 @@ const TechnicalLog = React.forwardRef(function TechnicalLog({ run, text, live, o
       </p>
       <div className="run-technical-actions">
         <button type="button" className="ghost small" onClick={copy} disabled={!text}>
-          <Icon name="copy" /> {copied ? "Copied" : "Copy log"}
+          <Icon name="copy" /> {copied ? "Copied" : copyFailed ? "Select the text and copy it" : "Copy log"}
         </button>
         <a className="ghost small button-link" href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`} download={`cookdex-${run.task_id}-${run.run_id.slice(0, 8)}.log`}>
           <Icon name="download" /> Download

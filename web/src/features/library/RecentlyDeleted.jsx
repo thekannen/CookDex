@@ -1,13 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { format } from "date-fns";
 
 import Icon from "../../components/Icon";
 import LoadError from "../../components/LoadError";
 import RunSheet from "../activity/RunSheet";
 import { api } from "../../utils.jsx";
 import {
-  contentsText, deletedBy, expiryText, formatBytes, matchesSearch, restoreNotice, restoreOutcome,
+  contentsText, deletedAtText, deletedBy, expiryText, formatBytes, matchesSearch, restoreNotice, restoreOutcome,
 } from "./deleted.mjs";
 
 // Recipes the junk filter or the duplicate finder deleted, kept for a while so
@@ -128,7 +127,7 @@ export default function RecentlyDeleted({ canChange, taskTitle, onConfirm, onNot
                     <span className="muted">{item.reason}</span>
                     <span className="muted tiny">
                       {[
-                        item.deleted_at ? `Deleted ${format(new Date(item.deleted_at), "PP p")}` : "",
+                        deletedAtText(item),
                         deletedBy(item),
                         contentsText(item),
                         expiryText(item, keepDays),

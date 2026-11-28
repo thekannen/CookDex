@@ -18,7 +18,9 @@ import {
   sortCategorize,
   hasItems,
   planSize,
+  renameSelectAllKeys,
   reviewTarget,
+  reviewTargets,
   runWasPreview,
   scopeToTask,
   withoutKept,
@@ -47,40 +49,57 @@ export default function RunResultPanel({ run, taskTitle, canApply, onApplied, on
     [kept.data],
   );
   const collected = useMemo(() => withoutKept(collectItems(data?.results), keptMap), [data, keptMap]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(null); // which sheet is open
 
   if (!run || !data || !hasItems(collected)) return null;
 
   const preview = runWasPreview(run);
-  const target = reviewTarget(run);
-  const reviewable = preview && run.status === "succeeded" && Boolean(target);
-  const title = typeof taskTitle === "function" ? taskTitle(target?.task_id || run.task_id) : taskTitle;
-  const shown = reviewable ? scopeToTask(collected, target.task_id) : collected;
+  // An automation that cleaned and tagged has a review for each of those steps.
+  const targets =
+    preview && run.status === "succeeded"
+      ? reviewTargets(run).filter((target) => hasItems(scopeToTask(collected, target.task_id)))
+      : [];
+  const titleOf = (taskId) => (typeof taskTitle === "function" ? taskTitle(taskId) : taskTitle);
+  const allowed = (taskId) => (typeof canApply === "function" ? canApply(taskId) : Boolean(canApply));
+  const sheets = targets.length
+    ? targets.map((target) => ({ key: target.task_id, target, collected: scopeToTask(collected, target.task_id), reviewable: true }))
+    : [{ key: "changes", target: null, collected, reviewable: false }];
+  const many = sheets.length > 1;
 
   return (
     <div className={`run-result ${preview ? "is-preview" : "is-applied"}`}>
       <p className="run-result-sentence">{describeResult(collected, { preview })}</p>
-      <button type="button" className={reviewable ? "primary small" : "ghost small"} onClick={() => setOpen(true)}>
-        <Icon name={reviewable ? "check-circle" : "list"} />
-        {reviewable ? "Review changes" : "See each change"}
-      </button>
-      <ReviewSheet
-        key={run.run_id}
-        open={open}
-        onOpenChange={setOpen}
-        run={run}
-        taskTitle={title}
-        collected={shown}
-        reviewable={reviewable}
-        canApply={canApply}
-        onApplied={onApplied}
-        onError={onError}
-      />
+      {sheets.map((sheet) => (
+        <button
+          key={sheet.key}
+          type="button"
+          className={sheet.reviewable ? "primary small" : "ghost small"}
+          onClick={() => setOpen(sheet.key)}
+        >
+          <Icon name={sheet.reviewable ? "check-circle" : "list"} />
+          {sheet.reviewable ? (many ? `Review ${titleOf(sheet.target.task_id)}` : "Review changes") : "See each change"}
+        </button>
+      ))}
+      {sheets.map((sheet) => (
+        <ReviewSheet
+          key={`${run.run_id}:${sheet.key}`}
+          open={open === sheet.key}
+          onOpenChange={(next) => setOpen(next ? sheet.key : null)}
+          run={run}
+          target={sheet.target}
+          taskTitle={titleOf(sheet.target?.task_id || run.task_id)}
+          collected={sheet.collected}
+          reviewable={sheet.reviewable}
+          canApply={allowed(sheet.target?.task_id || run.task_id)}
+          onApplied={onApplied}
+          onError={onError}
+        />
+      ))}
     </div>
   );
 }
 
-export function ReviewSheet({ open, onOpenChange, run, taskTitle, collected, reviewable, canApply, onApplied, onError }) {
+export function ReviewSheet({ open, onOpenChange, run, target: givenTarget, taskTitle, collected, reviewable, canApply, onApplied, onError }) {
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState(() => defaultSelection(collected));
   const [editedNames, setEditedNames] = useState({});
@@ -91,7 +110,7 @@ export function ReviewSheet({ open, onOpenChange, run, taskTitle, collected, rev
   );
   const { deletes, renames, categorize } = planSize(plan);
   const nothingSelected = deletes + renames + categorize === 0;
-  const target = reviewTarget(run) || { task_id: run?.task_id, options: run?.options };
+  const target = givenTarget || reviewTarget(run) || { task_id: run?.task_id, options: run?.options };
   const categorizeItems = useMemo(
     () => (reviewable ? collected.categorize || [] : sortCategorize(collected.categorize || [])),
     [collected, reviewable],
@@ -166,11 +185,9 @@ export function ReviewSheet({ open, onOpenChange, run, taskTitle, collected, rev
     if (emptied) onOpenChange(false);
   }, [emptied]);
   // What each list's Select all ticks: planned items, minus renames of recipes
-  // removed in this batch (those checkboxes are disabled).
+  // removed in this batch (those checkboxes are disabled) and name clashes.
   const deleteKeys = (items) => items.filter((item) => item.status === "planned").map((item) => `delete:${item.slug}`);
-  const renameKeys = shownRenames
-    .filter((item) => item.status === "planned" && !selected.has(`delete:${item.slug}`))
-    .map((item) => `rename:${item.slug}`);
+  const renameKeys = renameSelectAllKeys(shownRenames, selected);
   const categorizeKeys = plannedCategorize.map((item) => `categorize:${item.slug}`);
 
   return (
@@ -188,7 +205,7 @@ export function ReviewSheet({ open, onOpenChange, run, taskTitle, collected, rev
                   ? onlyCategorize
                     ? "Untick any recipe you don't want changed. Applying uses these suggestions, so the AI isn't asked again."
                     : "Untick anything you want to keep. You can edit a new name before applying."
-                  : describeResult(collected, { preview: run.options?.dry_run !== false })}
+                  : describeResult(collected, { preview: runWasPreview(run) })}
               </Dialog.Description>
             </div>
             <Dialog.Close className="ghost small" aria-label="Close">

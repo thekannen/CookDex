@@ -17,7 +17,11 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
   const automations = useQuery({ queryKey: ["automations"], queryFn: () => api("/automations") });
   const [editing, setEditing] = useState(null); // automation, or {} for a new one
   const [openRun, setOpenRun] = useState(null);
-  const refresh = (data) => queryClient.setQueryData(["automations"], data);
+  const refresh = (data) => {
+    queryClient.setQueryData(["automations"], data);
+    // Each timed automation is backed by a schedule; the classic page lists them.
+    queryClient.invalidateQueries({ queryKey: ["schedules"] });
+  };
 
   // Owners are asked once before an automation may change Mealie on its own.
   function withApproval(name, send) {
@@ -29,6 +33,8 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
           confirmLabel: "Allow",
           danger: false,
           action: () => send(true).then(resolve, reject),
+          // Cancelled: nothing was saved, and the page must not stay busy.
+          onCancel: () => resolve(null),
         });
       });
     });
@@ -71,20 +77,34 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
     onError: (exc) => onError?.(exc),
   });
 
-  async function runNow(item, preview) {
-    try {
-      const run = await api(`/automations/${item.id}/run`, { method: "POST", body: { preview, confirmed: isOwner } });
+  const run = useMutation({
+    mutationFn: ({ item, preview }) => api(`/automations/${item.id}/run`, { method: "POST", body: { preview, confirmed: isOwner } }),
+    onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["runs"] });
-      setOpenRun(run.run_id);
-    } catch (exc) {
-      onError?.(exc);
+      setOpenRun(created.run_id);
+    },
+    onError: (exc) => onError?.(exc),
+  });
+
+  function runNow(item, preview) {
+    if (preview) {
+      run.mutate({ item, preview });
+      return;
     }
+    // A live run changes Mealie, so it asks first, like every other live run.
+    onConfirm({
+      title: `Run “${item.name}” now?`,
+      message: "Its steps apply their changes to Mealie now, not as a preview.",
+      confirmLabel: "Run now",
+      danger: false,
+      action: () => run.mutate({ item, preview: false }),
+    });
   }
 
   const items = automations.data?.items || [];
   const standard = items.filter((item) => item.builtin);
   const mine = items.filter((item) => !item.builtin);
-  const busy = save.isPending || toggle.isPending || remove.isPending;
+  const busy = save.isPending || toggle.isPending || remove.isPending || run.isPending;
   const card = (item) => (
     <AutomationCard
       key={item.id}

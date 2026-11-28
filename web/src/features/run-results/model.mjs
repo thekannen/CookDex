@@ -7,17 +7,27 @@ import { plural } from "../../plural.mjs";
 export const REVIEWABLE_TASKS = new Set(["clean-recipes", "tag-categorize"]);
 
 /**
- * The job to apply a reviewed preview with: the run's own job, or, for an
- * automation, its reviewable step. Returns { task_id, options } or null.
+ * The jobs a reviewed preview can be applied with: the run's own job, or, for
+ * an automation, each of its reviewable steps (Clean Recipes and Tag &
+ * Categorize are reviewed and applied one at a time). Returns
+ * [{ task_id, options }].
  */
-export function reviewTarget(run) {
-  if (!run) return null;
-  if (REVIEWABLE_TASKS.has(run.task_id)) return { task_id: run.task_id, options: run.options || {} };
+export function reviewTargets(run) {
+  if (!run) return [];
+  if (REVIEWABLE_TASKS.has(run.task_id)) return [{ task_id: run.task_id, options: run.options || {} }];
   const steps = run.options?.workflow?.steps || [];
-  const step = steps.find((item) => REVIEWABLE_TASKS.has(item.task_id));
-  if (!step) return null;
-  const { backup_first: _ignored, ...options } = step.options || {};
-  return { task_id: step.task_id, options: { ...options, dry_run: true } };
+  const targets = [];
+  for (const step of steps) {
+    if (!REVIEWABLE_TASKS.has(step.task_id) || targets.some((target) => target.task_id === step.task_id)) continue;
+    const { backup_first: _ignored, ...options } = step.options || {};
+    targets.push({ task_id: step.task_id, options: { ...options, dry_run: true } });
+  }
+  return targets;
+}
+
+/** The first job a reviewed preview can be applied with, or null. */
+export function reviewTarget(run) {
+  return reviewTargets(run)[0] || null;
 }
 
 /** Whether a run only previewed changes. */
@@ -110,6 +120,16 @@ export function filterCollected(collected, groups) {
 export function hasItems(collected) {
   const { deleteGroups, renames, categorize = [] } = collected;
   return renames.length > 0 || categorize.length > 0 || DELETE_GROUP_ORDER.some((group) => deleteGroups[group].length > 0);
+}
+
+// What "Select all" on the renames ticks: planned renames, minus recipes
+// removed in this batch, and minus name clashes, which need a decision (one
+// already ticked by hand stays in, so "Select none" can untick it).
+export function renameSelectAllKeys(renames, selected) {
+  return renames
+    .filter((item) => item.status === "planned" && !selected.has(`delete:${item.slug}`))
+    .filter((item) => !item.conflict || selected.has(`rename:${item.slug}`))
+    .map((item) => `rename:${item.slug}`);
 }
 
 // Items a preview selects before the person changes anything. Review

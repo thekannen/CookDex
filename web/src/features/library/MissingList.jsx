@@ -18,7 +18,7 @@ const TITLES = {
 function filterRecipes(recipes, search) {
   const needle = search.trim().toLowerCase();
   if (!needle) return recipes;
-  return recipes.filter((recipe) => recipe.name.toLowerCase().includes(needle));
+  return recipes.filter((recipe) => String(recipe.name || recipe.slug || "").toLowerCase().includes(needle));
 }
 
 // The recipes the latest scan found missing one thing, each linking to the
@@ -77,11 +77,11 @@ export default function MissingList({ dimension, onClose }) {
                       <li key={recipe.slug} className="missing-row">
                         {recipe.url ? (
                           <a href={recipe.url} target="_blank" rel="noopener noreferrer">
-                            <span>{recipe.name}</span>
+                            <span>{recipe.name || recipe.slug}</span>
                             <Icon name="external" />
                           </a>
                         ) : (
-                          <span>{recipe.name}</span>
+                          <span>{recipe.name || recipe.slug}</span>
                         )}
                       </li>
                     ))}

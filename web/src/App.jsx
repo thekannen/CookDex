@@ -4,16 +4,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 
 import { DOCS_URL, NAV_ITEMS, PAGE_META } from "./constants";
-import { api, normalizeErrorMessage, isOwnerRole, userRoleLabel } from "./utils.jsx";
+import { api, normalizeErrorMessage, isOwnerRole, setUnauthorizedHandler, userRoleLabel } from "./utils.jsx";
 import Icon from "./components/Icon";
 import { BrandLockup, BrandMark } from "./components/BrandLogo.jsx";
 import UpdateNotice from "./components/UpdateNotice.jsx";
 import TermsNotice from "./components/TermsNotice.jsx";
+import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import MealieStatus from "./components/MealieStatus";
 import { JOBS } from "./features/tools/catalog.mjs";
 import LibraryPage from "./features/library/LibraryPage";
 import WelcomeWizard, { dismissWelcome, welcomeDismissed } from "./features/welcome/WelcomeWizard";
 import { runsRefetchInterval } from "./features/activity/runsPolling.mjs";
+import { runWasPreview } from "./features/run-results/model.mjs";
 
 // The Library is home and loads with the app; every other page is fetched
 // the first time it's opened, which keeps the first load small.
@@ -55,6 +57,34 @@ const THEME_CHOICES = ["system", "light", "dark"];
 const THEME_LABELS = { system: "System", light: "Light", dark: "Dark" };
 const nextThemeChoice = (choice) => THEME_CHOICES[(THEME_CHOICES.indexOf(choice) + 1) % THEME_CHOICES.length];
 
+// Storage can be blocked (private modes, strict settings); the app still works.
+function readStored(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeStored(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // The choice still applies for this visit.
+  }
+}
+
+function useMediaQuery(query) {
+  const [matches, setMatches] = useState(() => Boolean(window.matchMedia?.(query).matches));
+  useEffect(() => {
+    const list = window.matchMedia?.(query);
+    if (!list) return undefined;
+    const onChange = (event) => setMatches(event.matches);
+    list.addEventListener?.("change", onChange);
+    return () => list.removeEventListener?.("change", onChange);
+  }, [query]);
+  return matches;
+}
+
 export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(null); // { text, tone }
@@ -76,38 +106,25 @@ export default function App() {
   // "system" (the default) follows the device's light or dark setting, live;
   // "light" and "dark" stick. The choice is remembered in this browser.
   const [themeChoice, setThemeChoice] = useState(() => {
-    let stored = null;
-    try {
-      stored = window.localStorage.getItem(THEME_KEY);
-    } catch {
-      // Storage can be blocked; fall back to the system setting.
-    }
+    const stored = readStored(THEME_KEY);
     return THEME_CHOICES.includes(stored) ? stored : "system";
   });
-  const [systemDark, setSystemDark] = useState(() => Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches));
-  useEffect(() => {
-    const query = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!query) return undefined;
-    const onChange = (event) => setSystemDark(event.matches);
-    query.addEventListener?.("change", onChange);
-    return () => query.removeEventListener?.("change", onChange);
-  }, []);
+  const systemDark = useMediaQuery("(prefers-color-scheme: dark)");
   const theme = themeChoice === "system" ? (systemDark ? "dark" : "light") : themeChoice;
 
   function cycleTheme() {
     setThemeChoice((prev) => {
       const next = nextThemeChoice(prev);
-      try {
-        window.localStorage.setItem(THEME_KEY, next);
-      } catch {
-        // Storage can be blocked; the choice still applies for this visit.
-      }
+      writeStored(THEME_KEY, next);
       return next;
     });
   }
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.localStorage.getItem("cookdex_sidebar") === "collapsed");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readStored("cookdex_sidebar") === "collapsed");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  // On narrow screens the sidebar is a menu that opens over the page.
+  const isMobile = useMediaQuery("(max-width: 760px)");
+  const mobileMenu = isMobile && mobileSidebarOpen;
   // The URL is the only source of truth for the current page. wouter's
   // <Router base> (see main.jsx) strips the base path, so "/" is home.
   const [location, setLocation] = useLocation();
@@ -175,6 +192,10 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    document.title = signedIn ? `${activePageMeta.title} · CookDex` : "CookDex";
+  }, [activePageMeta.title, signedIn]);
+
+  useEffect(() => {
     // Each page starts at the top instead of inheriting the last scroll.
     window.scrollTo(0, 0);
   }, [activePage]);
@@ -196,7 +217,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    window.localStorage.setItem("cookdex_sidebar", sidebarCollapsed ? "collapsed" : "expanded");
+    writeStored("cookdex_sidebar", sidebarCollapsed ? "collapsed" : "expanded");
   }, [sidebarCollapsed]);
 
   const bannerTimer = React.useRef(null);
@@ -273,11 +294,11 @@ export default function App() {
   function runFinishedMessage(run) {
     const title = taskTitleById.get(run.task_id) || run.task_id;
     const options = run.options || {};
-    const wrote = options.dry_run === false || options.apply_cleanups === true;
-    if (wrote) {
+    const previewable = "dry_run" in options || Boolean(options.workflow);
+    if (previewable && !runWasPreview(run)) {
       return `${title} finished and applied its changes to Mealie.`;
     }
-    if ("dry_run" in options) {
+    if (previewable) {
       return `${title} preview is ready. Nothing in Mealie changed. Open its output to review what would change.`;
     }
     return `${title} finished.`;
@@ -291,13 +312,15 @@ export default function App() {
       const announcedHere = activePage === "library" && subPage === "deleted";
       for (const run of runs) {
         if (announcedHere && run.task_id === "recipe-restore") continue;
-        const old = prev.find((r) => r.run_id === run.run_id);
-        if (old && old.status === "running" && run.status === "succeeded" && run.warning) {
+        const found = prev.find((r) => r.run_id === run.run_id);
+        // A quick job can go from queued to done between two polls.
+        const old = found && (found.status === "running" || found.status === "queued") ? found : null;
+        if (old && run.status === "succeeded" && run.warning) {
           const title = taskTitleById.get(run.task_id) || run.task_id;
           showNotice(`${title} finished, but something needs attention. Open it under Recent activity in Tools.`, { tone: "warning" });
-        } else if (old && old.status === "running" && run.status === "succeeded") {
-          showNotice(runFinishedMessage(run), { tone: run.options?.dry_run === false ? "success" : "info" });
-        } else if (old && old.status === "running" && run.status === "failed") {
+        } else if (old && run.status === "succeeded") {
+          showNotice(runFinishedMessage(run), { tone: runWasPreview(run) ? "info" : "success" });
+        } else if (old && run.status === "failed") {
           const title = taskTitleById.get(run.task_id) || run.task_id;
           showNotice(`${title} failed. Open it under Recent activity in Tools to see why.`, { tone: "warning" });
         }
@@ -305,6 +328,21 @@ export default function App() {
     }
     prevRunsRef.current = runs;
   }, [runs]);
+
+  // A session that ended (expired, signed out elsewhere) shows sign-in again,
+  // once, instead of every request failing with its own error.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      if (!sessionRef.current) return;
+      sessionRef.current = null;
+      setSession(null);
+      setForcedResetPending(false);
+      queryClient.clear();
+      setNotice(null);
+      setError("Your session ended. Sign in again to carry on.");
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [queryClient]);
 
   // The shared data failing to load is worth saying; the pages show their own.
   const loadError = tasksQuery.error || runsQuery.error || schedulesQuery.error;
@@ -422,8 +460,9 @@ export default function App() {
 
   async function doForcedReset(event) {
     event.preventDefault();
-    const newPass = forcedResetPassword.trim();
-    if (!newPass) {
+    // Sent as typed: sign-in doesn't trim, so trimming here could lock someone out.
+    const newPass = forcedResetPassword;
+    if (!newPass.trim()) {
       setError("Enter a new password.");
       return;
     }
@@ -769,92 +808,111 @@ export default function App() {
   const showHeaderBreadcrumb = false;
   const showHeaderRefresh = false;
 
+  const sidebar = (
+    <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileMenu ? "mobile-open" : ""}`}>
+      {mobileMenu ? <Dialog.Title className="sr-only">Menu</Dialog.Title> : null}
+      <div className="sidebar-top">
+        <div className="brand-wrap">
+          {sidebarCollapsed ? <BrandMark className="brand-mark" /> : <BrandLockup className="brand-mark" />}
+        </div>
+        <button
+          className="icon-btn"
+          onClick={() => (isMobile ? setMobileSidebarOpen((prev) => !prev) : setSidebarCollapsed((prev) => !prev))}
+          aria-label={isMobile ? "Close menu" : "Toggle sidebar"}
+          aria-expanded={isMobile ? mobileMenu : !sidebarCollapsed}
+        >
+          <Icon name="menu" />
+        </button>
+      </div>
+
+      <nav className="sidebar-nav" aria-label="Main">
+        <p className="muted tiny">Workspace</p>
+        {visibleNavItems.filter((item) => !item.hidden).map((item) => (
+          <button
+            key={item.id}
+            className={`nav-item ${activePage === item.id ? "active" : ""}`}
+            aria-current={activePage === item.id ? "page" : undefined}
+            onClick={() => { navigateTo(item.id); setMobileSidebarOpen(false); }}
+            title={item.label}
+          >
+            <Icon name={item.icon} />
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      <div className="sidebar-footer">
+        <div className="user-chip">
+          <span className="avatar"><Icon name="user" /></span>
+          <div>
+            <p className="tiny muted">Signed in as</p>
+            <strong>{session.username}</strong>
+          </div>
+          <span className="role-badge">{userRoleLabel(session.role)}</span>
+        </div>
+
+        <div className="sidebar-actions">
+          <div className="sidebar-actions-row">
+            <button className="ghost" onClick={() => loadData()} title="Refresh data" disabled={isLoading}>
+              <Icon name="refresh" className={isLoading ? "spin" : ""} />
+              <span>{isLoading ? "Loading\u2026" : "Refresh"}</span>
+            </button>
+            <button
+              className="ghost"
+              onClick={cycleTheme}
+              aria-label={`Theme: ${THEME_LABELS[themeChoice]}. Switch to ${THEME_LABELS[nextThemeChoice(themeChoice)]}`}
+              title={`Theme: ${THEME_LABELS[themeChoice]}${themeChoice === "system" ? " (follows your device)" : ""}. Click for ${THEME_LABELS[nextThemeChoice(themeChoice)]}.`}
+            >
+              <Icon name="contrast" />
+              <span>{THEME_LABELS[themeChoice]}</span>
+            </button>
+          </div>
+          <div className="sidebar-actions-row">
+            <button
+              className={`ghost${activePage === "help" ? " active" : ""}`}
+              onClick={() => { navigateTo("help"); setMobileSidebarOpen(false); }}
+              title="Help and About"
+            >
+              <Icon name="help" />
+              <span>Help</span>
+            </button>
+            <button className="ghost" onClick={doLogout} title="Log out">
+              <Icon name="logout" />
+              <span>Log Out</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+
   return (
     <main className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <div className="mobile-header">
-        <button className="icon-btn" onClick={() => setMobileSidebarOpen(true)} aria-label="Open menu">
+        <button
+          className="icon-btn"
+          onClick={() => setMobileSidebarOpen(true)}
+          aria-label="Open menu"
+          aria-expanded={mobileMenu}
+        >
           <Icon name="menu" />
         </button>
         <BrandLockup className="brand-mark" />
       </div>
-      {mobileSidebarOpen && <div className="mobile-sidebar-backdrop" onClick={() => setMobileSidebarOpen(false)} />}
-      <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileSidebarOpen ? "mobile-open" : ""}`}>
-        <div className="sidebar-top">
-          <div className="brand-wrap">
-            {sidebarCollapsed ? <BrandMark className="brand-mark" /> : <BrandLockup className="brand-mark" />}
-          </div>
-          <button className="icon-btn" onClick={() => {
-            if (window.innerWidth <= 760) {
-              setMobileSidebarOpen((prev) => !prev);
-            } else {
-              setSidebarCollapsed((prev) => !prev);
-            }
-          }} aria-label="Toggle sidebar">
-            <Icon name="menu" />
-          </button>
-        </div>
-
-        <nav className="sidebar-nav" aria-label="Main">
-          <p className="muted tiny">Workspace</p>
-          {visibleNavItems.filter((item) => !item.hidden).map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${activePage === item.id ? "active" : ""}`}
-              aria-current={activePage === item.id ? "page" : undefined}
-              onClick={() => { navigateTo(item.id); setMobileSidebarOpen(false); }}
-              title={item.label}
-            >
-              <Icon name={item.icon} />
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-footer">
-          <div className="user-chip">
-            <span className="avatar"><Icon name="user" /></span>
-            <div>
-              <p className="tiny muted">Signed in as</p>
-              <strong>{session.username}</strong>
-            </div>
-            <span className="role-badge">{userRoleLabel(session.role)}</span>
-          </div>
-
-          <div className="sidebar-actions">
-            <div className="sidebar-actions-row">
-              <button className="ghost" onClick={() => loadData()} title="Refresh data" disabled={isLoading}>
-                <Icon name="refresh" className={isLoading ? "spin" : ""} />
-                <span>{isLoading ? "Loading\u2026" : "Refresh"}</span>
-              </button>
-              <button
-                className="ghost"
-                onClick={cycleTheme}
-                aria-label={`Theme: ${THEME_LABELS[themeChoice]}. Switch to ${THEME_LABELS[nextThemeChoice(themeChoice)]}`}
-                title={`Theme: ${THEME_LABELS[themeChoice]}${themeChoice === "system" ? " (follows your device)" : ""}. Click for ${THEME_LABELS[nextThemeChoice(themeChoice)]}.`}
-              >
-                <Icon name="contrast" />
-                <span>{THEME_LABELS[themeChoice]}</span>
-              </button>
-            </div>
-            <div className="sidebar-actions-row">
-              <button
-                className={`ghost${activePage === "help" ? " active" : ""}`}
-                onClick={() => { navigateTo("help"); setMobileSidebarOpen(false); }}
-                title="Help and About"
-              >
-                <Icon name="help" />
-                <span>Help</span>
-              </button>
-              <button className="ghost" onClick={doLogout} title="Log out">
-                <Icon name="logout" />
-                <span>Log Out</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </aside>
-
+      {/* On a phone the sidebar opens as a dialog: named, focus kept inside, Escape closes it. */}
+      <Dialog.Root open={mobileMenu} onOpenChange={setMobileSidebarOpen}>
+        {mobileMenu ? <Dialog.Overlay className="mobile-sidebar-backdrop" /> : null}
+        {mobileMenu ? (
+          <Dialog.Content asChild aria-describedby={undefined}>
+            {sidebar}
+          </Dialog.Content>
+        ) : (
+          sidebar
+        )}
+      </Dialog.Root>
       <section className="content-shell">
+        {/* Each page shows its own heading; this one names the page for screen readers. */}
+        <h1 className="sr-only">{activePageMeta.title}</h1>
         {session ? <MealieStatus isOwner={isOwnerRole(session?.role)} onOpenSettings={() => navigateTo("settings")} /> : null}
         <TermsNotice
           signedIn={Boolean(session)}
@@ -903,13 +961,24 @@ export default function App() {
             onError={handleError}
           />
         ) : (
-          <React.Suspense fallback={<p className="muted page-loading">Loading…</p>}>{renderPage()}</React.Suspense>
+          <ErrorBoundary resetKey={location}>
+            <React.Suspense fallback={<p className="muted page-loading">Loading…</p>}>{renderPage()}</React.Suspense>
+          </ErrorBoundary>
         )}
       </section>
 
       {/* A Radix dialog, so it stacks on top of an open sheet (run details, the
           automation builder) and can be clicked, rather than sitting behind it. */}
-      <Dialog.Root open={Boolean(confirmModal)} onOpenChange={(open) => { if (!open) setConfirmModal(null); }}>
+      <Dialog.Root
+        open={Boolean(confirmModal)}
+        onOpenChange={(open) => {
+          if (open) return;
+          // Cancel, Escape or a click outside: the caller may be waiting on an answer.
+          const onCancel = confirmModal?.onCancel;
+          setConfirmModal(null);
+          onCancel?.();
+        }}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="modal-backdrop" />
           {confirmModal ? (
@@ -939,11 +1008,20 @@ export default function App() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      {forcedResetPending && (
-        <div className="modal-backdrop">
-          <div className="modal-card forced-reset-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <h3>Password Reset Required</h3>
-            <p className="muted">Your password was set by an administrator. Choose a new password before continuing.</p>
+      {/* Not dismissable: the password has to change before anything else. */}
+      <Dialog.Root open={forcedResetPending}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="modal-backdrop" />
+          <Dialog.Content
+            className="modal-card modal-card-floating forced-reset-card"
+            aria-describedby="forced-reset-desc"
+            onEscapeKeyDown={(event) => event.preventDefault()}
+            onInteractOutside={(event) => event.preventDefault()}
+          >
+            <Dialog.Title asChild>
+              <h3>Password Reset Required</h3>
+            </Dialog.Title>
+            <p id="forced-reset-desc" className="muted">Your password was set by an administrator. Choose a new password before continuing.</p>
             <form className="run-form" onSubmit={doForcedReset}>
               <label className="field">
                 <span>New Password</span>
@@ -966,9 +1044,9 @@ export default function App() {
                 Set New Password
               </button>
             </form>
-          </div>
-        </div>
-      )}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </main>
   );
 }

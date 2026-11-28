@@ -1,0 +1,49 @@
+name: Update Pulls Badge
+
+# The README's "pulls" badge reads ghcr-pulls.json from the `badges` branch
+# through shields.io. GitHub has no API for container download counts, so
+# scripts/ghcr_pulls_badge.py reads the figure from the package page. If it
+# can't, the job fails and the badge keeps its last value.
+#
+# The JSON lives on its own branch so the daily update never adds commits
+# to main or beta.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pulls-badge
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the download count
+        run: python3 scripts/ghcr_pulls_badge.py "$RUNNER_TEMP/ghcr-pulls.json"
+
+      - name: Publish to the badges branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin badges; then
+            git worktree add "$RUNNER_TEMP/badges" FETCH_HEAD
+            git -C "$RUNNER_TEMP/badges" switch -C badges
+          else
+            git worktree add --orphan -b badges "$RUNNER_TEMP/badges"
+          fi
+          cp "$RUNNER_TEMP/ghcr-pulls.json" "$RUNNER_TEMP/badges/ghcr-pulls.json"
+          cd "$RUNNER_TEMP/badges"
+          git add ghcr-pulls.json
+          if git diff --cached --quiet; then
+            echo "Badge unchanged."
+            exit 0
+          fi
+          git commit -m "Update pulls badge: $(python3 -c 'import json; print(json.load(open("ghcr-pulls.json"))["message"])')"
+          git push origin badges

@@ -127,13 +127,9 @@ class DedupGroup:
         return self.keep_name if self.keep_name and self.keep_name != current else ""
 
 
-def _same_recipe(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Whether two list rows are one recipe (the list can repeat a row)."""
-    return any(a.get(key) and a.get(key) == b.get(key) for key in ("id", "slug"))
-
-
 def _group_duplicates(recipes: list[dict[str, Any]]) -> list[DedupGroup]:
     by_url: dict[str, list[dict[str, Any]]] = {}
+    seen: dict[str, set[tuple[str, Any]]] = {}
     for recipe in recipes:
         src = _extract_source(recipe)
         if not src:
@@ -142,10 +138,14 @@ def _group_duplicates(recipes: list[dict[str, Any]]) -> list[DedupGroup]:
         canon = canonicalize_url(src, for_dedup=True)
         if not canon:
             continue
-        bucket = by_url.setdefault(canon, [])
-        # A row repeated across list pages is the same recipe, not a copy.
-        if not any(_same_recipe(recipe, other) for other in bucket):
-            bucket.append(recipe)
+        # A row repeated across list pages (same id or slug) is the same
+        # recipe, not a copy, so it can never be both keeper and duplicate.
+        keys = {(key, recipe.get(key)) for key in ("id", "slug") if recipe.get(key)}
+        bucket_seen = seen.setdefault(canon, set())
+        if keys & bucket_seen:
+            continue
+        bucket_seen |= keys
+        by_url.setdefault(canon, []).append(recipe)
 
     groups: list[DedupGroup] = []
     for canon_url, group in by_url.items():
@@ -153,13 +153,10 @@ def _group_duplicates(recipes: list[dict[str, Any]]) -> list[DedupGroup]:
             continue
         sorted_group = sorted(group, key=_recipe_score, reverse=True)
         keeper = sorted_group[0]
-        duplicates = [r for r in sorted_group[1:] if not _same_recipe(r, keeper)]
-        if not duplicates:
-            continue
         groups.append(DedupGroup(
             canonical_url=canon_url,
             keeper=keeper,
-            duplicates=duplicates,
+            duplicates=sorted_group[1:],
             keep_name=best_name(sorted_group, keeper),
         ))
     return groups

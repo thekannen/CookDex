@@ -154,12 +154,13 @@ def normalize_recipe_name(raw: str, *, taken_slugs: Collection[str] = ()) -> str
         # doesn't collide with the original recipe's name.
         cleaned = normalize_recipe_name(raw[: marker.start()], taken_slugs=taken_slugs)
         return f"{cleaned} ({marker.group(1)})"
-    from_slug = bool(_SLUG_NAME_RE.match(raw.strip()))
+    stripped = raw.strip()
+    from_slug = bool(_SLUG_NAME_RE.match(stripped))
     name = raw
     if from_slug:
-        collision = _SLUG_COPY_SUFFIX_RE.search(raw.strip())
-        if collision and raw.strip()[: collision.start()] in taken_slugs:
-            name = raw.strip()[: collision.start()]
+        collision = _SLUG_COPY_SUFFIX_RE.search(stripped)
+        if collision and stripped[: collision.start()] in taken_slugs:
+            name = stripped[: collision.start()]
     name = _SITE_TAIL_RE.sub("", unicodedata.normalize("NFC", name))
     name = _EXCLAIM_PAREN_RE.sub("", name)
     name = _SHOUTED_HYPE_RE.sub("", name.strip())

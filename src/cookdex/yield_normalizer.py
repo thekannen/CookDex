@@ -145,7 +145,7 @@ _MEASURE_RE = re.compile(
 _DOZEN_RE = re.compile(r"((?:\d+\s+)?\d+/\d+|\d+(?:\.\d+)?)\s*dozen", re.IGNORECASE)
 
 
-def is_measure(text: str) -> bool:
+def _is_measure(text: str) -> bool:
     """Whether a yield reads as an amount or pan size rather than a count."""
     return bool(_MEASURE_RE.search(_normalize_unicode_fractions(text)))
 
@@ -165,7 +165,7 @@ def _parse_yield_text(text: str) -> float | None:
     normalized = _normalize_unicode_fractions(text)
     # "2 cups" or "One 9-inch pie" isn't a servings count; guessing one would
     # write a wrong number, so it's left for review.
-    if _MEASURE_RE.search(normalized):
+    if _is_measure(text):
         return None
 
     # "1 dozen", "1 1/2 dozen", "½ dozen" -> multiply
@@ -411,7 +411,7 @@ class YieldNormalizer:
                         "yield_text": yield_text,
                         "reason": (
                             "an amount or pan size, not a servings count; left for review"
-                            if is_measure(yield_text) else "unparseable yield text"
+                            if _is_measure(yield_text) else "unparseable yield text"
                         ),
                     })
 

@@ -103,6 +103,8 @@ _UTILITY_SLUGS = frozenset({
     "sitemap", "404", "page-not-found",
 })
 
+_UTILITY_SLUGS_ORDERED = tuple(sorted(_UTILITY_SLUGS))
+
 _BAD_INSTRUCTIONS = frozenset({
     "could not detect instructions",
     "instruction unavailable",
@@ -159,7 +161,7 @@ def _classify_name(name: str, slug: str) -> tuple[str | None, str]:
 
     # 5. Utility pages, by whole slug parts ("chicken-a-la-carte" isn't "cart")
     padded_slug = f"-{slug_lower}-"
-    for util in sorted(_UTILITY_SLUGS):
+    for util in _UTILITY_SLUGS_ORDERED:
         if f"-{util}-" in padded_slug:
             return "utility", f"Utility page slug: '{util}'"
 
@@ -533,8 +535,6 @@ def _auto_delete(strength: str, *, content_code: str | None, name_code: str | No
     if content_code == "no_recipe":
         # Only the prose itself to go on, so Balanced wants no cooking words at
         # all, and a list of foods (a lazy recipe, perhaps) is always reviewed.
-        # Two or more ingredient lines may be a recipe in a language the
-        # cooking words don't cover: reviewed, never deleted on prose alone.
         if _ingredient_list(facts):
             return False
         # Two or more ingredient lines may be a recipe in a language the

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,17 @@ class UnitsCleanupManager(MergeCheckpointMixin):
         self.report_file = Path(report_file)
         self.checkpoint_dir = Path(checkpoint_dir)
         self.checkpoint_path = self.checkpoint_dir / "units_cleanup_checkpoint.json"
+
+    @staticmethod
+    def normalize_name(name: str) -> str:
+        """Fold case, except in spellings of one or two characters.
+
+        ``T`` is a tablespoon and ``t`` a teaspoon, ``C`` a cup and ``c`` maybe
+        not, so short names and abbreviations must match exactly. ``Cup`` and
+        ``cup`` still fold together.
+        """
+        text = " ".join(unicodedata.normalize("NFKC", str(name or "")).split())
+        return text if len(text) <= 2 else text.casefold()
 
     @classmethod
     def live_alias_entries(cls, units: list[dict[str, Any]]) -> list[dict[str, Any]]:

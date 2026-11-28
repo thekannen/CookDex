@@ -93,3 +93,12 @@
 .discover-update { justify-content: space-between; flex-wrap: wrap; }
 .discover-update > span:first-child { display: inline-flex; align-items: center; gap: 0.4rem; }
 .discover-update-actions { display: inline-flex; gap: 0.4rem; }
+
+/* On every page but Discover until its terms are accepted. */
+.terms-notice {
+  display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 0 0 0.9rem;
+  padding: 0.65rem 0.85rem; border-radius: var(--radius); border: 1px solid color-mix(in oklab, var(--warning) 40%, var(--line));
+  background: var(--warning-soft); color: var(--text); font-size: 0.9rem;
+}
+.terms-notice > svg { color: var(--warning); flex: none; }
+.terms-notice > span { flex: 1 1 16rem; }

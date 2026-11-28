@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from .. import mealie_slots
 from ..config import REPO_ROOT
+from . import responsible_use
 from .automations import migrate as migrate_automations
 from .deps import Services, build_runtime_env, require_services
 from .routers import auth, automations, deleted, discover, library, meta, organize, provider, runs, schedules, settings_api, users
@@ -183,6 +184,8 @@ def create_app() -> FastAPI:
         print(f"[webui] turned off {turned_off} schedule(s) for retired tasks", flush=True)
 
     cipher = SecretCipher(settings.fernet_key)
+    # Signs Discover's terms acceptance, so an edited record doesn't count.
+    responsible_use.configure(settings.fernet_key)
 
     moved = import_environment_settings(state, cipher, can_store_secrets=not settings.weak_master_key)
     if moved and (moved["imported"] or moved["folded_db"]):

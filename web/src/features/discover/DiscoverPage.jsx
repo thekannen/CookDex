@@ -137,7 +137,9 @@ export default function DiscoverPage({ canImport, onNotice, onError }) {
       ) : null}
 
       <div className={`discover-gate${locked ? " is-locked" : ""}`}>
-      {locked ? <ResponsibleUse canAccept={terms?.can_accept} onError={onError} /> : null}
+      {locked ? (
+        <ResponsibleUse terms={terms?.terms} termsHash={terms?.terms_sha256} canAccept={terms?.can_accept} onError={onError} />
+      ) : null}
       <div className="discover-body" ref={bodyRef} aria-hidden={locked || undefined}>
       {data?.suggestions_update ? (
         <SuggestionsUpdate

@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Changed
+- **Every page says when Discover has terms to accept** — Until an owner accepts Discover's responsible-use terms, a banner on every other page links to them. Owners see "Review the terms"; editors see that an owner has to accept them.
+- **The terms acceptance can't be edited by hand** — Accepting records a fingerprint of the exact wording shown and is signed with CookDex's master key. If the wording changes, or the saved acceptance is changed by hand, an owner has to accept again. An acceptance from an earlier beta needs accepting once more.
+
 ## [2026.11.4-beta.5] - 2026-11-28
 
 The fifth 2026.11.4 beta, and the release candidate: published as `beta` and `v2026.11.4-beta.5` only; `latest` stays on 2026.11.3. It brings the fixes from the release review, makes it clear the AI helper works with Gemini and other OpenAI-compatible services, and keeps "Leave as is" and recipe copies safe in every cleanup.

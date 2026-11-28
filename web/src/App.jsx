@@ -8,6 +8,7 @@ import { api, normalizeErrorMessage, isOwnerRole, userRoleLabel } from "./utils.
 import Icon from "./components/Icon";
 import { BrandLockup, BrandMark } from "./components/BrandLogo.jsx";
 import UpdateNotice from "./components/UpdateNotice.jsx";
+import TermsNotice from "./components/TermsNotice.jsx";
 import MealieStatus from "./components/MealieStatus";
 import { JOBS } from "./features/tools/catalog.mjs";
 import LibraryPage from "./features/library/LibraryPage";
@@ -855,6 +856,12 @@ export default function App() {
 
       <section className="content-shell">
         {session ? <MealieStatus isOwner={isOwnerRole(session?.role)} onOpenSettings={() => navigateTo("settings")} /> : null}
+        <TermsNotice
+          signedIn={Boolean(session)}
+          isOwner={isOwner}
+          onPage={activePage === "discover"}
+          onOpen={() => navigateTo("discover")}
+        />
         {showPageHeader ? (
           <header className="page-header card">
             <div>

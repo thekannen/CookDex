@@ -31,9 +31,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from . import kept_recipes
 from .api_client import MealieApiClient
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
 from .db_client import resolve_db_client
+from .mealie_placeholders import without_placeholders
 from .reporting import emit_summary
 from .recipe_times import time_fields as recipe_time_fields, uses_seconds
 
@@ -256,6 +258,19 @@ def _extract_nutrition(raw: Any) -> dict[str, Any] | None:
     return {k: v for k, v in raw.items() if k != "@type" and _has_value(v)}
 
 
+def _scrape_problem(ingredients: list[Any], steps: list[Any], original: dict[str, Any]) -> str:
+    """Why a scrape shouldn't replace the recipe, or "" when it can."""
+    if not ingredients and not steps:
+        return "The page gave no ingredients or steps; left as it was."
+    for label, new, field in (("ingredients", ingredients, "recipeIngredient"), ("steps", steps, "recipeInstructions")):
+        old = len(original.get(field) or [])
+        # Fewer than half the lines it has now: likely a partial page, so
+        # it's left for review rather than replaced.
+        if new and len(new) * 2 < old:
+            return f"The page gave {len(new)} {label} where the recipe has {old}; left as it was for review."
+    return ""
+
+
 class RecipeReimporter:
     def __init__(
         self,
@@ -280,6 +295,9 @@ class RecipeReimporter:
         self._db = None
         self._completed_slugs: set[str] = set()
         self._lock = threading.Lock()
+        # Workers share one database connection for slug repairs, and a
+        # connection holds one transaction at a time.
+        self._db_lock = threading.Lock()
 
     def _load_completed(self) -> set[str]:
         """Load durable progress, with a legacy report fallback."""
@@ -339,14 +357,22 @@ class RecipeReimporter:
 
         # Filter to recipes with a valid source URL.
         candidates: list[tuple[str, str, str]] = []  # (slug, name, url)
+        kept = kept_recipes.load()
+        left_as_is = 0
         for r in recipes:
             url = _extract_url(r)
             if not url:
+                continue
+            if kept_recipes.is_kept(r, kept):
+                left_as_is += 1
                 continue
             slug = r.get("slug", "")
             if self.slugs_filter and slug not in self.slugs_filter:
                 continue
             candidates.append((slug, str(r.get("name", "")), url))
+
+        if left_as_is:
+            print(f"[info] {left_as_is} recipe(s) you chose to leave as they are weren't re-imported.", flush=True)
 
         # Resume: load previously completed slugs.
         self._completed_slugs = self._load_completed()
@@ -457,13 +483,22 @@ class RecipeReimporter:
             if scraped_data.get("description"):
                 patch["description"] = str(scraped_data["description"]).strip()
 
-            raw_ings = _first_present(scraped_data, "ingredients", "recipeIngredient", "ingredient_groups")
-            if raw_ings:
-                patch["recipeIngredient"] = _jsonld_to_ingredients(raw_ings)
-
-            raw_steps = _first_present(scraped_data, "instructions_list", "instructions", "recipeInstructions")
-            if raw_steps:
-                patch["recipeInstructions"] = _jsonld_to_instructions(raw_steps)
+            ingredients = _jsonld_to_ingredients(
+                _first_present(scraped_data, "ingredients", "recipeIngredient", "ingredient_groups"))
+            steps = _jsonld_to_instructions(
+                _first_present(scraped_data, "instructions_list", "instructions", "recipeInstructions"))
+            skip_reason = _scrape_problem(ingredients, steps, without_placeholders(original))
+            if skip_reason:
+                # Not checkpointed, so --resume tries it again.
+                entry["status"] = "skipped"
+                entry["reason"] = skip_reason
+                print(f"[skip] {idx}/{total} {slug}: {skip_reason}", flush=True)
+                return entry
+            # A half the page didn't give is left as it is.
+            if ingredients:
+                patch["recipeIngredient"] = ingredients
+            if steps:
+                patch["recipeInstructions"] = steps
 
             nutrition = _extract_nutrition(_first_present(scraped_data, "nutrients", "nutrition"))
             if nutrition:
@@ -520,6 +555,10 @@ class RecipeReimporter:
 
     def _repair_slug(self, listing_slug: str, original: dict[str, Any]) -> str | None:
         """Fix a slug/name mismatch in the DB so Mealie's can_update() passes."""
+        with self._db_lock:
+            return self._repair_slug_locked(listing_slug, original)
+
+    def _repair_slug_locked(self, listing_slug: str, original: dict[str, Any]) -> str | None:
         try:
             if self._db is None:
                 self._db = resolve_db_client()

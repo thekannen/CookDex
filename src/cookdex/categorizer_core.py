@@ -642,7 +642,8 @@ class MealieCategorizer:
             # The run still finishes, but shows that it didn't do all of it.
             summary["__warning__"] = (
                 f"{unclassified} recipe{'s' if unclassified != 1 else ''} couldn't be classified: "
-                "the AI's answers for them couldn't be used. Run it again, or try another model."
+                f"the AI's answers for {'them' if unclassified != 1 else 'it'} couldn't be used. "
+                "Run it again, or try another model."
             )
         emit_summary(summary)
 

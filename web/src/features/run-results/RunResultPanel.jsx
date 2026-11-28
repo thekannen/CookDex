@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -160,6 +160,11 @@ export function ReviewSheet({ open, onOpenChange, run, taskTitle, collected, rev
   const shownRenames = collected.renames.filter((item) => !left.has(item.slug));
   // Duplicates aren't offered: keeping both copies is just leaving them unticked.
   const canLeave = (group) => reviewable && group !== "duplicate";
+  // Once "Leave as is" has emptied the review, there's nothing left to do here.
+  const emptied = left.size > 0 && deleteGroups.length === 0 && shownRenames.length === 0 && categorizeItems.length === 0;
+  useEffect(() => {
+    if (emptied) onOpenChange(false);
+  }, [emptied]);
   // What each list's Select all ticks: planned items, minus renames of recipes
   // removed in this batch (those checkboxes are disabled).
   const deleteKeys = (items) => items.filter((item) => item.status === "planned").map((item) => `delete:${item.slug}`);

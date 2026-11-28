@@ -4,6 +4,9 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Changed
+- **The AI helper shows it works with Gemini and other compatible services** — "OpenAI or compatible" now has a Service choice: OpenAI, Google Gemini, OpenRouter, or another service with an OpenAI-compatible API. Picking one fills in its address and links to where to get a key. The key and model settings no longer assume OpenAI, and testing a service without a model chosen asks you to pick one instead of failing on OpenAI's default model. (#222)
+
 ## [2026.11.4-beta.4] - 2026-11-26
 
 The fourth 2026.11.4 beta: published as `beta` and `v2026.11.4-beta.4` only; `latest` stays on 2026.11.3. Tag & Categorize accepts an AI answer about a single recipe, and a run that finished but needs attention now shows a warning instead of looking fully done. Thanks to Gen-X-Jim for the report and fix (#218).

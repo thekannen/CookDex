@@ -14,7 +14,7 @@ from typing import Optional, Tuple
 from urllib.parse import urlparse
 
 from .crawler import SitemapCrawler
-from .importer import ImportManager, build_import_provider
+from .importer import DuplicateCheckUnavailable, ImportManager, build_import_provider
 from .rate_limiter import RateLimiter, get_crawl_session
 from .sites import DEFAULT_SITES
 from .storage import DredgerStore
@@ -279,6 +279,12 @@ def run(args: argparse.Namespace) -> int:
         except Exception as exc:
             _log("error", f"Can't use Mealie: {exc}")
             return 1
+        # Before the retry queue too: nothing is imported without the duplicate check.
+        try:
+            importer.load_source_index()
+        except DuplicateCheckUnavailable as exc:
+            _log("error", f"{exc}. Stopped before importing anything, so nothing is imported twice.")
+            return 1
 
     mode_label = "DRY RUN" if dry_run else "LIVE"
     lang_label = target_language if language_filter else "off"
@@ -334,18 +340,20 @@ def run(args: argparse.Namespace) -> int:
                     _log("skip", f"[{site_idx}/{total_sites}] {label} — no URLs in sitemap")
                 continue
 
-            candidates = raw_candidates[:scan_depth]
-            random.shuffle(candidates)
-
             # Loaded once per site rather than queried per candidate; kept in
-            # sync below as URLs are marked during this site's scan.
+            # sync below as URLs are marked during this site's scan. Known URLs
+            # are left out before the depth limit, so a big site still offers
+            # new ones after the first pass.
             known_urls = store.known_urls()
+            fresh = [c for c in raw_candidates if (canonicalize_url(c.url) or c.url) not in known_urls]
+            skipped_count = len(raw_candidates) - len(fresh)
+            candidates = fresh[:scan_depth]
+            random.shuffle(candidates)
 
             _log("info", f"[{site_idx}/{total_sites}] {label} — scanning {len(candidates)} URLs")
 
             imported_count = 0
             checked_count = 0
-            skipped_count = 0
             site_failure_streak = 0
             abort_site = False
             pending_imports: dict[concurrent.futures.Future[Tuple[bool, Optional[str], bool]], tuple[str, str]] = {}

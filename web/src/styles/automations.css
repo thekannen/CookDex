@@ -45,10 +45,6 @@
 
 .routine-status { grid-column: 1 / -1; margin: 0; }
 
-.history-row > span:nth-child(2) { display: grid; min-width: 0; }
-
-.history-error { font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
-
 @media (prefers-reduced-motion: reduce) {
   .routine-toggle input[role="switch"], .routine-toggle input[role="switch"]::after { transition: none; }
 }

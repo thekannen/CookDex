@@ -88,17 +88,7 @@
 
 .welcome-message.error .ui-icon { color: var(--danger); }
 
-.welcome-progress { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-weight: 600; }
-
-.welcome-progress .ui-icon { animation: spin 1s linear infinite; }
-
-.welcome-results { display: grid; gap: 0.8rem; }
-
-.welcome-quality { margin: 0; }
-
 .welcome-skip { justify-self: center; font-size: 0.85rem; }
-
-@media (prefers-reduced-motion: reduce) { .welcome-progress .ui-icon { animation: none; } }
 
 .welcome-companion {
   display: flex;

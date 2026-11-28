@@ -1,58 +1,4 @@
-/* Older pages and components still in use (classic Tasks, quality cards, source lists). */
-.dim-row {
-  display: grid;
-  grid-template-columns: 6rem 1fr 2.5rem;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.78rem;
-}
-
-.dim-label {
-  color: var(--muted);
-}
-
-.dim-bar-track {
-  height: 5px;
-  background: var(--line);
-  border-radius: 99px;
-  overflow: hidden;
-}
-
-.dim-bar-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 99px;
-  transition: width 0.4s ease;
-}
-
-.dim-pct {
-  text-align: right;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-
-.medallion-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.75rem;
-  padding: 0.5rem 0;
-}
-
-.top-usage ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 0.22rem;
-}
-
-.top-usage li {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.5rem;
-  font-size: var(--text-sm);
-}
+/* Older pages and components still in use (classic Tasks, Settings, About). */
 
 .settings-rows {
   display: grid;
@@ -132,21 +78,6 @@
   gap: 1.1rem;
 }
 
-.settings-jump-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-}
-
-.settings-jump-nav .chip-count {
-  border: 1px solid color-mix(in oklab, currentColor 35%, transparent);
-  border-radius: var(--radius-pill);
-  min-width: 1.7rem;
-  text-align: center;
-  padding: 0.02rem 0.34rem;
-  font-size: 0.68rem;
-}
-
 .settings-group {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -181,11 +112,6 @@
   margin: 0;
   font-size: 0.88rem;
   letter-spacing: 0.01em;
-}
-
-.connection-tests {
-  display: grid;
-  gap: 0.55rem;
 }
 
 .connection-test-item {
@@ -256,49 +182,6 @@
   height: 0.7rem;
 }
 
-.accordion-stack {
-  display: grid;
-  gap: 0.4rem;
-}
-
-.accordion {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-soft);
-  overflow: hidden;
-}
-
-.accordion summary {
-  list-style: none;
-  cursor: pointer;
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.5rem 0.6rem;
-  font-weight: 700;
-  font-size: 0.82rem;
-}
-
-.accordion summary::-webkit-details-marker {
-  display: none;
-}
-
-.accordion > p {
-  margin: 0;
-  padding: 0 0.6rem 0.56rem;
-  color: var(--muted);
-  font-size: 0.79rem;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.doc-preview {
-  padding: 0 0.6rem 0.65rem;
-  max-height: 240px;
-  overflow: auto;
-}
-
 .debug-actions {
   display: flex;
   flex-direction: column;
@@ -349,30 +232,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-
-.metric-grid article {
-  border: 1px solid var(--line);
-  background: var(--surface-soft);
-  border-radius: var(--radius);
-  padding: 0.46rem;
-  display: grid;
-  gap: 0.18rem;
-}
-
-.metric-grid span {
-  color: var(--muted);
-  font-size: 0.75rem;
-}
-
-.metric-grid strong {
-  font-size: 1.1rem;
 }
 
 .link-btn {
@@ -583,10 +442,8 @@
     transition: none;
   }
 
-  .overview-grid,
   .tasks-grid,
   .settings-grid,
-  .users-grid,
   .help-grid,
   .about-grid,
   .auth-shell {
@@ -594,14 +451,8 @@
   }
 
   .tasks-start-column,
-  .tasks-start-column.full-width,
-  .tasks-schedule-column,
-  .tasks-monitor-grid {
+  .tasks-schedule-column {
     grid-column: auto;
-  }
-
-  .tasks-monitor-grid {
-    grid-template-columns: 1fr;
   }
 
   .sidebar {
@@ -620,8 +471,7 @@
   .sidebar.collapsed .sidebar-actions span,
   .sidebar.collapsed .user-chip div,
   .sidebar.collapsed .user-chip .role-badge,
-  .sidebar.collapsed .sidebar-nav > p,
-  .sidebar.collapsed .sidebar-section > p {
+  .sidebar.collapsed .sidebar-nav > p {
     display: initial;
   }
 
@@ -633,21 +483,12 @@
     justify-content: flex-start;
   }
 
-  .coverage-grid,
   .option-grid,
-  .option-grid.two,
   .start-run-layout,
   .schedule-edit-grid,
-  .metric-grid,
-  .overview-stats,
   .settings-row,
-  .password-row,
-  .user-row-body .password-row {
+  .password-row {
     grid-template-columns: 1fr;
-  }
-
-  .overview-stats {
-    grid-template-columns: repeat(2, 1fr);
   }
 
   .search-box {
@@ -812,265 +653,4 @@
   .auth-shell {
     padding: 0.8rem;
   }
-
-  .dredger-add-form {
-    min-width: 0;
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .overview-stats {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* ── Recipe Sources (Dredger Sites) ─────────────────────────────── */
-
-.dredger-sites-toolbar {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-bottom: 1rem;
-}
-
-.dredger-add-form {
-  display: flex;
-  gap: 0.4rem;
-  align-items: center;
-  flex: 1;
-  min-width: 280px;
-}
-
-.dredger-add-form input[type="text"] {
-  flex: 1;
-  min-width: 180px;
-}
-
-.dredger-add-form select {
-  max-width: 10rem;
-}
-
-.dredger-filter {
-  display: flex;
-  gap: 0.4rem;
-  align-items: center;
-}
-
-.dredger-filter input {
-  width: 10rem;
-}
-
-.dredger-sites-list {
-  max-height: 60vh;
-  overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 0.5rem;
-}
-
-.dredger-bulk-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.75rem;
-  margin-bottom: 0.5rem;
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  border-radius: var(--radius);
-  font-size: 0.82rem;
-}
-
-.dredger-bulk-bar span {
-  font-weight: 600;
-  margin-right: auto;
-}
-
-.dredger-dead-bar,
-.dredger-ok-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.75rem;
-  margin-bottom: 0.5rem;
-  border-radius: var(--radius);
-  font-size: 0.82rem;
-}
-
-.dredger-dead-bar {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-
-.dredger-dead-bar > .ui-icon:first-child {
-  color: var(--danger);
-  flex-shrink: 0;
-}
-
-.dredger-dead-bar span {
-  font-weight: 600;
-  margin-right: auto;
-}
-
-.dredger-ok-bar {
-  background: color-mix(in srgb, var(--success) 10%, transparent);
-}
-
-.dredger-ok-bar > .ui-icon:first-child {
-  color: var(--success);
-  flex-shrink: 0;
-}
-
-.dredger-ok-bar span {
-  font-weight: 600;
-  margin-right: auto;
-}
-
-.dredger-group {
-  margin-bottom: 0.75rem;
-}
-
-.dredger-group:last-child {
-  margin-bottom: 0;
-}
-
-.dredger-region-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.2rem 0.4rem;
-  border-bottom: 1px solid var(--line);
-}
-
-.dredger-region-select {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  cursor: pointer;
-}
-
-.dredger-region-label {
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  margin: 0;
-}
-
-.dredger-site-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.3rem 0.5rem;
-  border-radius: calc(var(--radius) * 0.6);
-  transition: background 0.15s;
-}
-
-@media (hover: hover) {
-  .dredger-site-row:hover {
-    background: color-mix(in srgb, var(--accent) 6%, transparent);
-  }
-}
-
-.dredger-site-row.disabled {
-  opacity: 0.45;
-}
-
-.dredger-site-row.unreachable {
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-}
-
-.dredger-site-row.selected {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
-.dredger-site-left {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex: 1;
-  min-width: 0;
-}
-
-.dredger-site-url {
-  font-size: 0.85rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dredger-site-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  flex-shrink: 0;
-}
-
-.dredger-edit-form {
-  display: flex;
-  gap: 0.3rem;
-  align-items: center;
-  flex: 1;
-}
-
-.dredger-edit-form input {
-  flex: 1;
-  font-size: 0.85rem;
-  padding: 0.2rem 0.4rem;
-}
-
-button.compact {
-  padding: 0.2rem 0.4rem;
-  min-height: unset;
-  font-size: var(--text-sm);
-}
-
-button.compact svg {
-  width: 14px;
-  height: 14px;
-}
-
-/* Toggle switch */
-.toggle-switch {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.toggle-switch input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.toggle-track {
-  width: 32px;
-  height: 18px;
-  background: var(--muted);
-  border-radius: 9px;
-  transition: background 0.2s;
-  position: relative;
-}
-
-.toggle-track::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  background: #fff;
-  border-radius: 50%;
-  transition: transform 0.2s;
-}
-
-.toggle-switch input:checked + .toggle-track {
-  background: var(--accent);
-}
-
-.toggle-switch input:checked + .toggle-track::after {
-  transform: translateX(14px);
 }

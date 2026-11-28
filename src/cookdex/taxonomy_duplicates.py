@@ -17,11 +17,12 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
 from .api_client import MealieApiClient
+from .cookbook_filters import CookbookFilterParseError, normalize_query_filter_string, parse_cookbook_filter
 from .config import (
     env_or_config,
     resolve_mealie_api_key,
@@ -34,6 +35,17 @@ from .reporting import emit_summary
 # Organizer endpoint -> key holding that organizer's list on a recipe summary.
 KINDS: dict[str, str] = {"tags": "tags", "categories": "recipeCategory"}
 _SINGULAR = {"tags": "tag", "categories": "category"}
+_NOUNS = {**_SINGULAR, "tools": "tool", "labels": "label", "foods": "food"}
+
+# Merges whose cookbook filters may still need repointing, kept across runs so a
+# job stopped between a merge and its repoint finishes the repoint next time.
+PENDING_REPOINTS = "cookbook_repoints_pending.json"
+
+
+def default_pending_path() -> Path:
+    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    return resolve_repo_path(str(base)) / PENDING_REPOINTS
+
 
 _APOSTROPHES = re.compile(r"['‘’`]")
 _NON_WORD = re.compile(r"[\W_]+")
@@ -146,6 +158,7 @@ class TaxonomyDuplicatesManager:
         apply: bool = False,
         max_actions: int = 250,
         report_file: Path | str = "reports/taxonomy_duplicates_report.json",
+        pending_file: Path | str | None = None,
     ) -> None:
         self.client = client
         self.kinds = list(kinds or KINDS)
@@ -156,7 +169,14 @@ class TaxonomyDuplicatesManager:
         self.apply = apply
         self.max_actions = max(1, int(max_actions))
         self.report_file = Path(report_file)
+        self.pending_file = Path(pending_file) if pending_file else default_pending_path()
         self._recipes: list[dict[str, Any]] | None = None
+        self._cookbooks: list[dict[str, Any]] | None = None
+        self._cookbooks_error: Exception | None = None
+        self.cookbook_stats = {"repointed": 0, "failed": 0, "unchecked": 0}
+
+    def _organizer_ids(self, kind: str) -> set[str]:
+        return {str(item.get("id") or "") for item in self.client.get_organizer_items(kind, per_page=1000)}
 
     def build_usage(self, kind: str, items: list[dict[str, Any]]) -> dict[str, int]:
         # Mealie v3.25+ reports an accurate recipeCount for tags and categories.
@@ -206,8 +226,12 @@ class TaxonomyDuplicatesManager:
         attempted: list[dict[str, Any]] = []
         per_kind: dict[str, dict[str, Any]] = {}
 
+        if executable:
+            self.resume_pending(lambda kind: self._organizer_ids(kind) if kind in KINDS else None)
+        current_ids: dict[str, set[str]] = {}
         for kind in self.kinds:
             items = self.client.get_organizer_items(kind, per_page=1000)
+            current_ids[kind] = {str(item.get("id") or "") for item in items}
             print(f"[start] Scanning {len(items)} {kind} for duplicates ...", flush=True)
             groups = build_duplicate_groups(items)
             usage = self.build_usage(kind, items) if groups else {}
@@ -250,7 +274,12 @@ class TaxonomyDuplicatesManager:
                     entry["status"] = "unsupported"
                 else:
                     try:
-                        self.client.merge_organizer_item(kind, action.source_id, action.target_id)
+                        self.merge_and_repoint(
+                            kind, action.source_id, action.target_id,
+                            lambda: self.client.merge_organizer_item(kind, action.source_id, action.target_id),
+                            lambda: action.source_id in self._organizer_ids(kind)
+                            or action.target_id not in self._organizer_ids(kind),
+                        )
                         stats["merge_supported"] = True
                         applied += 1
                         stats["applied"] += 1
@@ -275,12 +304,16 @@ class TaxonomyDuplicatesManager:
                 attempted.append(entry)
 
         # Mealie's merge leaves cookbook filters pointing at the deleted source.
-        merged_ids = {
-            entry["source_id"]: entry["target_id"]
-            for entry in attempted
-            if entry.get("status") in ("merged", "planned")
-        }
-        cookbooks = self.repoint_cookbooks(merged_ids, executable=executable) if merged_ids else {}
+        # A live run repointed them after each merge; a preview counts what it would repoint.
+        if not executable:
+            planned = {e["source_id"]: e["target_id"] for e in attempted if e.get("status") == "planned"}
+            if planned:
+                self.cookbook_stats = self.repoint_cookbooks(planned, executable=False)
+        cookbooks = self.cookbook_stats
+        for entry in attempted:
+            if entry.get("status") == "merged":
+                current_ids[entry["kind"]].discard(entry["source_id"])
+        missing = self.missing_references(current_ids)
 
         report = {
             "summary": {
@@ -288,6 +321,7 @@ class TaxonomyDuplicatesManager:
                 "cookbooks_repointed": cookbooks.get("repointed", 0),
                 "cookbooks_failed": cookbooks.get("failed", 0),
                 "cookbooks_unchecked": cookbooks.get("unchecked", 0),
+                "cookbook_missing_references": len(missing),
                 "duplicate_groups": sum(s["duplicate_groups"] for s in per_kind.values()),
                 "merge_candidates_total": sum(s["merge_candidates"] for s in per_kind.values()),
                 "actions_attempted": len(attempted),
@@ -298,6 +332,7 @@ class TaxonomyDuplicatesManager:
             },
             "by_kind": per_kind,
             "attempted_actions": attempted,
+            "cookbook_missing_references": missing,
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
@@ -320,12 +355,128 @@ class TaxonomyDuplicatesManager:
             summary["Cookbooks Failed"] = s["cookbooks_failed"]
         if s["cookbooks_unchecked"]:
             summary["Merges Unchecked In Cookbooks"] = s["cookbooks_unchecked"]
+        if missing:
+            summary["Cookbook Filters On Missing Items"] = len(missing)
         summary["Failed"] = s["actions_failed"]
         if s["unsupported_kinds"]:
             summary["Merge Unsupported"] = ", ".join(s["unsupported_kinds"])
         summary["Mode"] = s["mode"]
         emit_summary(summary)
         return report
+
+    def _read_pending(self) -> dict[str, dict[str, str]]:
+        try:
+            data = json.loads(self.pending_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            str(source): {"kind": str(entry["kind"]), "target_id": str(entry["target_id"])}
+            for source, entry in data.items()
+            if isinstance(entry, dict) and entry.get("kind") and entry.get("target_id")
+        }
+
+    def _write_pending(self, pending: dict[str, dict[str, str]]) -> None:
+        if not pending:
+            self.pending_file.unlink(missing_ok=True)
+            return
+        self.pending_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.pending_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(pending, indent=2, sort_keys=True), encoding="utf-8")
+        tmp.replace(self.pending_file)
+
+    def merge_and_repoint(
+        self,
+        kind: str,
+        source_id: str,
+        target_id: str,
+        merge: Callable[[], Any],
+        still_separate: Callable[[], bool],
+    ) -> Any:
+        """Merge, then repoint cookbook filters straight away.
+
+        The merge is noted on disk first, so a run stopped before the repoint
+        finishes it next time (see ``resume_pending``). A merge that raises is
+        checked with ``still_separate``: when the source is gone and the target
+        still there, Mealie did merge, so the filters are repointed anyway. A
+        real failure re-raises the merge's error.
+        """
+        pending = self._read_pending()
+        pending[source_id] = {"kind": kind, "target_id": target_id}
+        self._write_pending(pending)
+        try:
+            result = merge()
+        except Exception as exc:
+            try:
+                separate = still_separate()
+            except Exception:
+                separate = None  # can't tell; the note stays for the next run
+            if separate is not False:
+                if separate:
+                    pending.pop(source_id, None)
+                    self._write_pending(pending)
+                raise
+            print(f"[info] The merge into '{target_id}' reported an error ({exc}), but Mealie did merge it.", flush=True)
+            result = None
+        self._repoint_pending(pending, {source_id: target_id})
+        return result
+
+    def resume_pending(self, current_ids: Callable[[str], set[str] | None]) -> None:
+        """Finish repoints a stopped run left behind.
+
+        ``current_ids(kind)`` lists the ids that exist now, or None for a kind
+        the caller doesn't handle (that note waits for a job that does). A
+        noted source that is gone was merged, so its filters are repointed;
+        one still there was never merged, so the note is dropped.
+        """
+        pending = self._read_pending()
+        if not pending:
+            return
+        merged: dict[str, str] = {}
+        for kind in sorted({entry["kind"] for entry in pending.values()}):
+            try:
+                ids = current_ids(kind)
+            except Exception as exc:
+                print(f"[warn] Couldn't check earlier {kind} merges for cookbook repoints ({exc}); trying next run.", flush=True)
+                continue
+            if ids is None:
+                continue
+            for source_id, entry in list(pending.items()):
+                if entry["kind"] != kind:
+                    continue
+                if source_id in ids:
+                    pending.pop(source_id)
+                else:
+                    merged[source_id] = entry["target_id"]
+        if merged:
+            print(f"[start] Finishing cookbook repoints for {len(merged)} earlier merge(s) ...", flush=True)
+        self._repoint_pending(pending, merged)
+
+    def _repoint_pending(self, pending: dict[str, dict[str, str]], merged_ids: dict[str, str]) -> None:
+        """Repoint ``merged_ids`` and drop their notes once no filter can still name them."""
+        if merged_ids:
+            result = self.repoint_cookbooks(merged_ids, executable=True)
+            for key, value in result.items():
+                self.cookbook_stats[key] += value
+            if result["failed"] or result["unchecked"]:
+                self._write_pending(pending)
+                return
+        for source_id in merged_ids:
+            pending.pop(source_id, None)
+        self._write_pending(pending)
+
+    def _load_cookbooks(self) -> list[dict[str, Any]]:
+        """The cookbooks, read once per run; after a failed read the error is re-raised without asking again."""
+        if self._cookbooks_error is not None:
+            raise self._cookbooks_error
+        if self._cookbooks is None:
+            try:
+                self._cookbooks = list(self.client.list_cookbooks())
+            except requests.RequestException as exc:
+                self._cookbooks_error = exc
+                raise
+        return self._cookbooks
 
     def repoint_cookbooks(self, merged_ids: dict[str, str], *, executable: bool) -> dict[str, int]:
         """Point cookbook filters that name a merged-away organizer at the kept one.
@@ -335,16 +486,17 @@ class TaxonomyDuplicatesManager:
         """
         result = {"repointed": 0, "failed": 0, "unchecked": 0}
         try:
-            cookbooks = self.client.list_cookbooks()
+            cookbooks = self._load_cookbooks()
         except requests.RequestException as exc:
             result["unchecked"] = len(merged_ids)
             print(
                 f"[error] Could not list cookbooks to repoint filters: {exc}. "
-                f"Cookbooks filtering on the {len(merged_ids)} merged tag(s)/categor(ies) may now match nothing.",
+                f"Cookbooks filtering on the {len(merged_ids)} merged item(s) may now match nothing; "
+                "the next run tries again.",
                 flush=True,
             )
             return result
-        for cookbook in cookbooks:
+        for index, cookbook in enumerate(cookbooks):
             original = str(cookbook.get("queryFilterString") or "")
             updated = original
             for source_id, target_id in merged_ids.items():
@@ -354,17 +506,47 @@ class TaxonomyDuplicatesManager:
                 continue
             name = cookbook.get("name")
             if not executable:
-                print(f"[plan] would repoint cookbook '{name}' to the kept tags/categories", flush=True)
+                print(f"[plan] would repoint cookbook '{name}' to the kept item", flush=True)
                 result["repointed"] += 1
                 continue
             try:
                 self.client.update_cookbook({**cookbook, "queryFilterString": updated})
+                cookbooks[index] = {**cookbook, "queryFilterString": updated}
                 result["repointed"] += 1
-                print(f"[ok] Repointed cookbook '{name}' to the kept tags/categories", flush=True)
+                print(f"[ok] Repointed cookbook '{name}' to the kept item", flush=True)
             except requests.RequestException as exc:
                 result["failed"] += 1
                 print(f"[error] repoint cookbook '{name}': {exc}", flush=True)
         return result
+
+    def missing_references(self, current_ids: dict[str, set[str]]) -> list[str]:
+        """Cookbook filters naming an id that no longer exists, as readable lines.
+
+        ``current_ids`` maps a filter resource ("tags", "labels", ...) to the
+        ids that exist now; other resources aren't checked. A filter like that
+        matches nothing for the missing id, so the run reports it.
+        """
+        try:
+            cookbooks = self._load_cookbooks()
+        except requests.RequestException:
+            return []
+        found: list[str] = []
+        for cookbook in cookbooks:
+            try:
+                clauses = parse_cookbook_filter(normalize_query_filter_string(str(cookbook.get("queryFilterString") or "")))
+            except CookbookFilterParseError:
+                continue
+            for clause in clauses:
+                ids = current_ids.get(clause.resource)
+                if clause.identifier != "id" or ids is None:
+                    continue
+                known = {item.casefold() for item in ids}
+                for value in clause.values:
+                    if value.casefold() not in known:
+                        found.append(f"Cookbook '{cookbook.get('name')}' filters on a {_NOUNS.get(clause.resource, clause.resource)} that no longer exists ({value}).")
+        for line in found:
+            print(f"[warn] {line} Edit its filter in Mealie.", flush=True)
+        return found
 
 
 def parse_kinds(raw: str) -> list[str]:

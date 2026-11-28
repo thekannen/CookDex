@@ -13,6 +13,12 @@ from cookdex.taxonomy_duplicates import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _pending_repoints_in_tmp(tmp_path, monkeypatch):
+    """Keep the pending-repoint notes out of the repo's cache folder."""
+    monkeypatch.setenv("CHECKPOINT_DIR", str(tmp_path / "checkpoints"))
+
+
 def _http_error(status: int, body: bytes) -> requests.HTTPError:
     response = requests.Response()
     response.status_code = status

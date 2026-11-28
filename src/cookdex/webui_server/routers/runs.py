@@ -14,6 +14,7 @@ from ..deps import (
     require_editor_session,
     require_owner_session,
     require_services,
+    refuse_workflow,
     require_task_available,
     task_unavailable_reason,
 )
@@ -94,8 +95,12 @@ def create_run(
     blocked = blocked_reason(services.state, task_id, options)
     if blocked:
         raise HTTPException(status_code=409, detail=blocked)
+    refuse_workflow(task_id)
     is_owner = str(session.get("role") or "").strip().lower() == ROLE_OWNER
-    enforce_safety(services, task_id, options, confirmed_by_owner=bool(payload.confirmed and is_owner))
+    # A backup changes nothing in the library, so an owner needn't confirm one;
+    # editors need the owner's approval, as for any other change.
+    confirmed = payload.confirmed or task_id == "mealie-backup"
+    enforce_safety(services, task_id, options, confirmed_by_owner=bool(confirmed and is_owner))
     return services.runner.enqueue(task_id=task_id, options=options, triggered_by=str(session["username"]))
 
 
@@ -166,25 +171,33 @@ def get_run_log_tail(
     _session: dict[str, Any] = Depends(require_editor_session),
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
-    """Return log bytes from `offset` onwards, plus the current total file size."""
+    """Return up to 200 KB of log from `offset` onwards.
+
+    `size` (and `next_offset`) is where the next request should start;
+    `total` is the file's current size.
+    """
     record = services.state.get_run(run_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Run not found.")
     log_path = record.get("log_path")
+    empty = {"content": "", "size": offset, "next_offset": offset, "total": 0}
     if not log_path:
-        return {"content": "", "size": 0}
+        return empty
     path = Path(str(log_path))
     if not path.exists():
-        return {"content": "", "size": 0}
+        return empty
     try:
         with open(path, "rb") as fh:
             fh.seek(0, 2)
             total = fh.tell()
-            fh.seek(min(offset, total))
+            start = min(offset, total)
+            fh.seek(start)
             chunk = fh.read(200_000)
-        return {"content": chunk.decode("utf-8", errors="replace"), "size": total}
+        # The classic log view asks next from `size`, so it is the next offset.
+        next_offset = start + len(chunk)
+        return {"content": chunk.decode("utf-8", errors="replace"), "size": next_offset, "next_offset": next_offset, "total": total}
     except OSError:
-        return {"content": "", "size": 0}
+        return empty
 
 
 @router.post("/runs/{run_id}/cancel")

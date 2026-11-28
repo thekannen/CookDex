@@ -1,4 +1,16 @@
+import sys
+
+import pytest
+
 from cookdex.webui_server.tasks import TaskRegistry
+
+_BACKUP = [sys.executable, "-m", "cookdex.mealie_backup", "--kind", "pre-change"]
+_ORGANIZE_PLAN = {"plan": {"organize": {"changes": [{"op": "rename", "kind": "tags", "id": "t1", "name": "Old", "to": "New"}]}}}
+_WRITERS_WITH_BACKUP = sorted(
+    task_id
+    for task_id in TaskRegistry().task_ids
+    if any(option.key == "backup_first" for option in TaskRegistry().get(task_id).options)
+)
 
 
 def test_registry_defaults_to_dry_run_for_parser():
@@ -24,11 +36,17 @@ def test_registry_rejects_unknown_options():
         assert False, "Expected ValueError for unsupported options."
 
 
-def test_live_runs_back_up_first_by_default():
-    registry = TaskRegistry()
-    execution = registry.build_execution("clean-recipes", {"dry_run": False})
+@pytest.mark.parametrize("task_id", _WRITERS_WITH_BACKUP)
+def test_live_runs_back_up_first_by_default(task_id):
+    options = {**(_ORGANIZE_PLAN if task_id == "organize-apply" else {}), "dry_run": False}
+    execution = TaskRegistry().build_execution(task_id, options)
     assert execution.dangerous_requested is True
-    assert len(execution.pre_commands) == 1
+    assert execution.pre_commands == [_BACKUP]
+
+
+def test_every_writing_job_with_a_backup_option_is_covered():
+    assert {"clean-recipes", "cleanup-duplicates", "data-maintenance", "ingredient-parse", "organize-apply",
+            "reimport-recipes", "slug-repair", "tag-categorize", "yield-normalize"} <= set(_WRITERS_WITH_BACKUP)
 
 
 def test_previews_never_back_up_even_when_requested():

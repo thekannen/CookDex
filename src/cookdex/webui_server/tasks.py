@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -29,16 +30,33 @@ class OptionSpec:
 WORKFLOW_TASK = "workflow"
 
 
+def workflow_digest(spec: dict[str, Any]) -> str:
+    """A short hash of what an automation does: its steps, mode and settings.
+
+    Part of the automation's approval key, so changing what it does (even
+    through options sent with a run) needs a new approval.
+    """
+    body = {
+        "mode": "apply" if spec.get("mode") == "apply" else "preview",
+        "backup_first": bool(spec.get("backup_first", True)),
+        "stop_on_error": bool(spec.get("stop_on_error", True)),
+        "steps": spec.get("steps") or [],
+    }
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
+
+
 def policy_key(task_id: str, options: dict[str, Any] | None = None) -> str:
     """Where a run's unattended-change approval is kept.
 
-    Jobs are approved per job. Automations are approved one by one, since
-    each combines its own jobs and settings.
+    Jobs are approved per job. Automations are approved one by one, for the
+    exact steps and settings that were approved (see workflow_digest).
     """
     if task_id == WORKFLOW_TASK:
         spec = (options or {}).get("workflow")
-        workflow_id = str(spec.get("id") or "") if isinstance(spec, dict) else ""
-        return f"workflow:{workflow_id}"
+        if not isinstance(spec, dict):
+            return "workflow:"
+        return f"workflow:{spec.get('id') or ''}:{workflow_digest(spec)}"
     return task_id
 
 
@@ -263,7 +281,9 @@ def _build_mealie_backup(options: dict[str, Any]) -> TaskExecution:
         cmd.extend(["--prune-only", str(keep)])
     elif keep is not None:
         cmd.extend(["--prune", str(keep)])
-    return TaskExecution(cmd, {}, dangerous_requested=(keep is not None))
+    # Making a backup writes to Mealie's server too (and can fill its disk),
+    # so it counts as a change: editors need an owner's approval for it.
+    return TaskExecution(cmd, {}, dangerous_requested=True)
 
 
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
@@ -1450,7 +1470,7 @@ class TaskRegistry:
                         "Re-categorize All",
                         "boolean",
                         default=False,
-                        help_text="Re-process every recipe, even those that already have categories/tags/tools assigned.",
+                        help_text="Re-process every recipe, even those that already have categories, tags or tools. Each recipe's existing tags, categories and tools are replaced with the new picks.",
                         hidden_when={"key": "method", "value": "rules"},
                     ),
                     OptionSpec(

@@ -30,11 +30,15 @@ _MODE_KEYS = ("dry_run", "backup_first", "apply_cleanups")
 def step_options(task, options: dict[str, Any], *, apply: bool) -> dict[str, Any]:
     """A step's options with the automation's preview/apply setting applied."""
     keys = {option.key for option in task.options}
-    result = {key: value for key, value in (options or {}).items() if key not in _MODE_KEYS}
+    options = options or {}
+    result = {key: value for key, value in options.items() if key not in _MODE_KEYS}
     if "dry_run" in keys:
         result["dry_run"] = not apply
     if apply and "apply_cleanups" in keys:
-        result["apply_cleanups"] = True
+        # A step that says not to apply cleanups keeps that when the
+        # automation applies; one that says nothing applies them. A preview
+        # never applies them.
+        result["apply_cleanups"] = options.get("apply_cleanups", True)
     if "backup_first" in keys:
         result["backup_first"] = False  # the automation backs up once, up front
     return result
@@ -55,7 +59,10 @@ def plan(spec: dict[str, Any], registry=None) -> list[dict[str, Any]]:
             raise ValueError(f"Step {index}: unknown job '{task_id}'.")
         options = step_options(task, step.get("options") or {}, apply=apply)
         execution = registry.build_execution(task_id, options)
-        steps.append({"index": index, "task_id": task_id, "title": task.title, "execution": execution, "options": options})
+        # A job with no preview of its own (a backup, a restore) would run for
+        # real, so a preview leaves it out.
+        skip = not apply and not any(option.key == "dry_run" for option in task.options)
+        steps.append({"index": index, "task_id": task_id, "title": task.title, "execution": execution, "options": options, "skip": skip})
     if not steps:
         raise ValueError("This automation has no steps.")
     return steps
@@ -87,7 +94,10 @@ def main() -> int:
     base_env = dict(os.environ)
     base_env.pop(WORKFLOW_ENV, None)
 
-    if apply and spec.get("backup_first", True) and any(step["execution"].dangerous_requested for step in steps):
+    # A backup step is a backup already; it doesn't need another one first.
+    if apply and spec.get("backup_first", True) and any(
+        step["execution"].dangerous_requested and step["task_id"] != "mealie-backup" for step in steps
+    ):
         print("[info] Backing up Mealie before the first step.", flush=True)
         code = _run([sys.executable, "-m", "cookdex.mealie_backup", "--kind", "pre-change"], {**base_env, "DRY_RUN": "false"})
         if code != 0:
@@ -95,11 +105,15 @@ def main() -> int:
             emit_summary({"__title__": name, "Steps": len(steps), "Finished": 0, "Failed": 0, "Stopped": "backup failed"})
             return code or 1
 
-    finished = failed = 0
+    finished = failed = skipped = 0
     failed_titles: list[str] = []
     for step in steps:
         execution = step["execution"]
         print(STEP_PREFIX + json.dumps({"index": step["index"], "total": len(steps), "task_id": step["task_id"], "title": step["title"]}), flush=True)
+        if step["skip"]:
+            skipped += 1
+            print(f"[done] Step {step['index']}: {step['title']} skipped, because it can't be previewed.", flush=True)
+            continue
         env = {**base_env, **execution.env}
         code = 0
         for command in [*execution.pre_commands, execution.command]:
@@ -124,6 +138,7 @@ def main() -> int:
         "Steps": len(steps),
         "Finished": finished,
         "Failed": failed,
+        **({"Skipped": skipped} if skipped else {}),
         "Elapsed": f"{time.monotonic() - started:.1f}s",
     }
     if failed_titles:

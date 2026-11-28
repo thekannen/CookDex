@@ -343,9 +343,9 @@ def test_a_schedule_missed_while_down_runs_once_at_start(tmp_path):
         )
     runner = MagicMock()
     service = SchedulerService(state=state, runner=runner, registry=registry, sqlite_path=str(tmp_path / "state.db"))
-    # created_at is now, after the last due time; pretend it was made before.
+    # created_at is now, after the last due time; pretend it was made (and last changed) before.
     with state._connect() as conn:
-        conn.execute("UPDATE schedules SET created_at = ?;", ("2000-01-01T00:00:00Z",))
+        conn.execute("UPDATE schedules SET created_at = ?, updated_at = ?;", ("2000-01-01T00:00:00Z", "2000-01-01T00:00:00Z"))
     service._restore_from_db()
     assert [call.kwargs["schedule_id"] for call in runner.enqueue.call_args_list] == ["missed"]
 

@@ -198,6 +198,24 @@ def _test_anthropic_connection(api_key: str, model: str) -> tuple[bool, str]:
         return False, _safe_request_error(exc)
 
 
+def _ollama_models(base_url: str) -> list[dict[str, Any]] | None:
+    """The models Ollama lists at ``/tags``, or None when it doesn't send a list.
+
+    Callers validate *base_url* with ``_validate_service_url`` first (scheme and
+    metadata-address block). Raises ``requests.RequestException`` or
+    ``ValueError`` like ``requests`` does.
+    """
+    # The same API base the jobs post to, so a passing test means jobs reach it too.
+    tags_url = f"{normalize_ollama_url(base_url)}/tags"
+    response = requests.get(tags_url, timeout=12)  # nosec B113
+    response.raise_for_status()
+    payload = response.json()
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return None
+    return [item for item in models if isinstance(item, dict)]
+
+
 def _test_ollama_connection(url: str, model: str) -> tuple[bool, str]:
     try:
         base_url = _validate_service_url(url.strip().rstrip("/"), allow_private=True)
@@ -206,17 +224,10 @@ def _test_ollama_connection(url: str, model: str) -> tuple[bool, str]:
     if not base_url:
         return False, "Ollama URL is required."
 
-    # The same API base the jobs post to, so a passing test means jobs reach it too.
-    tags_url = f"{normalize_ollama_url(base_url)}/tags"
-
     try:
-        # URL validated by _validate_service_url above (scheme + metadata block).
-        response = requests.get(tags_url, timeout=12)  # nosec B113
-        response.raise_for_status()
-        payload = response.json()
-        models = payload.get("models") if isinstance(payload, dict) else None
-        if isinstance(models, list) and model:
-            found = any(str(item.get("name") or "").startswith(model) for item in models if isinstance(item, dict))
+        models = _ollama_models(base_url)
+        if models is not None and model:
+            found = any(str(item.get("name") or "").startswith(model) for item in models)
             if not found:
                 return True, f"Connection OK, model '{model}' was not listed by Ollama."
         return True, "Ollama connection validated."
@@ -438,23 +449,11 @@ def _list_ollama_models(url: str) -> list[str]:
         _validate_service_url(base_url, allow_private=True)
     except ValueError:
         return []
-    # The same API base the jobs post to, so a passing test means jobs reach it too.
-    tags_url = f"{normalize_ollama_url(base_url)}/tags"
     try:
-        # URL validated by _validate_service_url above (scheme + metadata block).
-        response = requests.get(tags_url, timeout=12)  # nosec B113
-        response.raise_for_status()
-        payload = response.json()
-        models = payload.get("models") if isinstance(payload, dict) else None
-        if not isinstance(models, list):
-            return []
-        return sorted(
-            str(m.get("name", ""))
-            for m in models
-            if isinstance(m, dict) and m.get("name")
-        )
-    except requests.RequestException:
+        models = _ollama_models(base_url) or []
+    except (requests.RequestException, ValueError):
         return []
+    return sorted(str(m["name"]) for m in models if m.get("name"))
 
 
 def _list_anthropic_models(api_key: str) -> list[str]:

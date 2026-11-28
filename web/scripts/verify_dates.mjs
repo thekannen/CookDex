@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
 const server = await createServer({
@@ -33,68 +31,9 @@ function check(name, fn) {
   }
 }
 
-function renderHtml(node) {
-  return renderToStaticMarkup(React.createElement(React.Fragment, null, node));
-}
-
 try {
   const utils = await server.ssrLoadModule("/src/utils.jsx");
   const taskLogUtils = await server.ssrLoadModule("/src/pages/tasks/taskLogUtils.jsx");
-
-  const markdownHtml = renderHtml(
-    utils.renderMarkdownDocument(`## Details
-
-See https://example.com and [docs](https://docs.example.com).
-
-- [x] Done
-- [ ] Later
-
-| Name | Value |
-| --- | --- |
-| **Food** | \`salt\` |
-
-![remote](https://images.example.com/food.png)
-
-\`\`\`js
-const x = 1;
-\`\`\`
-`)
-  );
-
-  check("markdown renders GFM autolinks with existing link class and safety attrs", () => {
-    assert.match(
-      markdownHtml,
-      /<a href="https:\/\/example\.com" target="_blank" rel="noreferrer noopener" class="md-link">https:\/\/example\.com<\/a>/
-    );
-  });
-
-  check("markdown renders GFM task list checkboxes", () => {
-    assert.match(markdownHtml, /<input[^>]*type="checkbox"[^>]*checked/);
-    assert.match(markdownHtml, /<input[^>]*type="checkbox"[^>]*disabled/);
-  });
-
-  check("markdown preserves table, code, inline code, link, and heading styling", () => {
-    assert.match(markdownHtml, /<h4>Details<\/h4>/);
-    assert.match(markdownHtml, /<div class="md-table-wrap"><table class="md-table">/);
-    assert.match(markdownHtml, /<code class="md-inline-code">salt<\/code>/);
-    assert.match(markdownHtml, /<pre class="doc-code"><code class="language-js">const x = 1;\n<\/code><\/pre>/);
-    assert.match(
-      markdownHtml,
-      /<a href="https:\/\/docs\.example\.com" target="_blank" rel="noreferrer noopener" class="md-link">docs<\/a>/
-    );
-  });
-
-  check("markdown renders images as safe links instead of remote images", () => {
-    assert.doesNotMatch(markdownHtml, /<img\b/);
-    assert.match(
-      markdownHtml,
-      /<a href="https:\/\/images\.example\.com\/food\.png" target="_blank" rel="noreferrer noopener" class="md-link">remote<\/a>/
-    );
-  });
-
-  check("markdown keeps empty content fallback", () => {
-    assert.equal(renderHtml(utils.renderMarkdownDocument(" \n\t ")), '<p class="muted tiny">No content available.</p>');
-  });
 
   const originalNow = Date.now;
   Date.now = () => new Date("2026-05-02T12:00:00.000Z").getTime();

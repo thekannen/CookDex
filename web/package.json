@@ -12,7 +12,7 @@
     "build:docker": "vite build",
     "preview": "vite preview",
     "test": "node --test tests/*.test.mjs",
-    "verify:utils": "node scripts/verify_markdown_dates.mjs",
+    "verify:utils": "node scripts/verify_dates.mjs",
     "qa:smoke": "node scripts/webui_smoke_playwright.mjs"
   },
   "dependencies": {
@@ -24,8 +24,6 @@
     "date-fns": "^4.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
     "wouter": "^3.11.0"
   },
   "devDependencies": {

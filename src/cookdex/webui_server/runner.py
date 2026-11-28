@@ -608,6 +608,10 @@ class RunQueueManager:
                                 log_file.flush()
                     finally:
                         done_event.set()
+                        # The reader owns the pipe: close it once reading ends,
+                        # so it isn't left for garbage collection.
+                        if process.stdout is not None:
+                            process.stdout.close()
 
                 streamer = Thread(target=_stream_stdout, daemon=True, name=f"log-{run_id[:8]}")
                 streamer.start()

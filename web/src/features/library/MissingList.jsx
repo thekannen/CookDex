@@ -15,7 +15,7 @@ const TITLES = {
   ingredients: "Recipes with unlinked ingredients",
 };
 
-export function filterRecipes(recipes, search) {
+function filterRecipes(recipes, search) {
   const needle = search.trim().toLowerCase();
   if (!needle) return recipes;
   return recipes.filter((recipe) => recipe.name.toLowerCase().includes(needle));

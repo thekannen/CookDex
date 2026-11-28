@@ -29,24 +29,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from slugify import slugify
 from titlecase import titlecase
 
 from . import kept_recipes
 from .api_client import MealieApiClient
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
 from .reporting import emit_items, emit_summary, load_apply_plan
+from .slug_repair import mealie_slug
 
 DEFAULT_REPORT = "reports/recipe_name_normalize_report.json"
 DEFAULT_WORKERS = 8
-
-
-def _make_slug(name: str) -> str:
-    """Generate a slug matching Mealie's create_recipe_slug()."""
-    s = slugify(name)
-    if len(s) > 250:
-        s = s[:250]
-    return s
 
 
 # Ordered from most-specific to least-specific.
@@ -254,7 +246,7 @@ def mark_conflicts(actions: list[NameAction], recipes: list[dict[str, Any]]) -> 
 
 def _free_slug(name: str, taken: set[str]) -> str:
     """Mealie's slug for *name*, with a -2, -3... suffix if another recipe has it."""
-    base = _make_slug(name)
+    base = mealie_slug(name)
     slug, n = base, 2
     while slug in taken:
         slug, n = f"{base}-{n}", n + 1
@@ -307,7 +299,7 @@ class RecipeNameNormalizer:
         deferred: list[NameAction] = []
         for action in actions:
             taken.discard(action.slug)
-            if _make_slug(action.new_name) in renamed - {action.slug}:
+            if mealie_slug(action.new_name) in renamed - {action.slug}:
                 deferred.append(action)
             else:
                 new_slugs[action.slug] = _free_slug(action.new_name, taken)
@@ -382,7 +374,7 @@ class RecipeNameNormalizer:
             return row
 
         def blocker(action: NameAction) -> str:
-            return _make_slug(action.new_name)
+            return mealie_slug(action.new_name)
 
         def finish(action: NameAction, address: str) -> bool:
             nonlocal applied, failed

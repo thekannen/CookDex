@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable, Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from bs4 import BeautifulSoup
 from langdetect import DetectorFactory, LangDetectException, detect_langs
@@ -37,13 +37,6 @@ def _coerce_text(value: object) -> str:
     if value is None:
         return ""
     return str(value)
-
-
-def _iter_strings(values: Iterable[object]) -> Iterable[str]:
-    for value in values:
-        text = _coerce_text(value).strip()
-        if text:
-            yield text
 
 
 def detect_language_from_text(text: str, min_confidence: float = 0.70) -> Tuple[Optional[str], float]:

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,11 +9,13 @@ from typing import Any
 from .api_client import MealieApiClient
 from .config import (
     env_or_config,
+    require_int,
     resolve_mealie_api_key,
     resolve_mealie_url,
     resolve_repo_path,
     to_bool,
 )
+from .merge_checkpoint import MergeCheckpointMixin
 from .reporting import emit_summary
 
 
@@ -27,7 +28,7 @@ class UnitMergeAction:
     reason: str
 
 
-class UnitsCleanupManager:
+class UnitsCleanupManager(MergeCheckpointMixin):
     def __init__(
         self,
         client: MealieApiClient,
@@ -47,12 +48,6 @@ class UnitsCleanupManager:
         self.report_file = Path(report_file)
         self.checkpoint_dir = Path(checkpoint_dir)
         self.checkpoint_path = self.checkpoint_dir / "units_cleanup_checkpoint.json"
-
-    @staticmethod
-    def normalize_name(name: str) -> str:
-        text = unicodedata.normalize("NFKC", str(name or ""))
-        text = " ".join(text.strip().casefold().split())
-        return text
 
     @classmethod
     def live_alias_entries(cls, units: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -171,25 +166,6 @@ class UnitsCleanupManager:
                     )
                 alias_to_canonical[alias_norm] = canonical_norm
         return canonical_display, alias_to_canonical, unit_metadata
-
-    def load_checkpoint(self) -> set[str]:
-        if not self.checkpoint_path.exists():
-            return set()
-        try:
-            payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
-        except Exception:
-            return set()
-        merged = payload.get("merged_source_ids", [])
-        if not isinstance(merged, list):
-            return set()
-        return {str(item) for item in merged if str(item).strip()}
-
-    def save_checkpoint(self, merged_source_ids: set[str]) -> None:
-        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        self.checkpoint_path.write_text(
-            json.dumps({"merged_source_ids": sorted(merged_source_ids)}, indent=2),
-            encoding="utf-8",
-        )
 
     def run(self) -> dict[str, Any]:
         canonical_display, alias_to_canonical, unit_metadata = self.load_aliases()
@@ -407,20 +383,6 @@ class UnitsCleanupManager:
             "Mode": s["mode"],
         })
         return report
-
-
-def require_int(value: object, field: str) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if text:
-            return int(text)
-    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
 
 
 def build_parser() -> argparse.ArgumentParser:

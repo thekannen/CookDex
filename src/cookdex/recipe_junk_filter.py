@@ -32,7 +32,6 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +42,7 @@ from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncert
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
 from .deleted_recipes import CopyError, RecipeArchive
 from .mealie_placeholders import without_placeholders
+from .recipe_text_cache import read_versioned_cache, write_versioned_cache
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
 
 DEFAULT_REPORT = "reports/recipe_junk_filter_report.json"
@@ -558,27 +558,6 @@ def default_cache_path() -> Path:
     return resolve_repo_path(str(base)) / CACHE_NAME
 
 
-def _read_cache(path: Path) -> dict[str, dict[str, Any]]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
-        return {}
-    recipes = data.get("recipes")
-    return recipes if isinstance(recipes, dict) else {}
-
-
-def _write_cache(path: Path, recipes: dict[str, dict[str, Any]]) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"version": CACHE_VERSION, "recipes": recipes}), encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError as exc:
-        print(f"[warn] Couldn't save the scan cache ({exc}); the next scan checks every recipe again.", flush=True)
-
-
 @dataclass
 class JunkAction:
     slug: str
@@ -622,7 +601,7 @@ class RecipeJunkFilter:
         recipes come from the cache and the rest are fetched in parallel.
         Returns (facts by slug, number of recipes that couldn't be read).
         """
-        cache = _read_cache(self.cache_path) if self.cache_path else {}
+        cache = read_versioned_cache(self.cache_path, CACHE_VERSION) if self.cache_path else {}
         facts: dict[str, dict[str, Any]] = {}
         todo: list[str] = []
         for recipe in recipes:
@@ -656,7 +635,13 @@ class RecipeJunkFilter:
                 facts[slug] = {**result, "updated": stamps.get(slug, "")}
 
         if self.cache_path:
-            _write_cache(self.cache_path, {slug: f for slug, f in facts.items() if f.get("updated")})
+            write_versioned_cache(
+                self.cache_path,
+                CACHE_VERSION,
+                {slug: f for slug, f in facts.items() if f.get("updated")},
+                name="scan cache",
+                consequence="the next scan checks every recipe again",
+            )
         return facts, failed
 
     def run(self) -> dict[str, Any]:

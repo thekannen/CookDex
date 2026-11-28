@@ -47,9 +47,6 @@ from .taxonomy_duplicates import TaxonomyDuplicatesManager, normalize_name, sing
 KINDS = {"tags": "tags", "categories": "categories", "tools": "tools"}
 OPS = {"create", "rename", "merge", "delete"}
 COOKBOOK_OPS = {"create", "update", "delete"}
-COOKBOOK_FIELDS = ("name", "description", "rule", "public", "position")
-
-
 def _cookbook_fields(change: dict[str, Any]) -> dict[str, Any]:
     raw = change.get("to") if isinstance(change.get("to"), dict) else {}
     return {

@@ -33,6 +33,7 @@ import sys
 import time
 
 from .config import ai_provider_ready, env_or_config, to_bool
+from .reporting import fmt_elapsed
 
 
 def _resolve_ai_provider(explicit: str = "") -> tuple[str, str]:
@@ -45,17 +46,6 @@ def _resolve_ai_provider(explicit: str = "") -> tuple[str, str]:
     if not ai_provider_ready(provider):
         return "", f"the {provider} provider isn't set up yet in Settings → AI"
     return provider, ""
-
-
-def _fmt_elapsed(seconds: float) -> str:
-    if seconds < 60:
-        return f"{seconds:.1f}s"
-    minutes = int(seconds // 60)
-    secs = int(round(seconds - (minutes * 60)))
-    if secs == 60:
-        minutes += 1
-        secs = 0
-    return f"{minutes}m {secs}s"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -136,7 +126,7 @@ def main() -> int:
         completed = subprocess.run(cmd, check=False)
         elapsed = time.monotonic() - t0
         status = "done" if completed.returncode == 0 else "error"
-        print(f"[{status}] Layer 1 ({_fmt_elapsed(elapsed)})", flush=True)
+        print(f"[{status}] Layer 1 ({fmt_elapsed(elapsed)})", flush=True)
         results.append(("rules", completed.returncode))
 
     # Layer 2: AI categorization
@@ -157,7 +147,7 @@ def main() -> int:
             completed = subprocess.run(cmd, check=False)
             elapsed = time.monotonic() - t0
             status = "done" if completed.returncode == 0 else "error"
-            print(f"[{status}] Layer 2 ({_fmt_elapsed(elapsed)})", flush=True)
+            print(f"[{status}] Layer 2 ({fmt_elapsed(elapsed)})", flush=True)
             results.append(("ai", completed.returncode))
         else:
             print(

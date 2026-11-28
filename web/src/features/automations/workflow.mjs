@@ -4,7 +4,7 @@
 
 import { nextOccurrence, WEEKDAYS } from "./schedule.mjs";
 
-export const HOUR = 3600;
+const HOUR = 3600;
 export const DAY = 86_400;
 export const WEEK = 7 * DAY;
 

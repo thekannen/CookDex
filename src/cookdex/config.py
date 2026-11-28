@@ -129,6 +129,34 @@ def env_or_config(env_key, config_path=None, default=None, cast=None):
         raise ValueError(f"Invalid value from {source}: {raw}") from exc
 
 
+def require_int(value: object, field: str) -> int:
+    """An int from a setting value; a clear ValueError names the setting otherwise."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return int(text)
+    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
+
+
+def require_float(value: object, field: str) -> float:
+    """A float from a setting value; a clear ValueError names the setting otherwise."""
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return float(text)
+    raise ValueError(f"Invalid value for '{field}': expected float-like, got {type(value).__name__}")
+
+
 def secret(env_key, required=False, default=""):
     value = os.environ.get(env_key, default)
     if required and not value:

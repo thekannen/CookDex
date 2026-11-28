@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,11 +11,13 @@ from rapidfuzz import fuzz
 from .api_client import MealieApiClient
 from .config import (
     env_or_config,
+    require_int,
     resolve_mealie_api_key,
     resolve_mealie_url,
     resolve_repo_path,
     to_bool,
 )
+from .merge_checkpoint import MergeCheckpointMixin
 from .reporting import emit_summary
 
 
@@ -32,7 +33,7 @@ class FoodMergeAction:
     target_usage: int
 
 
-class FoodsCleanupManager:
+class FoodsCleanupManager(MergeCheckpointMixin):
     def __init__(
         self,
         client: MealieApiClient,
@@ -52,29 +53,6 @@ class FoodsCleanupManager:
         self.checkpoint_dir = Path(checkpoint_dir)
         self.allow_fuzzy = allow_fuzzy
         self.checkpoint_path = self.checkpoint_dir / "foods_cleanup_checkpoint.json"
-
-    @staticmethod
-    def normalize_name(name: str) -> str:
-        text = unicodedata.normalize("NFKC", str(name or ""))
-        text = " ".join(text.strip().casefold().split())
-        return text
-
-    def load_checkpoint(self) -> set[str]:
-        if not self.checkpoint_path.exists():
-            return set()
-        try:
-            payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
-        except Exception:
-            return set()
-        merged = payload.get("merged_source_ids", [])
-        if not isinstance(merged, list):
-            return set()
-        return {str(item) for item in merged if str(item).strip()}
-
-    def save_checkpoint(self, merged_source_ids: set[str]) -> None:
-        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        payload = {"merged_source_ids": sorted(merged_source_ids)}
-        self.checkpoint_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     def build_food_usage(self, recipes: list[dict[str, Any]]) -> dict[str, int]:
         usage: dict[str, int] = {}
@@ -310,20 +288,6 @@ class FoodsCleanupManager:
             "Mode": s["mode"],
         })
         return report
-
-
-def require_int(value: object, field: str) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if text:
-            return int(text)
-    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
 
 
 def build_parser() -> argparse.ArgumentParser:

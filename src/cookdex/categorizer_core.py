@@ -12,7 +12,7 @@ from json_repair import loads as repair_json_loads
 
 from .api_client import MealieApiClient
 from .categorize_preview import PROMPT_VERSION, SuggestionCache, digest, load_preview, save_preview
-from .config import env_or_config
+from .config import env_or_config, require_float, require_int
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
 
 RUN_ID_ENV = "COOKDEX_RUN_ID"
@@ -23,28 +23,6 @@ class ProviderUnavailableError(RuntimeError):
 
     Signals the caller to abort immediately rather than retrying further.
     """
-
-
-def require_int(value: object, field: str) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        return int(value.strip())
-    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
-
-
-def require_float(value: object, field: str) -> float:
-    if isinstance(value, bool):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        return float(value.strip())
-    raise ValueError(f"Invalid value for '{field}': expected float-like, got {type(value).__name__}")
 
 
 def parse_json_response(result_text):

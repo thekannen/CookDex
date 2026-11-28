@@ -4,11 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
 import SelectAllToggle from "../../components/SelectAllToggle";
+import { plural } from "../../plural.mjs";
 import { api } from "../../utils.jsx";
-
-function plural(count, word) {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
 
 function summary(update) {
   const parts = [];

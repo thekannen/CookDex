@@ -1,5 +1,7 @@
 // Wording for staged Organize changes. Pure, so it can be tested in Node.
 
+import { plural } from "../../plural.mjs";
+
 
 export function describeChange(change, { short = false } = {}) {
   if (change.kind === "cookbooks") {
@@ -23,10 +25,6 @@ export function describeChange(change, { short = false } = {}) {
   if (change.op === "merge") return short ? `Merge into “${change.target_name}”` : `Merge “${change.name}” into “${change.target_name}”`;
   if (change.op === "delete") return short ? "Delete" : `Delete “${change.name}”`;
   return String(change.op);
-}
-
-function plural(count, word) {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
 export function stagedSummary(changes) {

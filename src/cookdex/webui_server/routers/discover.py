@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ...recipe_dredger import sites as suggested
@@ -131,21 +131,47 @@ def get_discover(
         # So the page can stop an import it didn't start itself (an automation's).
         "running_run_ids": running_run_ids,
         "last_run": last_run,
-        "responsible_use": {
-            **(responsible_use.acceptance(services.state) or {}),
-            "accepted": responsible_use.is_accepted(services.state),
-            "can_accept": str(session.get("role") or "").strip().lower() == ROLE_OWNER,
-        },
+        "responsible_use": _terms_status(services, session),
         "suggestions_update": _suggestions_update(services, sites),
     }
 
 
+def _terms_status(services: Services, session: dict[str, Any]) -> dict[str, Any]:
+    """The terms as shown, and whether a valid acceptance of exactly this text exists."""
+    record = responsible_use.acceptance(services.state)
+    return {
+        **(record or {}),
+        "accepted": record is not None,
+        "can_accept": str(session.get("role") or "").strip().lower() == ROLE_OWNER,
+        "terms": responsible_use.TERMS,
+        "terms_sha256": responsible_use.terms_hash(),
+    }
+
+
+@router.get("/discover/responsible-use")
+def get_responsible_use(
+    session: dict[str, Any] = Depends(require_editor_session),
+    services: Services = Depends(require_services),
+) -> dict[str, Any]:
+    """Light status for the banner every page shows until the terms are accepted."""
+    return _terms_status(services, session)
+
+
+class TermsAcceptRequest(BaseModel):
+    # The hash of the terms the owner was shown, so text that changed since
+    # can't be accepted unseen.
+    terms_sha256: str = Field(default="", max_length=64)
+
+
 @router.post("/discover/responsible-use")
 def accept_responsible_use(
+    payload: TermsAcceptRequest | None = None,
     session: dict[str, Any] = Depends(require_owner_session),
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
     """An owner accepts that they choose the sites and answer for following their terms."""
+    if payload and payload.terms_sha256 and payload.terms_sha256 != responsible_use.terms_hash():
+        raise HTTPException(status_code=409, detail="The terms changed since this page loaded. Reload and read them again.")
     return {**responsible_use.accept(services.state, str(session["username"])), "accepted": True}
 
 

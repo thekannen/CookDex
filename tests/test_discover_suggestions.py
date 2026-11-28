@@ -158,3 +158,20 @@ def test_an_editor_cant_accept_the_terms(tmp_path, monkeypatch):
         _login_as(client, "editor1", "Editor-pass1")
         assert client.get(f"{API}/discover").json()["responsible_use"]["can_accept"] is False
         assert client.post(f"{API}/discover/responsible-use", headers=_CSRF).status_code == 403
+
+
+def test_terms_status_and_accepting_what_was_shown(tmp_path, monkeypatch):
+    from cookdex.webui_server import responsible_use
+
+    app, _store = _app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        _login(client)
+        status = client.get(f"{API}/discover/responsible-use").json()
+        assert status["accepted"] is False and status["terms"]["points"]
+        assert status["terms_sha256"] == responsible_use.terms_hash()
+
+        stale = client.post(f"{API}/discover/responsible-use", headers=_CSRF, json={"terms_sha256": "0" * 64})
+        assert stale.status_code == 409
+        ok = client.post(f"{API}/discover/responsible-use", headers=_CSRF, json={"terms_sha256": status["terms_sha256"]})
+        assert ok.status_code == 200
+        assert client.get(f"{API}/discover/responsible-use").json()["accepted"] is True

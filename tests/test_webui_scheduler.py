@@ -267,6 +267,21 @@ class TestFireRechecksPolicy:
         svc.runner.enqueue.assert_called_once()
 
 
+def _signed_acceptance() -> dict:
+    """An acceptance as an owner's click stores it: hashed and signed."""
+    from cookdex.webui_server import responsible_use
+
+    responsible_use.configure("test-master-key")
+    stored: dict = {}
+
+    class _State:
+        def set_document(self, key, value):
+            stored["record"] = value
+
+    responsible_use.accept(_State(), "owner")
+    return stored["record"]
+
+
 class TestFireChecksDiscoverTerms:
     """A schedule that runs Discover waits for an owner to accept its terms."""
 
@@ -278,7 +293,7 @@ class TestFireChecksDiscoverTerms:
         svc.registry.task_ids = {"recipe-dredger", "workflow"}
         svc.registry.build_execution.return_value = MagicMock(dangerous_requested=False)
         svc.state.list_task_policies.return_value = {}
-        svc.state.get_document.return_value = {"version": 1, "accepted_by": "owner"} if accepted else None
+        svc.state.get_document.return_value = _signed_acceptance() if accepted else None
         return svc
 
     DREDGER = {"task_id": "recipe-dredger", "options": {"dry_run": True}}

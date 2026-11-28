@@ -18,16 +18,16 @@ CookDex is a web UI for keeping a self-hosted [Mealie](https://mealie.io) recipe
 
 **Documentation: [knownframe.com/cookdex/docs](https://knownframe.com/cookdex/docs/)**
 
-![The Library: a score for your Mealie library and what needs attention](docs/screenshots/library.png)
+![The Library: a score for your Mealie library and what needs attention](docs/screenshots/library-2026-11.png)
 
 <table>
   <tr>
-    <td><img alt="Organize: tags, categories, tools, cookbooks, foods, units and labels, edited right in Mealie" src="docs/screenshots/organize.png"></td>
-    <td><img alt="Automations: backups, weekly checks and imports that say what they'll do first" src="docs/screenshots/automations.png"></td>
+    <td><img alt="Organize: tags, categories, tools, cookbooks, foods, units and labels, edited right in Mealie" src="docs/screenshots/organize-2026-11.png"></td>
+    <td><img alt="Automations: backups, weekly checks and imports that say what they'll do first" src="docs/screenshots/automations-2026-11.png"></td>
   </tr>
   <tr>
-    <td><img alt="Tools: every job, previewed before anything changes" src="docs/screenshots/tools.png"></td>
-    <td><img alt="A finished run that needs attention says why: here, cleaned-up names that would match other recipes" src="docs/screenshots/run-warning.png"></td>
+    <td><img alt="Tools: every job, previewed before anything changes" src="docs/screenshots/tools-2026-11.png"></td>
+    <td><img alt="A finished run that needs attention says why: here, cleaned-up names that would match other recipes" src="docs/screenshots/run-warning-2026-11.png"></td>
   </tr>
 </table>
 

@@ -105,7 +105,7 @@ def create_backup(client: MealieApiClient, *, kind: str = "cookdex", ledger: Pat
     try:
         before = {str(b.get("name")) for b in list_backups(client)}
         data = client.request_json("POST", "/admin/backups", timeout=backup_timeout_seconds())
-        msg = data.get("message", "") if isinstance(data, dict) else str(data)
+        msg = str(data.get("message") or "") if isinstance(data, dict) else str(data)
         print(f"[ok] Backup created: {msg}", flush=True)
     except Exception as exc:
         print(f"[error] Backup failed: {exc}", flush=True)
@@ -124,22 +124,32 @@ def create_backup(client: MealieApiClient, *, kind: str = "cookdex", ledger: Pat
             )
         return False
 
-    # Mealie doesn't return the new name, so find it by comparing listings.
+    # Mealie doesn't reliably return the new name, so find it by comparing
+    # listings. Someone else may have made a backup meanwhile, and prune would
+    # later delete whatever is recorded here, so record only one we can tell is ours.
     try:
-        created = [b for b in list_backups(client) if str(b.get("name")) not in before]
+        appeared = [b for b in list_backups(client) if str(b.get("name")) not in before]
     except Exception as exc:
         print(f"[warn] Couldn't list backups to record the new one ({exc}); it won't be pruned later.", flush=True)
         return True
+    named = [b for b in appeared if str(b.get("name")) in msg]
+    created = named if len(named) == 1 else appeared
     if not created:
         print("[warn] Couldn't tell which backup is new; it won't be pruned later.", flush=True)
         return True
+    if len(created) > 1:
+        print(
+            f"[warn] {len(created)} backups appeared while this one was made, so CookDex can't tell which is "
+            "its own. None of them is recorded, so none will be pruned later.",
+            flush=True,
+        )
+        return True
+    backup = created[0]
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     entries = read_ledger(ledger)
-    known = {e["name"] for e in entries}
-    for backup in created:
-        if str(backup["name"]) not in known:
-            entries.append({"name": str(backup["name"]), "kind": kind, "created_at": _backup_time(backup) or now})
-            print(f"[info] Recorded {backup['name']} as a {kind} backup.", flush=True)
+    if str(backup["name"]) not in {e["name"] for e in entries}:
+        entries.append({"name": str(backup["name"]), "kind": kind, "created_at": _backup_time(backup) or now})
+        print(f"[info] Recorded {backup['name']} as a {kind} backup.", flush=True)
     try:
         write_ledger(ledger, entries)
     except OSError as exc:

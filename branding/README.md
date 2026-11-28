@@ -17,6 +17,7 @@ re-export it. Don't edit these SVGs by hand.
 | `cookdex-mark-white.svg` | White mark for ember or photo backgrounds |
 | `cookdex-wordmark.svg`, `cookdex-wordmark-dark.svg` | Wordmark without the mark |
 | `cookdex-app-icon.svg` | Ember app tile; source for the favicons in `web/public` |
+| `cookdex-app-icon-512.png` | The app tile as a 512px PNG, for app catalogs (the Unraid template) |
 | `cookdex-social-preview.png` | 1280×640 GitHub social preview |
 
 In the web app the logo is the `BrandLockup` / `BrandMark` component in

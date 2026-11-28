@@ -26,7 +26,7 @@ const SCORE_PART_LABELS = {
 
 const SEVERITY_ICON = { high: "alertTriangle", medium: "info", low: "tag" };
 
-export function findingTitle(finding) {
+function findingTitle(finding) {
   if (finding.count === 1 && finding.title_one) return finding.title_one;
   return String(finding.title || "").replace("{n}", String(finding.count));
 }

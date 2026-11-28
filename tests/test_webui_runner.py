@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import signal
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -106,7 +107,7 @@ def test_execute_run_starts_subprocess_in_new_session(tmp_path: Path) -> None:
     state.get_run.return_value = {"status": "running"}
 
     proc = Mock()
-    proc.stdout = ["line-1\n", "line-2\n"]
+    proc.stdout = io.StringIO("line-1\nline-2\n")
     proc.wait.return_value = 0
 
     with patch("subprocess.Popen", return_value=proc) as popen:

@@ -72,3 +72,6 @@ Thumbs.db
 .ci-fix-worktree/
 %KEYDIR%/
 cookdex.code-workspace
+
+# Temp roots left by the web tests when a browser test fails
+web/.banner-test-*/

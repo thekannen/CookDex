@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../utils.jsx";
 
 // Mealie's wording, used until /provider answers (and in tests).
-export const DEFAULT_PROVIDER = {
+const DEFAULT_PROVIDER = {
   kind: "mealie",
   name: "Mealie",
   capabilities: [],

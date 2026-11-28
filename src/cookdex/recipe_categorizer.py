@@ -9,35 +9,22 @@ from typing import Callable
 import requests
 
 from .categorizer_core import MealieCategorizer, ProviderUnavailableError
-from .config import env_or_config, normalize_ollama_url, resolve_mealie_api_key, resolve_mealie_url, secret, to_bool
+from .config import (
+    env_or_config,
+    normalize_ollama_url,
+    require_float,
+    require_int,
+    resolve_mealie_api_key,
+    resolve_mealie_url,
+    secret,
+    to_bool,
+)
 
 
 def require_str(value: object, field: str) -> str:
     if isinstance(value, str):
         return value
     raise ValueError(f"Invalid value for '{field}': expected string, got {type(value).__name__}")
-
-
-def require_int(value: object, field: str) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        return int(value.strip())
-    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
-
-
-def require_float(value: object, field: str) -> float:
-    if isinstance(value, bool):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        return float(value.strip())
-    raise ValueError(f"Invalid value for '{field}': expected float-like, got {type(value).__name__}")
 
 
 DEFAULT_BATCH_SIZE = 50
@@ -47,10 +34,6 @@ OLLAMA_DEFAULT_NUM_CTX = 2048
 OLLAMA_DEFAULT_NUM_PREDICT = 512
 OLLAMA_DEFAULT_NUM_THREAD = 4
 
-BATCH_SIZE: int = require_int(
-    env_or_config("BATCH_SIZE", "categorizer.batch_size", DEFAULT_BATCH_SIZE, int),
-    "categorizer.batch_size",
-)
 MAX_WORKERS: int = require_int(env_or_config("MAX_WORKERS", "categorizer.max_workers", 1, int), "categorizer.max_workers")
 INTER_REQUEST_DELAY: float = require_float(
     env_or_config("INTER_REQUEST_DELAY", "categorizer.inter_request_delay", 3.0, float),

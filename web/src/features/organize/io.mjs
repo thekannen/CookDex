@@ -1,6 +1,6 @@
 // Helpers for taxonomy import and export. Pure, so they can be tested in Node.
 
-export const SECTIONS = ["categories", "tags", "tools", "labels", "units_aliases", "cookbooks"];
+const SECTIONS = ["categories", "tags", "tools", "labels", "units_aliases", "cookbooks"];
 
 // Combine picked files into one bundle: a bundle's sections are used as they
 // are, and a plain list is read by its file name (tags.json -> tags).

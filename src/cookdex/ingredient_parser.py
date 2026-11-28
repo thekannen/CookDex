@@ -11,8 +11,9 @@ from typing import Any
 
 import requests
 
-from .api_client import MealieApiClient, mealie_unreachable
+from .api_client import MealieApiClient, _short_text, mealie_unreachable
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, to_bool
+from .config import require_float, require_int
 from .local_ingredient_parser import LocalIngredientParser, LocalParserUnavailable
 from .reporting import Progress, emit_summary
 
@@ -179,53 +180,11 @@ AI_PAUSE_AFTER = 5
 AI_STRATEGY = "openai"
 
 
-def _short_text(value: str, max_len: int = 220) -> str:
-    text = value.replace("\n", " ").strip()
-    if len(text) <= max_len:
-        return text
-    return f"{text[: max_len - 3]}..."
-
-
 def _str_or_none(value: object) -> str | None:
     if value is None:
         return None
     text = str(value).strip()
     return text or None
-
-
-def _int_or_none(value: object) -> int | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    return int(text)
-
-
-def _require_int(value: object, field: str) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if text:
-            return int(text)
-    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
-
-
-def _require_float(value: object, field: str) -> float:
-    if isinstance(value, bool):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if text:
-            return float(text)
-    raise ValueError(f"Invalid value for '{field}': expected float-like, got {type(value).__name__}")
 
 
 def _parse_parser_strategies(raw: str, force_parser: str | None) -> tuple[str, ...]:
@@ -250,26 +209,26 @@ def parser_run_config() -> ParserRunConfig:
     )
 
     return ParserRunConfig(
-        confidence_threshold=_require_float(
+        confidence_threshold=require_float(
             env_or_config("CONFIDENCE_THRESHOLD", "parser.confidence_threshold", 0.70, float),
             "parser.confidence_threshold",
         ),
         parser_strategies=parser_strategies,
         force_parser=force_parser,
-        page_size=_require_int(env_or_config("PAGE_SIZE", "parser.page_size", 200, int), "parser.page_size"),
-        delay_seconds=_require_float(
+        page_size=require_int(env_or_config("PAGE_SIZE", "parser.page_size", 200, int), "parser.page_size"),
+        delay_seconds=require_float(
             env_or_config("DELAY_SECONDS", "parser.delay_seconds", 0.10, float),
             "parser.delay_seconds",
         ),
-        timeout_seconds=_require_int(
+        timeout_seconds=require_int(
             env_or_config("REQUEST_TIMEOUT_SECONDS", "parser.request_timeout_seconds", 30, int),
             "parser.request_timeout_seconds",
         ),
-        request_retries=_require_int(
+        request_retries=require_int(
             env_or_config("REQUEST_RETRIES", "parser.request_retries", 3, int),
             "parser.request_retries",
         ),
-        request_backoff_seconds=_require_float(
+        request_backoff_seconds=require_float(
             env_or_config("REQUEST_BACKOFF_SECONDS", "parser.request_backoff_seconds", 0.4, float),
             "parser.request_backoff_seconds",
         ),
@@ -470,10 +429,6 @@ def extract_raw_entries(recipe_json: dict[str, Any]) -> list[tuple[str, dict[str
     return []
 
 
-def extract_raw_lines(recipe_json: dict[str, Any]) -> list[str]:
-    return [text for text, _ in extract_raw_entries(recipe_json) if text]
-
-
 def _normalize_line_text(line: str) -> str:
     normalized = str(line).strip()
     for old, new in FRACTION_TEXT_REPLACEMENTS.items():
@@ -530,24 +485,12 @@ def normalize_inch_marks(line: str) -> str:
     return "".join(out)
 
 
-def sanitize_raw_lines(lines: list[str]) -> tuple[list[str], int]:
-    cleaned: list[str] = []
-    dropped = 0
-    for raw in lines:
-        line = _sanitize_line(raw)
-        if line is None:
-            dropped += 1
-            continue
-        cleaned.append(line)
-    return cleaned, dropped
-
-
 def sanitize_raw_entries(entries: list[tuple[str, dict[str, Any] | None]]) -> tuple[list[str], list[int], int]:
     """Sanitize extracted entries, remembering which entry each kept line came from.
 
     Returns ``(lines, entry_indices, dropped)`` where ``entry_indices[i]`` is the
     position in ``entries`` of ``lines[i]``.  ``dropped`` counts only non-empty
-    lines that were discarded, matching ``sanitize_raw_lines`` on the extracted text.
+    lines that were discarded.
     """
     cleaned: list[str] = []
     indices: list[int] = []
@@ -824,19 +767,11 @@ def parse_with_fallback(
     return [], None, attempts
 
 
-def normalize_parsed_block(
-    client: MealieApiClient,
-    parsed_block: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, int], int]:
-    normalized, suspicious_reasons, dropped_blank, _ = normalize_parsed_block_indexed(client, parsed_block)
-    return normalized, suspicious_reasons, dropped_blank
-
-
 def normalize_parsed_block_indexed(
     client: MealieApiClient,
     parsed_block: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, int], int, list[int]]:
-    """Like ``normalize_parsed_block`` but also returns, for each normalized
+    """Normalize parsed ingredients. Also returns, for each normalized
     ingredient, its position in ``parsed_block``."""
     normalized: list[dict[str, Any]] = []
     positions: list[int] = []

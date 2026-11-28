@@ -351,35 +351,6 @@
   white-space: nowrap;
 }
 
-.doc-code {
-  margin: 0;
-  padding: 0.5rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: color-mix(in oklab, var(--surface-soft) 85%, #000 15%);
-  overflow: auto;
-}
-
-.doc-code code {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-}
-
-.md-inline-code {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs);
-  background: var(--surface-soft);
-  padding: 0.08rem 0.34rem;
-}
-
-.md-link {
-  color: var(--accent-strong);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

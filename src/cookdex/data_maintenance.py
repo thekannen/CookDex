@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from .config import env_or_config
-from .reporting import emit_summary
+from .reporting import emit_summary, fmt_elapsed
 
 VALID_STAGES = {
     "parse", "foods", "units",
@@ -183,17 +183,6 @@ def default_stage_string() -> str:
     return ",".join(DEFAULT_STAGE_ORDER)
 
 
-def _fmt_elapsed(seconds: float) -> str:
-    if seconds < 60:
-        return f"{seconds:.1f}s"
-    minutes = int(seconds // 60)
-    secs = int(round(seconds - (minutes * 60)))
-    if secs == 60:
-        minutes += 1
-        secs = 0
-    return f"{minutes}m {secs}s"
-
-
 def run_stage(
     stage: str,
     *,
@@ -219,10 +208,10 @@ def run_stage(
     completed = subprocess.run(cmd, check=False)
     elapsed = time.monotonic() - t0
     if completed.returncode == 0:
-        print(f"[done] {stage} ({_fmt_elapsed(elapsed)})", flush=True)
+        print(f"[done] {stage} ({fmt_elapsed(elapsed)})", flush=True)
     else:
         print(
-            f"[error] {stage}: exit code {completed.returncode} ({_fmt_elapsed(elapsed)})",
+            f"[error] {stage}: exit code {completed.returncode} ({fmt_elapsed(elapsed)})",
             flush=True,
         )
     return StageResult(stage=stage, command=cmd, exit_code=completed.returncode, elapsed_seconds=elapsed)
@@ -369,13 +358,13 @@ def main() -> int:
     print(
         f"[done] {len(results)} stage(s) run — {passed_count} passed"
         + (f", {len(failed)} failed: {', '.join(failed_stages)}" if failed else "")
-        + f" ({_fmt_elapsed(total_elapsed)} total)",
+        + f" ({fmt_elapsed(total_elapsed)} total)",
         flush=True,
     )
     if failed:
         for r in failed:
             print(
-                f"  FAILED: {r.stage} (exit code {r.exit_code}, {_fmt_elapsed(r.elapsed_seconds)})",
+                f"  FAILED: {r.stage} (exit code {r.exit_code}, {fmt_elapsed(r.elapsed_seconds)})",
                 flush=True,
             )
     emit_summary({
@@ -384,7 +373,7 @@ def main() -> int:
         "Failed": len(failed),
         "Failed Stages": ", ".join(failed_stages) if failed_stages else "none",
         "All Stages": ", ".join(all_stages),
-        "Elapsed": _fmt_elapsed(total_elapsed),
+        "Elapsed": fmt_elapsed(total_elapsed),
     })
     if failed:
         return 1

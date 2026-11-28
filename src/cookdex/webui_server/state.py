@@ -179,11 +179,6 @@ class StateStore:
             "role": normalize_user_role(str(row["role"])),
         }
 
-    def user_exists(self, username: str) -> bool:
-        with self._connect(readonly=True) as conn:
-            row = conn.execute("SELECT 1 FROM users WHERE username = ? LIMIT 1;", (username,)).fetchone()
-            return row is not None
-
     def create_user(
         self,
         username: str,
@@ -278,25 +273,6 @@ class StateStore:
                 return None
             return str(row["password_hash"])
 
-    def count_users_by_role(self, role: str) -> int:
-        normalized_role = normalize_user_role(role)
-        with self._connect(readonly=True) as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS value FROM users WHERE role = ?;",
-                (normalized_role,),
-            ).fetchone()
-            return int(row["value"]) if row is not None else 0
-
-    def update_user_role(self, username: str, role: str) -> bool:
-        normalized_role = normalize_user_role(role)
-        with self._write_lock:
-            with self._connect() as conn:
-                result = conn.execute(
-                    "UPDATE users SET role = ? WHERE username = ?;",
-                    (normalized_role, username),
-                )
-                return int(result.rowcount or 0) > 0
-
     def update_user_role_guarded(self, username: str, role: str) -> dict[str, Any] | None:
         normalized_role = normalize_user_role(role)
         with self._write_lock:
@@ -320,14 +296,6 @@ class StateStore:
                     (normalized_role, username),
                 )
         return self.get_user(username)
-
-    def delete_user(self, username: str) -> bool:
-        with self._write_lock:
-            with self._connect() as conn:
-                # Both deletes are in a single transaction (atomic).
-                conn.execute("DELETE FROM sessions WHERE username = ?;", (username,))
-                result = conn.execute("DELETE FROM users WHERE username = ?;", (username,))
-                return int(result.rowcount or 0) > 0
 
     def delete_user_guarded(self, username: str) -> bool | None:
         with self._write_lock:
@@ -899,12 +867,6 @@ class StateStore:
                     """,
                     (key, json.dumps(value, ensure_ascii=False), _time.time(), ttl_seconds),
                 )
-
-    def cache_invalidate(self, key: str) -> None:
-        """Remove a specific cache entry."""
-        with self._write_lock:
-            with self._connect() as conn:
-                conn.execute("DELETE FROM metric_cache WHERE key = ?;", (key,))
 
     def cache_invalidate_all(self) -> None:
         """Remove all cached metrics (e.g. after a task run completes)."""

@@ -2,6 +2,8 @@
 // review UI shows, and turns a person's selections back into an apply plan.
 // Pure functions, so they can be tested without a browser.
 
+import { plural } from "../../plural.mjs";
+
 export const REVIEWABLE_TASKS = new Set(["clean-recipes", "tag-categorize"]);
 
 /**
@@ -41,10 +43,6 @@ export const DELETE_GROUP_COPY = {
     hint: "Same source as another recipe. The most complete copy is kept; removed ones stay in Recently deleted for a while.",
   },
 };
-
-function plural(count, one, many) {
-  return `${count} ${count === 1 ? one : many}`;
-}
 
 // Group the recorded items. Later entries for the same slug win, so a
 // pipeline that re-reports an item shows its final state.

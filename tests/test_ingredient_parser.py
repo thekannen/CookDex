@@ -247,18 +247,17 @@ def _carry(recipe, parsed_block):
     )
 
 
-def test_extract_raw_lines_unchanged_by_entry_tracking():
+def test_extract_raw_entries_keeps_titles():
     recipe = {"recipeIngredient": [_raw_ing("1 cup milk"), _raw_ing("", title="Topping"), _raw_ing("2 eggs")]}
-    assert ingredient_parser.extract_raw_lines(recipe) == ["1 cup milk", "2 eggs"]
     entries = ingredient_parser.extract_raw_entries(recipe)
     assert [text for text, _ in entries] == ["1 cup milk", "", "2 eggs"]
     assert entries[1][1]["title"] == "Topping"
 
 
-def test_sanitize_raw_entries_matches_sanitize_raw_lines():
+def test_sanitize_raw_entries_drops_headers_and_tracks_entries():
     entries = [("For the dough:", {}), ("", {}), ("2 cups flour", {}), ("1  cup milk", {})]
     lines, indices, dropped = ingredient_parser.sanitize_raw_entries(entries)
-    assert (lines, dropped) == ingredient_parser.sanitize_raw_lines(["For the dough:", "2 cups flour", "1  cup milk"])
+    assert (lines, dropped) == (["2 cups flour", "1 cup milk"], 1)
     assert indices == [2, 3]
 
 

@@ -280,7 +280,6 @@ class RecipeReimporter:
         self._db = None
         self._completed_slugs: set[str] = set()
         self._lock = threading.Lock()
-        self._counter = 0
 
     def _load_completed(self) -> set[str]:
         """Load durable progress, with a legacy report fallback."""
@@ -383,7 +382,6 @@ class RecipeReimporter:
         failed = 0
         skipped = 0
         n = len(candidates)
-        self._counter = 0
 
         print(f"[start] Processing {n} recipes ({self.workers} workers, delay={self.delay}s) ...", flush=True)
 
@@ -528,10 +526,10 @@ class RecipeReimporter:
             if self._db is None:
                 return None
 
-            from slugify import slugify
+            from .slug_repair import mealie_slug
 
             current_name = original.get("name", "")
-            name_slug = slugify(current_name)
+            name_slug = mealie_slug(current_name)
 
             if name_slug == listing_slug:
                 return None

@@ -7,12 +7,10 @@ import {
   isValid,
   parseISO,
 } from "date-fns";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 
 import { API } from "./constants";
 
-export function safeJsonParse(value) {
+function safeJsonParse(value) {
   try {
     return JSON.parse(value);
   } catch {
@@ -47,97 +45,6 @@ export function buildDefaultOptionValues(taskDefinition) {
   return values;
 }
 
-const MARKDOWN_REMARK_PLUGINS = [remarkGfm];
-
-function mergeClassNames(...classNames) {
-  return classNames.filter(Boolean).join(" ") || undefined;
-}
-
-function MarkdownLink({ node, className, href, children, ...props }) {
-  const linkProps = {
-    ...props,
-    href,
-    target: "_blank",
-    rel: "noreferrer noopener",
-    className: mergeClassNames(className, "md-link"),
-  };
-  return <a {...linkProps}>{children}</a>;
-}
-
-function MarkdownCode({ node, className, children, ...props }) {
-  const codeText = String(children ?? "");
-  const isCodeBlock = Boolean(className) || codeText.endsWith("\n");
-  return (
-    <code {...props} className={mergeClassNames(className, isCodeBlock ? "" : "md-inline-code")}>
-      {children}
-    </code>
-  );
-}
-
-function MarkdownPre({ node, className, children, ...props }) {
-  return (
-    <pre {...props} className={mergeClassNames(className, "doc-code")}>
-      {children}
-    </pre>
-  );
-}
-
-function MarkdownTable({ node, className, children, ...props }) {
-  return (
-    <div className="md-table-wrap">
-      <table {...props} className={mergeClassNames(className, "md-table")}>
-        {children}
-      </table>
-    </div>
-  );
-}
-
-function MarkdownImage({ node, src, alt }) {
-  if (!src) return null;
-  return (
-    <a href={src} target="_blank" rel="noreferrer noopener" className="md-link">
-      {alt || src}
-    </a>
-  );
-}
-
-function MarkdownH4({ node, children, ...props }) {
-  return <h4 {...props}>{children}</h4>;
-}
-
-function MarkdownH5({ node, children, ...props }) {
-  return <h5 {...props}>{children}</h5>;
-}
-
-const MARKDOWN_COMPONENTS = {
-  a: MarkdownLink,
-  code: MarkdownCode,
-  pre: MarkdownPre,
-  table: MarkdownTable,
-  img: MarkdownImage,
-  h1: MarkdownH4,
-  h2: MarkdownH4,
-  h3: MarkdownH5,
-  h4: MarkdownH5,
-  h5: MarkdownH5,
-  h6: MarkdownH5,
-};
-
-export function renderMarkdownDocument(markdown) {
-  const source = String(markdown || "")
-    .replace(/\uFEFF/g, "")
-    .replace(/\r/g, "")
-    .trim();
-  if (!source) {
-    return <p className="muted tiny">No content available.</p>;
-  }
-  return (
-    <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
-      {source}
-    </ReactMarkdown>
-  );
-}
-
 export function parseIso(value) {
   const raw = String(value || "").trim();
   if (!raw) {
@@ -166,7 +73,7 @@ export function formatDateTimeShort(value) {
   return date.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + timePart;
 }
 
-export function formatDurationMs(ms) {
+function formatDurationMs(ms) {
   const safe = Math.max(0, Math.floor(ms));
   const totalSeconds = Math.floor(safe / 1000);
   const hours = Math.floor(totalSeconds / 3600);

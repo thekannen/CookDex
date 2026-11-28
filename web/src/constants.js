@@ -61,7 +61,7 @@ export const PAGE_META = {
 // The user docs live on the CookDex site; Help keeps a short intro per topic
 // and links there, so there's one copy to keep up to date.
 export const DOCS_URL = "https://knownframe.com/cookdex/docs/";
-export const PRIVACY_POLICY_URL = "https://knownframe.com/privacy/cookdex/";
+const PRIVACY_POLICY_URL = "https://knownframe.com/privacy/cookdex/";
 export const DISCOVER_RESPONSIBLE_USE_URL = `${DOCS_URL}recipe-dredger/#responsible-use`;
 
 // First steps, in the order people take them. Kept in the app so a first run

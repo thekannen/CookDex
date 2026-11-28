@@ -616,9 +616,9 @@ class MealieDBClient:
 
     def _slug(self, name: str) -> str:
         """The slug Mealie gives *name* (python-slugify, as Mealie uses)."""
-        from slugify import slugify
+        from .slug_repair import mealie_slug
 
-        return slugify(name)
+        return mealie_slug(name)
 
     def lookup_tag_id(self, name: str, group_id: str) -> Optional[str]:
         """Return tag id for an exact name match (case-insensitive), else None."""

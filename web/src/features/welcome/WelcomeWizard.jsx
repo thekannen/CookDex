@@ -6,7 +6,7 @@ import { api, normalizeErrorMessage } from "../../utils.jsx";
 import { FORKED_APP_STORE_URL } from "../forked/forked";
 import forkedIcon from "../../assets/forked-icon-112.png";
 
-export const WELCOME_DISMISSED_KEY = "cookdex_welcome_dismissed";
+const WELCOME_DISMISSED_KEY = "cookdex_welcome_dismissed";
 
 export function dismissWelcome() {
   try {

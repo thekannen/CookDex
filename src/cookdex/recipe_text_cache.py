@@ -51,25 +51,37 @@ def recipe_text(full: dict[str, Any]) -> dict[str, Any]:
     return {"foods": foods, "instructions": "\n".join(s for s in steps if s)}
 
 
-def _read(path: Path) -> dict[str, dict[str, Any]]:
+def read_versioned_cache(path: Path, version: int) -> dict[str, dict[str, Any]]:
+    """The ``recipes`` map of a ``{"version", "recipes"}`` cache file, or ``{}``
+    when it is missing, unreadable or from another version."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
+    if not isinstance(data, dict) or data.get("version") != version:
         return {}
     recipes = data.get("recipes")
     return recipes if isinstance(recipes, dict) else {}
 
 
-def _write(path: Path, recipes: dict[str, dict[str, Any]]) -> None:
+def write_versioned_cache(
+    path: Path, version: int, recipes: dict[str, dict[str, Any]], *, name: str, consequence: str
+) -> None:
+    """Write the cache atomically. A cache that can't be saved only costs the
+    next run some time, so a failure is a ``[warn]`` line, not an error."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"version": CACHE_VERSION, "recipes": recipes}), encoding="utf-8")
+        tmp.write_text(json.dumps({"version": version, "recipes": recipes}), encoding="utf-8")
         os.replace(tmp, path)
     except OSError as exc:
-        print(f"[warn] Couldn't save the recipe text cache ({exc}); the next run reads every recipe again.", flush=True)
+        print(f"[warn] Couldn't save the {name} ({exc}); {consequence}.", flush=True)
+
+
+def _write(path: Path, recipes: dict[str, dict[str, Any]]) -> None:
+    write_versioned_cache(
+        path, CACHE_VERSION, recipes, name="recipe text cache", consequence="the next run reads every recipe again"
+    )
 
 
 def load_recipe_texts(
@@ -81,7 +93,7 @@ def load_recipe_texts(
 ) -> dict[str, dict[str, Any]]:
     """Foods and instructions per slug, opening only recipes that changed since last time."""
     path = cache_path or default_cache_path()
-    cache = _read(path)
+    cache = read_versioned_cache(path, CACHE_VERSION)
     texts: dict[str, dict[str, Any]] = {}
     todo: list[dict[str, Any]] = []
     for recipe in recipes:
@@ -136,6 +148,6 @@ def remember_recipe_texts(fulls: list[dict[str, Any]], *, cache_path: Path | Non
     if not fresh:
         return
     path = cache_path or default_cache_path()
-    cache = _read(path)
+    cache = read_versioned_cache(path, CACHE_VERSION)
     cache.update(fresh)
     _write(path, cache)

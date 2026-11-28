@@ -2,12 +2,12 @@
 // something anyone can read: one sentence, a few numbers, and what went wrong.
 // Pure functions, so they can be tested without a browser.
 
-const fmt = (value) => (typeof value === "number" ? value.toLocaleString("en-US") : String(value));
+import { fmt, plural } from "../../plural.mjs";
+
 const num = (value) => {
   const n = Number(String(value ?? "").replace(/,/g, ""));
   return Number.isFinite(n) ? n : 0;
 };
-const plural = (count, one, many) => `${fmt(count)} ${count === 1 ? one : many}`;
 
 export function isPreview(run) {
   const options = run?.options || {};

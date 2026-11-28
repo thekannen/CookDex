@@ -23,7 +23,7 @@ class FakeClient:
     def patch_recipe(self, slug, payload):
         self.calls.append((slug, payload))
         name = payload["name"]
-        return {"slug": self.regenerated or slug_repair._make_slug(name), "name": name}
+        return {"slug": self.regenerated or slug_repair.mealie_slug(name), "name": name}
 
 
 def test_api_fix_renames_and_restores_the_name() -> None:

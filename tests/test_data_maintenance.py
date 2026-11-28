@@ -1,6 +1,6 @@
 import pytest
 
-from cookdex import data_maintenance
+from cookdex import data_maintenance, reporting
 from cookdex.data_maintenance import StageResult, StageRuntimeOptions
 
 
@@ -115,8 +115,8 @@ def test_run_pipeline_continue_on_error(monkeypatch):
 
 
 def test_fmt_elapsed_rolls_over_rounded_seconds():
-    assert data_maintenance._fmt_elapsed(119.6) == "2m 0s"
-    assert data_maintenance._fmt_elapsed(179.6) == "3m 0s"
+    assert reporting.fmt_elapsed(119.6) == "2m 0s"
+    assert reporting.fmt_elapsed(179.6) == "3m 0s"
 
 
 def test_retired_stages_are_skipped_with_a_reason(capsys):

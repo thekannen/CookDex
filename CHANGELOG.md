@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.11.4-beta.5] - 2026-11-28
+
+The fifth 2026.11.4 beta, and the release candidate: published as `beta` and `v2026.11.4-beta.5` only; `latest` stays on 2026.11.3. It brings the fixes from the release review, makes it clear the AI helper works with Gemini and other OpenAI-compatible services, and keeps "Leave as is" and recipe copies safe in every cleanup.
+
 ### Fixed
 - **"Leave as is" holds everywhere** — A recipe left as is could still be renamed by applying an older review, or removed as a duplicate, and a long list of them could stop every job from starting. Now every cleanup leaves those recipes alone, however long the list.
 - **A delete that times out keeps its copy** — If Mealie answered a delete with an error but finished it anyway, the saved copy in Recently deleted could be thrown away too. CookDex now checks whether the recipe is really still there before dropping its copy, and keeps the copy when it can't tell.

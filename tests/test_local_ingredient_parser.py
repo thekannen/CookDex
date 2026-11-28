@@ -211,6 +211,8 @@ def _client(*recipes):
     client = MagicMock()
     client.get_organizer_items.return_value = [{"id": "review-id", "name": "Parser: Needs Review"}]
     client.get_recipes.return_value = list(recipes)
+    # The parser reads a recipe again just before saving it.
+    client.get_recipe.side_effect = {r["slug"]: r for r in recipes}.get
     client.list_foods.return_value = list(FOODS)
     client.list_units.return_value = list(UNITS)
     return client

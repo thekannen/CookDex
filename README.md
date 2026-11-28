@@ -8,7 +8,13 @@
   <img alt="Docker" src="https://img.shields.io/badge/Docker-ready-2496ed?logo=docker&logoColor=white">
 </p>
 
-CookDex is a web UI for keeping a self-hosted [Mealie](https://mealie.io) recipe library clean, searchable, and well organized: import recipes, clean messy scraper results, keep categories and tags consistent, schedule maintenance jobs, and review library health. Every cleanup task previews its changes first.
+CookDex is a web UI for keeping a self-hosted [Mealie](https://mealie.io) recipe library clean, searchable, and well organized. Every change is previewed first, and a backup is made before anything is applied.
+
+- **Library:** a health score, and what needs attention: pages that aren't recipes, duplicates, messy names, missing categories, unlinked ingredients and missing servings. Anything you'd rather keep can be left as is.
+- **Organize:** tags, categories, tools, cookbooks, foods, units and labels, merged and tidied right in Mealie.
+- **Discover:** new recipes from sites you choose, starting from 125 suggested sources checked against each site's terms.
+- **Automations:** backups, weekly checks and imports that run on their own and say what they'll do first.
+- **AI, if you want it:** rules handle most tagging. OpenAI, Gemini, OpenRouter or any OpenAI-compatible service, Anthropic, or a local Ollama fills in the rest.
 
 **Documentation: [knownframe.com/cookdex/docs](https://knownframe.com/cookdex/docs/)**
 
@@ -21,7 +27,7 @@ CookDex is a web UI for keeping a self-hosted [Mealie](https://mealie.io) recipe
   </tr>
   <tr>
     <td><img alt="Tools: every job, previewed before anything changes" src="docs/screenshots/tools.png"></td>
-    <td><img alt="A quick change runs while a long job keeps going; queued jobs say what they're waiting for" src="docs/screenshots/job-lanes.png"></td>
+    <td><img alt="A finished run that needs attention says why: here, cleaned-up names that would match other recipes" src="docs/screenshots/run-warning.png"></td>
   </tr>
 </table>
 
@@ -76,7 +82,7 @@ For contributors: [Local Dev](docs/LOCAL_DEV.md), [API routes](docs/API.md), [Pr
 
 ## Getting Help
 
-- The **Help** page inside CookDex documents every task and setting in place.
+- The **Help** page inside CookDex links to the docs for each part of the app.
 - Bugs and feature requests: [open an issue](https://github.com/thekannen/CookDex/issues).
 
 ## Contributing

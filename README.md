@@ -62,6 +62,8 @@ docker compose up -d cookdex
 
 Open `https://your-server:4820/cookdex`, accept the self-signed certificate warning, and create the first admin account. Then follow [Getting started](https://knownframe.com/cookdex/docs/getting-started/).
 
+**On Unraid:** open the **Apps** tab, search for **CookDex** and install it from Community Apps. The same first steps apply.
+
 ## Using Discover responsibly
 
 Discover finds recipes on sites you choose and copies them into your own Mealie. You run CookDex yourself, so you decide which sites it visits, and checking and following each site's terms of use is up to you. Before anyone can use Discover, an owner has to accept this in the app.

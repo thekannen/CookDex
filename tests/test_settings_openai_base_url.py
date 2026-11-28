@@ -73,3 +73,16 @@ def test_rejected_base_url_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "metadata" not in detail
     assert "invalid or not allowed" in detail
     assert settings_api._list_openai_models("sk-test", "http://169.254.169.254/v1") == []
+
+
+def test_another_service_needs_a_model_chosen_before_testing(monkeypatch: pytest.MonkeyPatch):
+    # OpenAI's default model doesn't exist on Gemini or OpenRouter, so testing
+    # without a model would fail with a confusing error from the service.
+    monkeypatch.setattr(settings_api, "_validate_service_url", lambda url, **_: url)
+    posted: list[str] = []
+    monkeypatch.setattr(settings_api.requests, "post", lambda url, **_: posted.append(url))
+    ok, detail = settings_api._test_openai_connection(
+        "key", "", "https://generativelanguage.googleapis.com/v1beta/openai"
+    )
+    assert ok is False and detail.startswith("Choose a model first.")
+    assert posted == []

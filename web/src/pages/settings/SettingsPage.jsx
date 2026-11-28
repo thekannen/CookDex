@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import Icon from "../../components/Icon";
 import { api, normalizeErrorMessage } from "../../utils.jsx";
 import { SECTIONS, choiceLabel, isLanguageKey, sectionOf, sectionStatus, sourceNote } from "./sections.mjs";
+import { AI_SERVICES, serviceFor } from "./aiServices.mjs";
 
 const RUN_DURATION_KEY = "MAX_RUN_DURATION_SECONDS";
 const DEFAULT_RUN_DURATION_SECONDS = 4 * 60 * 60;
@@ -11,7 +12,7 @@ const MAX_RUN_DURATION_MINUTES = MAX_RUN_DURATION_SECONDS / 60;
 // Fields in the order people fill them in; anything unlisted sorts after, by label.
 const FIELD_ORDER = [
   "MEALIE_URL", "MEALIE_API_KEY",
-  "CATEGORIZER_PROVIDER", "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
+  "CATEGORIZER_PROVIDER", "OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
   "OLLAMA_URL", "OLLAMA_MODEL",
   "MEALIE_DB_URL", "MEALIE_DB_SSH_HOST", "MEALIE_DB_SSH_USER", "MEALIE_DB_SSH_KEY",
   "UPDATE_CHECK_ENABLED", "MAX_RUN_DURATION_SECONDS", "DELETED_RECIPES_KEEP_DAYS", "MEALIE_MAX_PARALLEL_REQUESTS",
@@ -19,7 +20,7 @@ const FIELD_ORDER = [
 
 // Tuning most people never change. Shown under "More" in their section.
 const ADVANCED_KEYS = new Set([
-  "AI_BATCH_HEARTBEAT_SECONDS", "OPENAI_BASE_URL", "OLLAMA_NUM_CTX", "OLLAMA_NUM_PREDICT", "OLLAMA_BATCH_SIZE",
+  "AI_BATCH_HEARTBEAT_SECONDS", "OLLAMA_NUM_CTX", "OLLAMA_NUM_PREDICT", "OLLAMA_BATCH_SIZE",
   "OLLAMA_NUM_THREAD", "OLLAMA_REQUEST_TIMEOUT", "DREDGER_CACHE_EXPIRY_DAYS",
   "MEALIE_DB_SSH_HOST", "MEALIE_DB_SSH_USER", "MEALIE_DB_SSH_KEY", "MEALIE_MAX_PARALLEL_REQUESTS",
 ]);
@@ -89,6 +90,8 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
   const [connectionChecks, setConnectionChecks] = useState({});
   const [availableModels, setAvailableModels] = useState({ openai: [], ollama: [], anthropic: [] });
   const [expandedAdvanced, setExpandedAdvanced] = useState(new Set());
+  // The AI service picked; until someone picks one, it's read from the saved address.
+  const [aiServiceChoice, setAiServiceChoice] = useState(null);
   const [collapsed, setCollapsed] = useState(null);
   const [showTechnical, setShowTechnical] = useState(() => readFlag(TECHNICAL_NAMES_KEY));
 
@@ -323,7 +326,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
   const CONNECTION_TESTS = {
     mealie: [{ id: "mealie", label: "Test Mealie", hint: "Checks the address and token together." }],
     ai: [
-      { id: "openai", label: "Test OpenAI", hint: "Checks the key and model.", provider: "chatgpt" },
+      { id: "openai", label: "Test connection", hint: "Checks the key and model.", provider: "chatgpt" },
       { id: "anthropic", label: "Test Anthropic", hint: "Checks the key and model.", provider: "anthropic" },
       { id: "ollama", label: "Test Ollama", hint: "Checks that the Ollama server answers.", provider: "ollama" },
     ],
@@ -384,10 +387,45 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       return (
         <select value={provider} onChange={(e) => onChangeDraft(e.target.value)}>
           <option value="none">Off (rules only)</option>
-          <option value="chatgpt">OpenAI or compatible</option>
+          <option value="chatgpt">OpenAI or compatible (Gemini, OpenRouter…)</option>
           <option value="anthropic">Anthropic</option>
           <option value="ollama">Ollama (Local)</option>
         </select>
+      );
+    }
+
+    if (key === "OPENAI_BASE_URL") {
+      const service = AI_SERVICES.find((s) => s.id === aiServiceChoice) || serviceFor(draftValue);
+      return (
+        <div className="ai-service">
+          <select
+            aria-label="Service"
+            value={service.id}
+            onChange={(e) => {
+              const next = AI_SERVICES.find((s) => s.id === e.target.value);
+              setAiServiceChoice(next.id);
+              // A model name from one service usually doesn't exist on another.
+              if (next.id !== service.id) setEnvDraft((prev) => ({ ...prev, OPENAI_MODEL: "" }));
+              onChangeDraft(next.baseUrl === null ? "" : next.baseUrl);
+            }}
+          >
+            {AI_SERVICES.map((s) => (
+              <option key={s.id} value={s.id}>{s.label}</option>
+            ))}
+          </select>
+          {service.id === "other" ? (
+            <input
+              type="text"
+              aria-label="Service address"
+              value={draftValue}
+              placeholder="http://litellm:4000/v1"
+              onChange={(e) => onChangeDraft(e.target.value)}
+            />
+          ) : null}
+          {service.keyUrl ? (
+            <a className="tiny" href={service.keyUrl} target="_blank" rel="noreferrer">Get an API key from {service.label}</a>
+          ) : null}
+        </div>
       );
     }
 
@@ -404,7 +442,16 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
               ))}
             </select>
           ) : (
-            <input type="text" value={draftValue} placeholder={item.default || ""} onChange={(e) => onChangeDraft(e.target.value)} />
+            <input
+              type="text"
+              value={draftValue}
+              placeholder={
+                key === "OPENAI_MODEL" && (aiServiceChoice || serviceFor(envDraft.OPENAI_BASE_URL).id) !== "openai"
+                  ? "Load models to choose one"
+                  : item.default || ""
+              }
+              onChange={(e) => onChangeDraft(e.target.value)}
+            />
           )}
           <button type="button" className="ghost small" onClick={() => fetchAvailableModels(modelKind)}>
             <Icon name="refresh" /> {modelList.length > 0 ? "Refresh list" : "Load models"}

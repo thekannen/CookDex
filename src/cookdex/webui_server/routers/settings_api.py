@@ -144,11 +144,14 @@ def _openai_base_url(url: str) -> str:
 
 def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tuple[bool, str]:
     if not api_key:
-        return False, "OpenAI API key is required."
+        return False, "An API key is required."
     try:
         base_url = _openai_base_url(base_url)
     except ValueError:
-        return False, "The OpenAI-compatible address is invalid or not allowed. Use an http(s) address that ends in /v1."
+        return False, "The service address is invalid or not allowed. Use the service's OpenAI-compatible http(s) base address."
+    if base_url != OPENAI_DEFAULT_BASE_URL and not model:
+        # The OpenAI default model doesn't exist on other services.
+        return False, "Choose a model first. Load models lists the ones this service offers."
     endpoint = f"{base_url}/chat/completions"
     body = {
         "model": model or "gpt-4o-mini",

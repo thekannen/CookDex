@@ -78,6 +78,10 @@ def _slots_dir(logs_dir: Path) -> Path:
     return Path(tempfile.gettempdir()) / f"cookdex-mealie-slots-{key}"
 
 
+# One run's results are moved into state.db by whoever asks first.
+_INGEST_LOCK = Lock()
+
+
 class RunQueueManager:
     def __init__(
         self,
@@ -286,6 +290,9 @@ class RunQueueManager:
     def _result_path(self, run_id: str) -> Path:
         return (self.logs_dir / f"{run_id}.result.jsonl").resolve()
 
+    def _kept_path(self, run_id: str) -> Path:
+        return (self.logs_dir / f"{run_id}.kept.json").resolve()
+
     def _grade_finished_run(self, run_id: str, results: list[dict[str, Any]]) -> None:
         """A run that exited cleanly is a complete success only if nothing needs attention.
 
@@ -310,20 +317,26 @@ class RunQueueManager:
     def ingest_results(self, run_id: str) -> list[dict[str, Any]] | None:
         """Move a finished run's result file into state.db and return the results.
 
-        Safe to call more than once: once the file is gone, stored results are
-        returned unchanged.
+        Safe to call more than once, and from more than one thread (the worker
+        and a page asking for the results): once the file is gone, stored
+        results are returned unchanged.
         """
-        path = self._result_path(run_id)
-        if not path.exists():
-            return self.state.get_run_results(run_id)
-        results = read_results(path)
-        self.state.set_run_results(run_id, results)
-        self._grade_finished_run(run_id, results)
-        try:
-            path.unlink()
-        except OSError:
-            pass
-        return results
+        with _INGEST_LOCK:
+            path = self._result_path(run_id)
+            if not path.exists():
+                return self.state.get_run_results(run_id)
+            results = read_results(path)
+            self.state.set_run_results(run_id, results)
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            return results
+
+    def finish_results(self, run_id: str) -> None:
+        """Store a finished run's results and grade it, results file or not."""
+        results = self.ingest_results(run_id)
+        self._grade_finished_run(run_id, results or [])
 
     def read_log(self, run_id: str, max_bytes: int = 200_000) -> str:
         record = self.state.get_run(run_id)
@@ -389,9 +402,13 @@ class RunQueueManager:
                     pass
         finally:
             try:
-                self.ingest_results(run_id)
+                self.finish_results(run_id)
             except Exception:
                 logger.exception("run %s failed while storing its results", run_id)
+            try:
+                self._kept_path(run_id).unlink(missing_ok=True)
+            except OSError:
+                pass
             with self._cond:
                 self._running.pop(run_id, None)
                 self._run_threads.pop(run_id, None)
@@ -448,10 +465,13 @@ class RunQueueManager:
         env.update(self.environment_provider())
         env.update(execution.env)
         # Recipes someone chose to leave as they are; cleanup jobs skip them.
+        # Passed as a file: a long list overflows an environment variable.
         from . import kept
-        from ..kept_recipes import ENV_KEY as KEPT_ENV_KEY
+        from ..kept_recipes import PATH_ENV_KEY as KEPT_PATH_ENV_KEY
 
-        env[KEPT_ENV_KEY] = json.dumps(kept.job_env(self.state))
+        kept_path = self._kept_path(run_id)
+        kept_path.write_text(json.dumps(kept.job_env(self.state)), encoding="utf-8")
+        env[KEPT_PATH_ENV_KEY] = str(kept_path)
         # Suppress urllib3's LibreSSL warning — macOS ships LibreSSL which triggers
         # a noisy NotOpenSSLWarning on every import; it's harmless and clutters logs.
         # Filter format: action:message:category:module:lineno
@@ -549,7 +569,7 @@ class RunQueueManager:
                     bufsize=1,
                     start_new_session=True,
                 )
-            except FileNotFoundError as exc:
+            except OSError as exc:
                 message = f"Failed to start process: {exc}"
                 log_file.write(message + "\n")
                 self.state.update_run_status(

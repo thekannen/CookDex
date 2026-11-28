@@ -4,6 +4,14 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- **"Leave as is" holds everywhere** — A recipe left as is could still be renamed by applying an older review, or removed as a duplicate, and a long list of them could stop every job from starting. Now every cleanup leaves those recipes alone, however long the list.
+- **A delete that times out keeps its copy** — If Mealie answered a delete with an error but finished it anyway, the saved copy in Recently deleted could be thrown away too. CookDex now checks whether the recipe is really still there before dropping its copy, and keeps the copy when it can't tell.
+- **Sources for one section of a site stay in that section** — If none of the pages CookDex read from a site's sitemap were under the source's section, Discover crawled the whole site instead. It now reads the sitemaps named for that section and visits nothing outside it. The suggested Nosher source finds its recipes this way.
+- **Runs that recovered aren't marked failed** — An AI answer that couldn't be read but was retried, or a backup that couldn't trim older ones before a change, no longer marks the run as failed. A run that wrote no results is now checked too.
+- **The AI service picker resets** — After saving or discarding, Settings shows the service that's actually saved, and switching service clears the model list.
+- **Safer outside requests** — Adding a source doesn't wait on a site's retry delay, robots.txt and sitemap downloads are size-limited, and the AI connection test doesn't follow redirects.
+
 ### Changed
 - **The AI helper shows it works with Gemini and other compatible services** — "OpenAI or compatible" now has a Service choice: OpenAI, Google Gemini, OpenRouter, or another service with an OpenAI-compatible API. Picking one fills in its address and links to where to get a key. The key and model settings no longer assume OpenAI, and testing a service without a model chosen asks you to pick one instead of failing on OpenAI's default model. (#222)
 

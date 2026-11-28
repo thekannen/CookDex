@@ -8,7 +8,7 @@ Nothing on this router writes to Mealie.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -347,7 +347,7 @@ class KeepRequest(BaseModel):
 
 
 class ForgetRequest(BaseModel):
-    slugs: list[str] = Field(default_factory=list, max_length=5000)
+    slugs: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=5000)
 
 
 @router.get("/library/kept")

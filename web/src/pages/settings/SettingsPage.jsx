@@ -137,6 +137,8 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     }
     setEnvDraft(nextDraft);
     setEnvClear({});
+    // Loaded, saved or discarded: the picker goes back to what the address says.
+    setAiServiceChoice(null);
     setMoved(settingsPayload?.moved_from_environment || null);
   }
 
@@ -405,7 +407,10 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
               const next = AI_SERVICES.find((s) => s.id === e.target.value);
               setAiServiceChoice(next.id);
               // A model name from one service usually doesn't exist on another.
-              if (next.id !== service.id) setEnvDraft((prev) => ({ ...prev, OPENAI_MODEL: "" }));
+              if (next.id !== service.id) {
+                setEnvDraft((prev) => ({ ...prev, OPENAI_MODEL: "" }));
+                setAvailableModels((prev) => ({ ...prev, openai: [] }));
+              }
               onChangeDraft(next.baseUrl === null ? "" : next.baseUrl);
             }}
           >

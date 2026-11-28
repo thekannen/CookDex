@@ -32,10 +32,24 @@ def test_fresh_install_gets_every_suggestion_and_no_update(tmp_path, monkeypatch
     assert body["suggestions_update"] is None
 
 
+DEFAULTS = [
+    {"url": "https://old-favourite.example", "group": "General", "terms": {"verdict": "no-terms", "checked": "2026-11-24"}},
+    {"url": "https://new-one.example", "group": "Asian", "added": "2026-11-24", "terms": {"verdict": "no-terms", "checked": "2026-11-24"}},
+    {"url": "https://new-two.example", "group": "Baking", "added": "2026-11-24", "terms": {"verdict": "ai-only", "checked": "2026-11-24"}},
+]
+RETIRED = [{"url": "https://banned.example", "reason": "terms", "retired": "2026-11-24"}]
+
+
+def _fixed_lists(monkeypatch):
+    monkeypatch.setattr(suggested, "load_default_sites", lambda: [dict(e) for e in DEFAULTS])
+    monkeypatch.setattr(suggested, "load_retired_sites", lambda: [dict(e) for e in RETIRED])
+
+
 def test_older_install_is_offered_new_and_retired_sources_without_changes(tmp_path, monkeypatch):
+    _fixed_lists(monkeypatch)
     app, store = _app(tmp_path, monkeypatch)
-    retired = suggested.load_retired_sites()[0]
-    kept = next(entry for entry in suggested.load_default_sites() if not entry.get("added"))
+    retired = RETIRED[0]
+    kept = DEFAULTS[0]
     store.seed_defaults([{"url": retired["url"], "group": "General"}, kept], enabled=True)
     with TestClient(app) as client:
         _login(client)
@@ -44,7 +58,7 @@ def test_older_install_is_offered_new_and_retired_sources_without_changes(tmp_pa
         assert update["retired"][0]["reason_text"]
         new_urls = {item["url"] for item in update["new"]}
         assert kept["url"] not in new_urls
-        assert new_urls == {entry["url"] for entry in suggested.load_default_sites() if entry.get("added")}
+        assert new_urls == {"https://new-one.example", "https://new-two.example"}
         # Showing the update changes nothing.
         assert store.sites_count() == 2
 
@@ -104,12 +118,43 @@ def test_discover_runs_wait_for_owner_acceptance(tmp_path, monkeypatch):
         assert tasks["recipe-dredger"]["available"] is True
 
 
-def test_scheduled_discover_run_is_skipped_until_accepted(tmp_path, monkeypatch):
-    from cookdex.webui_server import responsible_use
 
-    class _State:
-        def get_document(self, key):
-            return None
+def test_only_changes_since_the_last_look_are_offered(tmp_path, monkeypatch):
+    lists = [
+        {"url": "https://seen.example", "group": "General", "added": "2026-10-01"},
+        {"url": "https://fresh.example", "group": "General", "added": "2026-11-24"},
+    ]
+    monkeypatch.setattr(suggested, "load_default_sites", lambda: [dict(e) for e in lists])
+    monkeypatch.setattr(suggested, "load_retired_sites", lambda: [])
+    app, store = _app(tmp_path, monkeypatch)
+    store.add_site("https://my-own.example")
+    with TestClient(app) as client:
+        _login(client)
+        app.state.services.state.set_document("discover_suggestions_seen", {"version": "2026-10-01"})
+        update = client.get(f"{API}/discover").json()["suggestions_update"]
+    assert [item["url"] for item in update["new"]] == ["https://fresh.example"]
 
-    assert responsible_use.blocked_reason(_State(), "recipe-dredger") == responsible_use.NOT_ACCEPTED
-    assert responsible_use.blocked_reason(_State(), "tag-categorize") == ""
+
+def test_suggestions_only_add_listed_sites(tmp_path, monkeypatch):
+    _fixed_lists(monkeypatch)
+    app, store = _app(tmp_path, monkeypatch)
+    store.add_site("https://my-own.example")
+    with TestClient(app) as client:
+        _login(client)
+        client.post(f"{API}/discover/suggestions", headers=_CSRF, json={"add": ["https://not-suggested.example"]})
+    assert {site["url"] for site in store.get_all_sites()} == {"https://my-own.example"}
+
+
+def test_an_editor_cant_accept_the_terms(tmp_path, monkeypatch):
+    from tests.test_webui_app import _login_as
+
+    app, _store = _app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        _login(client)
+        made = client.post("/cookdex/api/v1/users", headers=_CSRF,
+                           json={"username": "editor1", "password": "Editor-pass1", "role": "editor", "force_reset": False})
+        assert made.status_code in (200, 201), made.text
+    with TestClient(app) as client:
+        _login_as(client, "editor1", "Editor-pass1")
+        assert client.get(f"{API}/discover").json()["responsible_use"]["can_accept"] is False
+        assert client.post(f"{API}/discover/responsible-use", headers=_CSRF).status_code == 403

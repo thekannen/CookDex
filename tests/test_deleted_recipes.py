@@ -642,11 +642,77 @@ def test_delete_recipe_recognises_mealies_conflict_answer():
     client._request_raw = answer(400, b'{"detail": {"message": "Recipe already exists", "error": true}}')
     with pytest.raises(RecipeDeleteRefused):
         client.delete_recipe("forked-uat-batch-1")
-    # Anything else is still an error.
-    client._request_raw = answer(400, b'{"detail": "bad request"}')
-    with pytest.raises(requests.HTTPError):
-        client.delete_recipe("soup")
-    client._request_raw = answer(500, b"Recipe already exists")
+    # Anything else is still an error, not a refusal.
+    for status, body in ((400, b'{"detail": "bad request"}'), (500, b"Recipe already exists")):
+        client._request_raw = answer(status, body)
+        with pytest.raises(Exception) as info:
+            client.delete_recipe("soup")
+        assert not isinstance(info.value, RecipeDeleteRefused)
+
+
+
+def _client_answering(delete_error, exists_status):
+    """A MealieApiClient whose DELETE fails with *delete_error* and whose
+    follow-up GET answers *exists_status* (or fails when it's None)."""
+    from cookdex.api_client import MealieApiClient
+
+    def request_raw(method, path, **kwargs):
+        if method == "DELETE":
+            raise delete_error
+        if exists_status is None:
+            raise requests.ConnectionError("unreachable")
+        response = requests.Response()
+        response.status_code = exists_status
+        return response
+
+    client = MealieApiClient.__new__(MealieApiClient)
+    client._request_raw = request_raw
+    return client
+
+
+def test_a_delete_that_errors_but_went_through_counts_as_deleted():
+    # A busy Mealie can time out on a delete it still finishes.
+    client = _client_answering(requests.HTTPError("read timed out"), 404)
+    client.delete_recipe("about-us")  # no error: it's gone
+
+
+def test_a_delete_that_errors_with_the_recipe_still_there_raises():
+    from cookdex.api_client import RecipeDeleteUncertain
+
+    client = _client_answering(requests.HTTPError("server error"), 200)
     with pytest.raises(requests.HTTPError) as info:
-        client.delete_recipe("soup")
-    assert not isinstance(info.value, RecipeDeleteRefused)
+        client.delete_recipe("about-us")
+    assert not isinstance(info.value, RecipeDeleteUncertain)
+
+
+def test_a_delete_mealie_cant_confirm_is_uncertain():
+    from cookdex.api_client import RecipeDeleteUncertain
+
+    client = _client_answering(requests.HTTPError("read timed out"), None)
+    with pytest.raises(RecipeDeleteUncertain):
+        client.delete_recipe("about-us")
+
+
+def _uncertain(slug):
+    from cookdex.api_client import RecipeDeleteUncertain
+
+    raise RecipeDeleteUncertain(slug, requests.Timeout("read timed out"))
+
+
+def test_junk_filter_keeps_the_copy_when_a_delete_is_uncertain(tmp_path):
+    mealie = _junk_mealie()
+    mealie.delete_recipe = _uncertain
+    archive = RecipeArchive(tmp_path / "copies", mealie)
+    report = RecipeJunkFilter(mealie, apply=True, dry_run=False, report_file=tmp_path / "r.json", archive=archive).run()
+    assert report["summary"]["failed"] == 1
+    assert [c["slug"] for c in archive.list()] == ["about-us"]
+    assert "copy is kept" in report["actions"][0]["error"]
+
+
+def test_dedup_keeps_the_copy_when_a_delete_is_uncertain(tmp_path):
+    mealie = _dupe_mealie()
+    mealie.delete_recipe = _uncertain
+    dedup, archive = _dedup(mealie, tmp_path)
+    report = dedup.run()
+    assert report["summary"]["failed"] == 1
+    assert [c["slug"] for c in archive.list()] == ["chili-2"]

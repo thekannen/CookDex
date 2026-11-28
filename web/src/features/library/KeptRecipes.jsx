@@ -5,6 +5,7 @@ import { formatDistanceToNow } from "date-fns";
 
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
+import { KEPT_QUERY } from "./keptQuery.mjs";
 
 const KIND_LABELS = {
   junk: "Isn't a recipe",
@@ -18,7 +19,7 @@ const KIND_LABELS = {
 export default function KeptRecipes({ count, onError }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const kept = useQuery({ queryKey: ["library-kept"], queryFn: () => api("/library/kept"), enabled: open });
+  const kept = useQuery({ ...KEPT_QUERY, enabled: open });
   const items = kept.data?.items || [];
 
   const forget = useMutation({
@@ -30,7 +31,8 @@ export default function KeptRecipes({ count, onError }) {
     onError: (exc) => onError?.(exc),
   });
 
-  if (!count) return null;
+  // Stay open while someone is working through the list, even once it's empty.
+  if (!count && !open) return null;
   return (
     <>
       <button type="button" className="link-inline library-kept-link" onClick={() => setOpen(true)}>
@@ -54,6 +56,7 @@ export default function KeptRecipes({ count, onError }) {
             </header>
             <div className="review-sheet-body">
               {kept.isLoading ? <p className="muted">Loading…</p> : null}
+              {kept.isSuccess && items.length === 0 ? <p className="muted">Nothing is left as is now. Every recipe is checked on the next scan.</p> : null}
               <ul className="review-list">
                 {items.map((item) => (
                   <li key={item.slug} className="review-row">

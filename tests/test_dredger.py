@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+
 import sqlite3
 import socket
 import tempfile
@@ -313,6 +315,18 @@ class _FakeResponse:
         self.content = text.encode("utf-8")
         self.url = url
         self.headers = headers or {}
+        self.encoding = "utf-8"
+
+    @property
+    def raw(self):
+        # Streamed reads, like urllib3's response body.
+        body = io.BytesIO(self.content)
+
+        class _Raw:
+            def read(self, amount=None, decode_content=False):
+                return body.read(amount)
+
+        return _Raw()
 
     def close(self):
         pass
@@ -1391,3 +1405,46 @@ def test_news_sitemap_is_tried_after_full_sitemaps(store, monkeypatch):
     })
 
     assert SitemapCrawler(session, store).find_sitemap("https://example.com") == "https://example.com/sitemap.xml"
+
+
+def test_section_source_with_no_section_pages_crawls_nothing(store, monkeypatch):
+    # Falling back to the whole site would visit pages the person didn't choose.
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    xml = "<urlset><url><loc>https://example.com/shop/flour</loc></url></urlset>"
+    robots = "Sitemap: https://example.com/sitemap.xml\n"
+    session = _RoutingSession({
+        ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
+        ("GET", "https://example.com/sitemap.xml"): _FakeResponse(200, xml),
+    })
+    crawler = SitemapCrawler(session, store)
+    assert crawler.get_urls_for_site("https://example.com/recipes") == []
+    assert "under /recipes" in crawler.last_error
+
+
+def test_section_source_reads_the_sitemaps_named_for_it(store, monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    index = "<sitemapindex>" + "".join(
+        f"<sitemap><loc>https://example.com/{name}.xml</loc></sitemap>"
+        for name in ("post-sitemap1", "post-sitemap2", "post-sitemap3", "page-sitemap", "nosher-sitemap")
+    ) + "</sitemapindex>"
+    nosher = "<urlset><url><loc>https://example.com/the-nosher/latkes</loc></url></urlset>"
+    robots = "Sitemap: https://example.com/sitemap_index.xml\n"
+    session = _RoutingSession({
+        ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
+        ("GET", "https://example.com/sitemap_index.xml"): _FakeResponse(200, index),
+        ("GET", "https://example.com/nosher-sitemap.xml"): _FakeResponse(200, nosher),
+    })
+    candidates = SitemapCrawler(session, store).get_urls_for_site("https://example.com/the-nosher")
+    assert [c.url for c in candidates] == ["https://example.com/the-nosher/latkes"]
+    assert ("GET", "https://example.com/post-sitemap1.xml") not in session.calls
+
+
+def test_oversized_robots_txt_is_ignored(store, monkeypatch):
+
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    monkeypatch.setattr("cookdex.recipe_dredger.rate_limiter.MAX_ROBOTS_BYTES", 64)
+    robots = "Sitemap: https://example.com/sitemap.xml\n" + "#" * 200
+    session = _RoutingSession({
+        ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
+    })
+    assert SitemapCrawler(session, store)._sitemaps_from_robots("https://example.com") == []

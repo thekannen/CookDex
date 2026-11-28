@@ -340,7 +340,8 @@ def query_chatgpt(
                 time.sleep(wait_for)
             continue
         except (ValueError, KeyError, TypeError) as exc:
-            print(f"[error] ChatGPT response parse error: {exc}")
+            # The categorizer retries and falls back, so this isn't the run's outcome.
+            print(f"[retry] ChatGPT response parse error: {exc}")
             return None
 
     print(f"ChatGPT request error: {last_error or 'exhausted retries'}")
@@ -531,7 +532,7 @@ def query_anthropic(
                 time.sleep(wait_for)
             continue
         except (ValueError, KeyError, TypeError) as exc:
-            print(f"[error] Anthropic response parse error: {exc}")
+            print(f"[retry] Anthropic response parse error: {exc}")
             return None
 
     print(f"Anthropic request error: {last_error or 'exhausted retries'}")

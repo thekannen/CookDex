@@ -5,7 +5,7 @@ Runs go through the recipe-dredger task.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends
@@ -150,7 +150,7 @@ def accept_responsible_use(
 
 
 class SuggestionsApplyRequest(BaseModel):
-    add: list[str] = Field(default_factory=list, max_length=1000)
+    add: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=1000)
     remove_ids: list[int] = Field(default_factory=list, max_length=1000)
 
 

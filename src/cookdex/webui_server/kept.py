@@ -1,8 +1,8 @@
 """Recipes the Library was told to leave as they are.
 
-Stored in state.db as one document, ``{slug: {...}}``. Jobs get the list as
-``COOKDEX_KEPT_RECIPES`` (see cookdex.kept_recipes) and leave those recipes
-alone until they change in Mealie.
+Stored in state.db as one document, ``{slug: {...}}``. Each run gets the list
+as a file named in ``COOKDEX_KEPT_RECIPES_PATH`` (see cookdex.kept_recipes),
+and leaves those recipes alone until they change in Mealie.
 """
 from __future__ import annotations
 

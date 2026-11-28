@@ -106,17 +106,47 @@ def _float_crawl_delay_for_user_agent(lines: list[str], user_agent: str) -> floa
     return None
 
 
-def get_crawl_session() -> requests.Session:
-    """Create an HTTP session with retry logic for GET/HEAD requests."""
+# robots.txt is small; anything far bigger isn't one worth reading.
+MAX_ROBOTS_BYTES = 512 * 1024
+
+
+def read_capped(response: requests.Response, limit: int) -> bytes:
+    """A streamed response's body, decoded, or ValueError past *limit* bytes.
+
+    Counts the decoded bytes, so a gzip-encoded body can't expand past it.
+    """
+    body = response.raw.read(limit + 1, decode_content=True)
+    response.close()
+    if len(body) > limit:
+        raise ValueError(f"response is larger than {limit} bytes")
+    return body
+
+
+def read_robots_txt(session: requests.Session, url: str) -> str | None:
+    """A site's robots.txt, or None when it has none worth reading."""
+    response = request_with_url_validation(session, "GET", url, timeout=5, stream=True)
+    if response.status_code != 200:
+        response.close()
+        return None
+    return read_capped(response, MAX_ROBOTS_BYTES).decode(response.encoding or "utf-8", errors="replace")
+
+
+def get_crawl_session(*, retry: bool = True) -> requests.Session:
+    """Create an HTTP session with retry logic for GET/HEAD requests.
+
+    ``retry=False`` is for checks someone is waiting on, like adding a source:
+    a site's Retry-After could otherwise hold the request for hours.
+    """
     session = requests.Session()
     session.headers["User-Agent"] = USER_AGENT
     # Some sites refuse requests that don't say what they accept (HTTP 406).
     session.headers["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
     retries = Retry(
-        total=3,
+        total=3 if retry else 0,
         backoff_factor=1,
         status_forcelist=[500, 502, 503, 504, 429],
         allowed_methods=["HEAD", "GET"],
+        respect_retry_after_header=retry,
     )
     session.mount("http://", HTTPAdapter(max_retries=retries))
     session.mount("https://", HTTPAdapter(max_retries=retries))
@@ -141,14 +171,9 @@ class RateLimiter:
         delay = self.default_delay
         if self.respect_robots:
             try:
-                response = request_with_url_validation(
-                    self._session,
-                    "GET",
-                    f"https://{domain}/robots.txt",
-                    timeout=5,
-                )
-                if response.status_code == 200:
-                    robots_lines = response.text.splitlines()
+                robots_text = read_robots_txt(self._session, f"https://{domain}/robots.txt")
+                if robots_text is not None:
+                    robots_lines = robots_text.splitlines()
                     parser = robotparser.RobotFileParser(f"https://{domain}/robots.txt")
                     parser.parse(robots_lines)
                     robots_delay = _float_crawl_delay_for_user_agent(robots_lines, USER_AGENT)

@@ -559,9 +559,6 @@
 
   .sidebar {
     position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
     width: 280px;
     border-right: 1px solid var(--line);
     border-bottom: none;
@@ -593,11 +590,6 @@
 
   .sidebar.collapsed.mobile-open .nav-item {
     justify-content: flex-start;
-  }
-
-  .sidebar-top {
-    display: flex;
-    justify-content: space-between;
   }
 
   .sidebar-top .brand-wrap {

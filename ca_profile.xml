@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>
+CookDex keeps a self-hosted [Mealie](https://mealie.io) recipe library clean, searchable and well organized: a library health score, duplicate and junk cleanup, tags, categories, foods and units, and new recipes from sites you choose. Every change is previewed first, and a backup is made before anything is applied.
+
+Documentation: https://knownframe.com/cookdex/docs/
+Bugs and feature requests: https://github.com/thekannen/CookDex/issues
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/thekannen/CookDex/main/branding/cookdex-app-icon-512.png</Icon>
+  <WebPage>https://github.com/thekannen/CookDex</WebPage>
+  <DonateLink>https://github.com/sponsors/thekannen</DonateLink>
+  <DonateText>Sponsor CookDex on GitHub</DonateText>
+</CommunityApplications>

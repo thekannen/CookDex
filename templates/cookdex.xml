@@ -1,0 +1,49 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>CookDex</Name>
+  <Repository>ghcr.io/thekannen/cookdex:latest</Repository>
+  <Registry>https://github.com/thekannen/CookDex/pkgs/container/cookdex</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/thekannen/CookDex/issues</Support>
+  <Project>https://github.com/thekannen/CookDex</Project>
+  <Overview>
+CookDex is a web UI for keeping a self-hosted Mealie recipe library clean, searchable and well organized. It needs a Mealie server (3.21 or newer) and a Mealie API token.
+
+- Library: a health score and what needs attention, from duplicates and pages that aren't recipes to missing categories, unlinked ingredients and missing servings.
+- Organize: tags, categories, tools, cookbooks, foods, units and labels, merged and tidied right in Mealie.
+- Discover: new recipes from sites you choose, starting from suggested sources checked against each site's terms.
+- Automations: backups, weekly checks and imports that run on their own.
+- AI if you want it: OpenAI, Gemini, Anthropic, OpenRouter, any OpenAI-compatible service, or a local Ollama.
+
+Every change is previewed first, and a backup is made before anything is applied. Open the web UI, accept the self-signed certificate warning, and create the first admin account. Then connect Mealie on the Settings page.
+  </Overview>
+  <Category>Tools:Utilities Productivity:</Category>
+  <WebUI>https://[IP]:[PORT:4820]/cookdex</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/thekannen/CookDex/main/templates/cookdex.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/thekannen/CookDex/main/branding/cookdex-app-icon-512.png</Icon>
+  <ReadMe>https://knownframe.com/cookdex/docs/getting-started/</ReadMe>
+  <ExtraSearchTerms>mealie recipes recipe cookbook tags categories meal</ExtraSearchTerms>
+  <Requires>A Mealie server (3.21 or newer) and a Mealie API token.</Requires>
+  <ExtraParams>--add-host=host.docker.internal:host-gateway</ExtraParams>
+  <License>AGPL-3.0</License>
+  <DonateLink>https://github.com/sponsors/thekannen</DonateLink>
+  <DonateText>Sponsor CookDex on GitHub</DonateText>
+  <Screenshot>https://raw.githubusercontent.com/thekannen/CookDex/main/docs/screenshots/library-2026-11.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/thekannen/CookDex/main/docs/screenshots/organize-2026-11.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/thekannen/CookDex/main/docs/screenshots/automations-2026-11.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/thekannen/CookDex/main/docs/screenshots/tools-2026-11.png</Screenshot>
+  <DefaultTagDescription>Newest stable release</DefaultTagDescription>
+  <Branch>
+    <Tag>beta</Tag>
+    <TagDescription>Newest beta, for testing fixes before they reach latest</TagDescription>
+  </Branch>
+  <Config Name="Web UI port" Target="4820" Default="4820" Mode="tcp" Description="HTTPS port for the web UI. The container always listens on 4820; change the host side if 4820 is taken." Type="Port" Display="always" Required="true" Mask="false">4820</Config>
+  <Config Name="Data" Target="/app/cache" Default="/mnt/user/appdata/cookdex/cache" Mode="rw" Description="Settings, accounts, run history, encrypted secrets and backups. Keep this when updating." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/cookdex/cache</Config>
+  <Config Name="Logs" Target="/app/logs" Default="/mnt/user/appdata/cookdex/logs" Mode="rw" Description="Run logs." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/cookdex/logs</Config>
+  <Config Name="Reports" Target="/app/reports" Default="/mnt/user/appdata/cookdex/reports" Mode="rw" Description="Reports written by jobs." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/cookdex/reports</Config>
+  <Config Name="HTTPS" Target="WEB_SSL" Default="true" Description="true serves HTTPS with a self-signed certificate. Set false behind a reverse proxy that handles HTTPS (and change the WebUI link to http)." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="URL path" Target="WEB_BASE_PATH" Default="/cookdex" Description="The path the web UI is served under." Type="Variable" Display="advanced" Required="false" Mask="false">/cookdex</Config>
+  <Config Name="Master key" Target="MO_WEBUI_MASTER_KEY" Default="" Description="Optional. Your own key for encrypting saved secrets. Leave empty and CookDex generates one and keeps it in the Data folder." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+</Container>

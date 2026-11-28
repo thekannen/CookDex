@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 
 import Icon from "../../components/Icon";
@@ -23,6 +23,20 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
   const canApply = isOwner || approved;
   const hasBackup = (task.options || []).some((o) => o.key === "backup_first");
   const changes = info.kind === "changes";
+  // A backup that also deletes older backups asks first, like any live change.
+  const prunes = info.kind === "action" && Boolean(values.keep);
+
+  // The footer's buttons replace each other between steps; keep focus on the
+  // new step's main button instead of losing it to the page.
+  const primaryRef = useRef(null);
+  const firstStep = useRef(true);
+  useEffect(() => {
+    if (firstStep.current) {
+      firstStep.current = false;
+      return;
+    }
+    primaryRef.current?.focus();
+  }, [step]);
 
   const setValue = (key, value) => setValues((prev) => ({ ...prev, [key]: value }));
   const fields = (options) => options.map((option) => fieldFromOption(option, values[option.key], setValue, values));
@@ -90,11 +104,13 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
 
             {step === "confirm-apply" ? (
               <section className="job-confirm" aria-live="polite">
-                <h4><Icon name="zap" /> Apply changes to Mealie?</h4>
+                <h4><Icon name="zap" /> {prunes ? "Back up and remove older backups?" : "Apply changes to Mealie?"}</h4>
                 <p className="muted">
-                  {changes
-                    ? "This makes the changes right away, without a review step. To see them first, run a preview instead."
-                    : "This runs now."}
+                  {prunes
+                    ? `This makes a new backup, then deletes older backups CookDex made, keeping the newest ${values.keep}. Deleted backups can't be brought back.`
+                    : changes
+                      ? "This makes the changes right away, without a review step. To see them first, run a preview instead."
+                      : "This runs now."}
                 </p>
                 {hasBackup ? (
                   <label className="field checkbox-field">
@@ -159,18 +175,19 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
                       >
                         Apply now…
                       </button>
-                      <button type="button" className="primary" onClick={() => start(false)} disabled={unavailable || busy}>
+                      <button ref={primaryRef} type="button" className="primary" onClick={() => start(false)} disabled={unavailable || busy}>
                         <Icon name="eye" /> Preview
                       </button>
                     </>
                   ) : (
                     <button
+                      ref={primaryRef}
                       type="button"
                       className="primary"
-                      onClick={() => start(true)}
-                      disabled={unavailable || busy || (info.kind === "action" && !canApply && Boolean(values.keep))}
+                      onClick={() => (prunes ? setStep("confirm-apply") : start(true))}
+                      disabled={unavailable || busy || (prunes && !canApply)}
                     >
-                      <Icon name={info.kind === "check" ? "shield" : "play"} /> {info.kind === "check" ? "Run check" : "Run now"}
+                      <Icon name={info.kind === "check" ? "shield" : "play"} /> {info.kind === "check" ? "Run check" : prunes ? "Run now…" : "Run now"}
                     </button>
                   )}
                 </div>
@@ -179,15 +196,15 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
             {step === "confirm-apply" ? (
               <>
                 <button type="button" className="ghost" onClick={() => setStep("choose")}>Back</button>
-                <button type="button" className="primary danger-ish" onClick={() => start(true)} disabled={busy}>
-                  <Icon name="zap" /> Apply changes
+                <button ref={primaryRef} type="button" className="primary danger-ish" onClick={() => start(true)} disabled={busy}>
+                  <Icon name="zap" /> {prunes ? "Back up and remove" : "Apply changes"}
                 </button>
               </>
             ) : null}
             {step === "schedule" ? (
               <>
                 <button type="button" className="ghost" onClick={() => setStep("choose")}>Back</button>
-                <button type="button" className="primary" onClick={schedule} disabled={busy || (changes && when.apply && !isOwner)}>
+                <button ref={primaryRef} type="button" className="primary" onClick={schedule} disabled={busy || (changes && when.apply && !isOwner)}>
                   <Icon name="calendar" /> Save automation
                 </button>
               </>

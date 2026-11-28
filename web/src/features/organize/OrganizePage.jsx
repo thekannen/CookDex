@@ -5,14 +5,14 @@ import { formatDistanceToNow } from "date-fns";
 
 import Icon from "../../components/Icon";
 import StopRunButton from "../activity/StopRunButton";
-import { api } from "../../utils.jsx";
+import { api, scrollBehavior } from "../../utils.jsx";
 import { useProvider } from "../provider/useProvider";
 import CookbooksPanel from "./CookbooksPanel";
 import ImportExport from "./ImportExport";
 import IngredientsPanel from "./IngredientsPanel";
 import LabelsPanel from "./LabelsPanel";
 import StarterPacks, { SPARSE_BELOW } from "./StarterPacks";
-import { applyBackupFirst, applyOutcome, dependencyProblem, describeChange, groupChanges, isUnused, needsBackup, stagedSummary } from "./model.mjs";
+import { applyBackupFirst, applyOutcome, bulkSuggestedMerges, bulkUnusedDeletes, dependencyProblem, describeChange, groupChanges, isUnused, needsBackup, stagedSummary } from "./model.mjs";
 
 const FINISHED = new Set(["succeeded", "failed", "canceled"]);
 
@@ -30,7 +30,7 @@ function useOrganizers(kind) {
 // Tags, categories, tools, cookbooks, labels, foods and units, edited in Mealie itself. Changes are staged
 // here and applied together as one run, with a backup first when anything
 // could be lost.
-export default function OrganizePage({ canApply, onNotice, onError }) {
+export default function OrganizePage({ canApply, onConfirm, onNotice, onError }) {
   const queryClient = useQueryClient();
   const provider = useProvider();
   const KINDS = provider.term_kinds.map((id) => ({
@@ -180,18 +180,9 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
     />
   );
 
-  function stageAllSuggestions() {
-    for (const item of items) {
-      if (item.merge_into && !staged[item.id]) {
-        stage({ op: "merge", kind, id: item.id, name: item.name, target_id: item.merge_into.id, target_name: item.merge_into.name });
-      }
-    }
-  }
-  function stageAllUnused() {
-    for (const item of items) {
-      if (isUnused(item) && !staged[item.id]) stage({ op: "delete", kind, id: item.id, name: item.name, unused: true });
-    }
-  }
+  // Bulk actions act on the rows shown, never on ones the search hides.
+  const stageAllSuggestions = () => bulkSuggestedMerges(visible, staged, kind).forEach(stage);
+  const stageAllUnused = () => bulkUnusedDeletes(visible, staged, kind).forEach(stage);
 
   return (
     <section className="organize">
@@ -232,7 +223,7 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
                     onClick={(e) => {
                       setKind(option.id);
                       setFilter("all");
-                      e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "smooth" });
+                      e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: scrollBehavior() });
                     }}
                   >
                     {option.label}
@@ -249,7 +240,7 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
       ) : isLabels ? (
         <LabelsPanel staged={staged} onStage={stage} onUnstage={unstage} />
       ) : isIngredients ? (
-        <IngredientsPanel key={kind} kind={kind} withLabels={kind === "foods" && provider.has("labels")} staged={staged} onStage={stage} onUnstage={unstage} canApply={canApply} onNotice={onNotice} onError={onError} />
+        <IngredientsPanel key={kind} kind={kind} withLabels={kind === "foods" && provider.has("labels")} staged={staged} onStage={stage} onUnstage={unstage} canApply={canApply} onConfirm={onConfirm} onNotice={onNotice} onError={onError} />
       ) : (
         <>
       {sparse ? starterPacks(true) : null}
@@ -340,7 +331,7 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
       )}
 
       {changes.length > 0 || applying ? (
-        <div className="organize-tray" role="region" aria-label="Staged changes">
+        <div className="organize-tray" role="region" aria-label="Staged changes" aria-live="polite">
           <span>
             {applyQueued ? (
               <>

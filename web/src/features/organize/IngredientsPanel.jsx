@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
-import { describeChange, isUnused, onShoppingList } from "./model.mjs";
+import { bulkSuggestedMerges, bulkUnusedDeletes, describeChange, isUnused, onShoppingList } from "./model.mjs";
 import { aliasesToText, ingredientEdit, textToAliases } from "./ingredients.mjs";
 
 const PAGE = 150;
@@ -23,7 +23,7 @@ const COPY = {
 
 // Ingredient foods or units. Edits are staged with the rest of Organize and
 // applied together.
-export default function IngredientsPanel({ kind, withLabels, staged, onStage, onUnstage, canApply, onNotice, onError }) {
+export default function IngredientsPanel({ kind, withLabels, staged, onStage, onUnstage, canApply, onConfirm, onNotice, onError }) {
   const copy = COPY[kind];
   const list = useQuery({
     queryKey: ["organize", kind],
@@ -67,14 +67,9 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
   function stageMerge(item, target) {
     onStage({ op: "merge", kind, id: item.id, name: item.name, target_id: target.id, target_name: target.name });
   }
-  function stageAllSuggestions() {
-    for (const item of items) if (item.merge_into && !staged[item.id]) stageMerge(item, item.merge_into);
-  }
-  function stageAllUnused() {
-    for (const item of items) {
-      if (isUnused(item) && !staged[item.id]) onStage({ op: "delete", kind, id: item.id, name: item.name, unused: true });
-    }
-  }
+  // Bulk actions act on the rows shown, never on ones the search hides.
+  const stageAllSuggestions = () => bulkSuggestedMerges(visible, staged, kind).forEach(onStage);
+  const stageAllUnused = () => bulkUnusedDeletes(visible, staged, kind).forEach(onStage);
 
   return (
     <section className="cookbooks">
@@ -160,7 +155,7 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
           ))}
           {visible.length === 0 ? (
             items.length === 0 && created.length === 0 ? (
-              <StandardList kind={kind} title={copy.title} canApply={canApply} onDone={() => list.refetch()} onNotice={onNotice} onError={onError} />
+              <StandardList kind={kind} title={copy.title} canApply={canApply} onDone={() => list.refetch()} onConfirm={onConfirm} onNotice={onNotice} onError={onError} />
             ) : (
               <p className="muted organize-empty">{query ? `No ${copy.title.toLowerCase()} match “${query}”.` : "Nothing here right now."}</p>
             )
@@ -382,7 +377,7 @@ function IngredientRow({ kind, noun, item, change, targets, labelOptions, withLa
 
 // An empty foods or units list: offer Mealie's own standard list, which is
 // what ingredient linking needs to match lines like "2 cups flour".
-function StandardList({ kind, title, canApply, onDone, onNotice, onError }) {
+function StandardList({ kind, title, canApply, onDone, onConfirm, onNotice, onError }) {
   const [busy, setBusy] = useState(false);
   const lower = title.toLowerCase();
   async function add() {
@@ -410,7 +405,22 @@ function StandardList({ kind, title, canApply, onDone, onNotice, onError }) {
           understand lines like “2 cups flour”. Adding them changes no recipes.
         </p>
       </div>
-      <button type="button" className="primary small" onClick={add} disabled={busy || !canApply} title={canApply ? "" : "An owner has to approve changes from Organize first."}>
+      <button
+        type="button"
+        className="primary small"
+        onClick={() =>
+          // Unlike the rest of Organize, this isn't staged: it writes to Mealie straight away.
+          onConfirm({
+            title: `Add Mealie's standard ${lower}?`,
+            message: "This adds them to Mealie now, not to your staged changes. No recipes change.",
+            confirmLabel: `Add ${lower}`,
+            danger: false,
+            action: add,
+          })
+        }
+        disabled={busy || !canApply}
+        title={canApply ? "" : "An owner has to approve changes from Organize first."}
+      >
         <Icon name="plus" /> {busy ? "Adding…" : `Add Mealie's standard ${lower}`}
       </button>
     </div>

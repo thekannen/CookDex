@@ -36,6 +36,12 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
   const [picking, setPicking] = useState(!workflow?.steps?.length);
   const [openStep, setOpenStep] = useState(null);
 
+  // An outside click doesn't throw away a half-built automation; Cancel does.
+  const snapshot = JSON.stringify({ name, choice, mode, backupFirst, stopOnError, enabled, steps });
+  const [initialSnapshot] = useState(snapshot);
+  const dirty = snapshot !== initialSnapshot;
+  const [keepNote, setKeepNote] = useState(false);
+
   const draft = { name, trigger: triggerFromChoice(choice), mode, backup_first: backupFirst, steps };
   const sentence = describeWorkflow(draft, jobTitle);
   const catalog = useMemo(() => groupJobs(tasks.filter((t) => !t.hidden)), [tasks]);
@@ -74,7 +80,15 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="sheet-overlay" />
-        <Dialog.Content className="review-sheet builder-sheet" aria-describedby="builder-sentence">
+        <Dialog.Content
+          className="review-sheet builder-sheet"
+          aria-describedby="builder-sentence"
+          onInteractOutside={(event) => {
+            if (!dirty) return;
+            event.preventDefault();
+            setKeepNote(true);
+          }}
+        >
           <header className="review-sheet-head">
             <div className="builder-head">
               <Dialog.Title className="review-sheet-title">{workflow ? "Edit automation" : "New automation"}</Dialog.Title>
@@ -214,6 +228,9 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
           </div>
 
           <footer className="review-sheet-foot">
+            {keepNote ? (
+              <span className="muted tiny" role="status">You have unsaved changes. Save them, or Cancel to discard them.</span>
+            ) : null}
             <Dialog.Close className="ghost">Cancel</Dialog.Close>
             <button type="button" className="primary" onClick={save} disabled={busy || !steps.length}>
               <Icon name="save" /> Save automation

@@ -137,6 +137,11 @@ function RuleSummary({ rule, lookups }) {
   );
 }
 
+// Each rule row keeps its own key, so removing one doesn't hand its typed
+// search text to the row below.
+let lastRowKey = 0;
+const withKey = (row) => ({ ...row, key: `rule-${++lastRowKey}` });
+
 function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSave }) {
   const isNew = !cookbook.id;
   const parsed = useMemo(() => parseRule(cookbook.rule || ""), [cookbook.rule]);
@@ -146,39 +151,63 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
   const [raw, setRaw] = useState(!parsed.editable);
   const [rawRule, setRawRule] = useState(cookbook.rule || "");
   const [rows, setRows] = useState(() =>
-    parsed.editable && parsed.rows.length
+    (parsed.editable && parsed.rows.length
       ? rowsToIds(parsed.rows, lookups)
       : [{ field: "categories", operator: "IN", identifier: "id", values: [] }]
+    ).map(withKey)
   );
   const rule = raw ? rawRule.trim() : buildRule(rows);
+  const [initialRule] = useState(rule);
+  // An outside click doesn't throw away an edit; Cancel or Close does.
+  const dirty =
+    name !== (cookbook.name || "") ||
+    description !== (cookbook.description || "") ||
+    isPublic !== Boolean(cookbook.public) ||
+    rule !== initialRule;
+  const [keepNote, setKeepNote] = useState(false);
 
-  // Live count of the recipes the filter matches, debounced while typing.
-  const [preview, setPreview] = useState(null);
+  // Live count of the recipes the filter matches, debounced while typing. A
+  // reply for an older filter is dropped, and each count remembers its filter,
+  // so a stale "valid" can't let an invalid filter be staged.
+  const [checked, setChecked] = useState(null); // { rule, matches, sample, error }
   useEffect(() => {
     if (!rule) {
-      setPreview({ matches: 0, sample: [], error: "" });
+      setChecked({ rule, matches: 0, sample: [], error: "" });
       return undefined;
     }
+    let current = true;
     const timer = setTimeout(() => {
       api("/organize/cookbooks/preview", { method: "POST", body: { rule } })
-        .then(setPreview)
-        .catch((exc) => setPreview({ matches: null, sample: [], error: String(exc?.message || exc) }));
+        .then((result) => current && setChecked({ ...result, rule }))
+        .catch((exc) => current && setChecked({ rule, matches: null, sample: [], error: String(exc?.message || exc) }));
     }, 400);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [rule]);
+  const preview = checked?.rule === rule ? checked : null;
 
   function updateRow(index, patch) {
     setRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   }
 
   const singular = label.toLowerCase().replace(/s$/, "");
-  const canSave = name.trim() && !preview?.error;
+  const canSave = name.trim() && preview && !preview.error;
 
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onCancel(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="sheet-overlay" />
-        <Dialog.Content className="review-sheet" aria-describedby="cookbook-editor-desc">
+        <Dialog.Content
+          className="review-sheet"
+          aria-describedby="cookbook-editor-desc"
+          onInteractOutside={(event) => {
+            if (!dirty) return;
+            event.preventDefault();
+            setKeepNote(true);
+          }}
+        >
           <header className="review-sheet-head">
             <div>
               <Dialog.Title className="review-sheet-title">{isNew ? `New ${singular}` : `Edit “${cookbook.name}”`}</Dialog.Title>
@@ -222,7 +251,7 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
                 <div className="rule-rows">
                   {rows.map((row, index) => (
                     <RuleRow
-                      key={index}
+                      key={row.key}
                       row={row}
                       first={index === 0}
                       terms={lookups[row.field] || []}
@@ -233,7 +262,7 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
                   <button
                     type="button"
                     className="ghost small"
-                    onClick={() => setRows((prev) => [...prev, { field: "tags", operator: "IN", identifier: "id", values: [] }])}
+                    onClick={() => setRows((prev) => [...prev, withKey({ field: "tags", operator: "IN", identifier: "id", values: [] })])}
                   >
                     <Icon name="plus" /> Add a condition
                   </button>
@@ -250,7 +279,9 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
           </div>
 
           <footer className="review-sheet-foot">
-            <span className="muted tiny">Staged with your other changes in Organize.</span>
+            <span className="muted tiny" role="status">
+              {keepNote ? "You have unsaved changes. Stage them, or Cancel to discard them." : "Staged with your other changes in Organize."}
+            </span>
             <span className="organize-tray-actions">
               <Dialog.Close className="ghost">Cancel</Dialog.Close>
               <button

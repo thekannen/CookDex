@@ -531,6 +531,7 @@ export default function App() {
     return (
       <OrganizePage
         canApply={isOwnerRole(session?.role) || Boolean(policy?.allow_dangerous)}
+        onConfirm={setConfirmModal}
         onNotice={showNotice}
         onError={handleError}
       />
@@ -610,6 +611,7 @@ export default function App() {
     return (
       <DiscoverPage
         canImport={isOwnerRole(session?.role) || Boolean(policy?.allow_dangerous)}
+        onConfirm={setConfirmModal}
         onNotice={showNotice}
         onError={handleError}
       />

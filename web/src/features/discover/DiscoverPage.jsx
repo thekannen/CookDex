@@ -30,7 +30,7 @@ function orList(words) {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}`;
 }
 
-export default function DiscoverPage({ canImport, onNotice, onError }) {
+export default function DiscoverPage({ canImport, onConfirm, onNotice, onError }) {
   const queryClient = useQueryClient();
   const [amount, setAmount] = useState(25);
   const [onlyTags, setOnlyTags] = useState("");
@@ -41,7 +41,13 @@ export default function DiscoverPage({ canImport, onNotice, onError }) {
   // Groups someone opened or closed by hand; the rest open when a source in them is on.
   const [groupOpen, setGroupOpen] = useState(() => new Map());
 
-  const discover = useQuery({ queryKey: ["discover"], queryFn: () => api("/discover") });
+  // A run started elsewhere (or before leaving this page) is followed here
+  // until it ends, so the page doesn't stay on "Visiting sources…".
+  const discover = useQuery({
+    queryKey: ["discover"],
+    queryFn: () => api("/discover"),
+    refetchInterval: (query) => (query.state.data?.running ? 3000 : false),
+  });
   const data = discover.data;
   const sources = data?.sources || [];
   const groups = useMemo(() => groupSources(sources), [sources]);
@@ -331,7 +337,20 @@ export default function DiscoverPage({ canImport, onNotice, onError }) {
                           {source.imported ? `${source.imported} imported` : "Nothing imported yet"}
                           {source.last_imported_at ? ` · last ${formatDistanceToNow(new Date(source.last_imported_at), { addSuffix: true })}` : ""}
                         </span>
-                        <button type="button" className="ghost small" aria-label={`Remove ${source.label}`} onClick={() => remove.mutate(source.id)}>
+                        <button
+                          type="button"
+                          className="ghost small"
+                          aria-label={`Remove ${source.label}`}
+                          disabled={remove.isPending}
+                          onClick={() =>
+                            onConfirm({
+                              title: `Remove ${source.label}?`,
+                              message: "Discover stops visiting it. Recipes it already imported stay in Mealie.",
+                              confirmLabel: "Remove",
+                              action: () => remove.mutate(source.id),
+                            })
+                          }
+                        >
                           <Icon name="x" />
                         </button>
                       </li>

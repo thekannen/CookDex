@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 
@@ -11,7 +12,7 @@ import { useJobRunner } from "../tools/useJobRunner";
 import LoadError from "../../components/LoadError";
 import RunSheet from "../activity/RunSheet";
 import StopRunButton from "../activity/StopRunButton";
-import { collectItems, filterCollected, withoutKept } from "../run-results/model.mjs";
+import { collectItems, filterCollected, runWasPreview, withoutKept } from "../run-results/model.mjs";
 import { describeStep, stepHeading } from "./scanProgress.mjs";
 import MissingList from "./MissingList";
 
@@ -59,6 +60,23 @@ export default function LibraryPage({
   const [missingList, setMissingList] = useState(""); // a coverage dimension
   // Findings like "no category" open their job right here, not on another page.
   const jobs = useJobRunner({ tasks, isOwner, taskTitle, onConfirm, onNotice, onError });
+
+  // Coming back while a cleanup is still being applied keeps the findings
+  // locked, as Organize does, instead of offering them again mid-apply.
+  useEffect(() => {
+    let active = true;
+    api("/runs")
+      .then((payload) => {
+        const run = (payload?.items || []).find(
+          (r) => r.task_id === "clean-recipes" && !FINISHED.has(r.status) && !runWasPreview(r),
+        );
+        if (active && run) setApplyRunId((current) => current || run.run_id);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const applyRun = useRun(applyRunId);
   const applying = Boolean(applyRunId) && !FINISHED.has(applyRun.data?.status);
@@ -299,7 +317,35 @@ function FindingReview({ review, kept, canApply, onClose, onApplied, onError }) 
     () => withoutKept(filterCollected(collectItems(result.data?.results), review.groups), kept),
     [result.data, review.groups, kept]
   );
-  if (!run.data || !result.data) return null;
+  if (!run.data || !result.data) {
+    // Opened from a finding: say it's coming, or why it can't, never nothing.
+    const error = run.error || result.error;
+    return (
+      <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="sheet-overlay" />
+          <Dialog.Content className="review-sheet review-sheet-small" aria-describedby={undefined}>
+            <header className="review-sheet-head">
+              <Dialog.Title className="review-sheet-title">Review the changes</Dialog.Title>
+              <Dialog.Close className="ghost small" aria-label="Close"><Icon name="x" /></Dialog.Close>
+            </header>
+            <div className="review-sheet-body">
+              {error ? (
+                <LoadError
+                  what="this review. Its scan may have been cleared; scan again to see what's left"
+                  error={error}
+                  onRetry={() => (run.error ? run.refetch() : result.refetch())}
+                  retrying={run.isFetching || result.isFetching}
+                />
+              ) : (
+                <p className="muted" role="status">Loading the review…</p>
+              )}
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    );
+  }
   return (
     <ReviewSheet
       key={`${review.runId}-${(review.groups || []).join(",")}`}

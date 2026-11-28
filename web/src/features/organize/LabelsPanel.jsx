@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
-import { describeChange, isUnused, onShoppingList, unusedOffer } from "./model.mjs";
+import { bulkUnusedDeletes, describeChange, isUnused, onShoppingList, unusedOffer } from "./model.mjs";
 import StarterPacks, { SPARSE_BELOW } from "./StarterPacks";
 
 const DEFAULT_COLOR = "#959595";
@@ -24,11 +24,8 @@ export default function LabelsPanel({ staged, onStage, onUnstage }) {
   const visible = filter === "unused" ? offer.unused : items;
   const canClearUnused = offer.canClearAll;
 
-  function stageAllUnused() {
-    for (const item of items) {
-      if (isUnused(item) && !staged[item.id]) onStage({ op: "delete", kind: "labels", id: item.id, name: item.name, unused: true });
-    }
-  }
+  // Only offered on the Unused filter, so the rows shown are the unused ones.
+  const stageAllUnused = () => bulkUnusedDeletes(visible, staged, "labels").forEach(onStage);
   const created = Object.values(staged).filter((c) => c.kind === "labels" && c.op === "create");
   const targets = items.filter((item) => !["merge", "delete"].includes(staged[item.id]?.op));
 

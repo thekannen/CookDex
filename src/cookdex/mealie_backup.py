@@ -273,7 +273,10 @@ def _prune_into(summary: dict[str, Any], client: MealieApiClient, keep: int, *, 
     try:
         deleted, failed = prune_backups(client, keep, kind=kind, ledger=ledger)
     except Exception as exc:
-        print(f"[error] Couldn't prune old backups: {exc}", flush=True)
+        # Before a change the backup itself is what matters, so a failed trim is
+        # a warning there and an error only for a backup job of its own.
+        level = "warn" if kind == "pre-change" else "error"
+        print(f"[{level}] Couldn't prune old backups: {exc}", flush=True)
         summary["Pruned"] = 0
         summary["Prune Failed"] = str(exc)
         return False

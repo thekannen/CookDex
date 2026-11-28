@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
+import { KEPT_QUERY } from "../library/keptQuery.mjs";
 import SelectAllToggle from "../../components/SelectAllToggle";
 import { api } from "../../utils.jsx";
 import {
@@ -20,6 +21,7 @@ import {
   reviewTarget,
   runWasPreview,
   scopeToTask,
+  withoutKept,
 } from "./model.mjs";
 
 const FINISHED = new Set(["succeeded", "failed", "canceled"]);
@@ -38,7 +40,13 @@ export function useRunResult(run) {
 // recorded individual changes. Renders nothing for runs without items.
 export default function RunResultPanel({ run, taskTitle, canApply, onApplied, onError }) {
   const { data } = useRunResult(run);
-  const collected = useMemo(() => collectItems(data?.results), [data]);
+  // Recipes already left as is stay out of a review opened from anywhere.
+  const kept = useQuery({ ...KEPT_QUERY, enabled: Boolean(data) });
+  const keptMap = useMemo(
+    () => Object.fromEntries((kept.data?.items || []).map((item) => [item.slug, item.updated_at || ""])),
+    [kept.data],
+  );
+  const collected = useMemo(() => withoutKept(collectItems(data?.results), keptMap), [data, keptMap]);
   const [open, setOpen] = useState(false);
 
   if (!run || !data || !hasItems(collected)) return null;
@@ -124,10 +132,12 @@ export function ReviewSheet({ open, onOpenChange, run, taskTitle, collected, rev
         body: { items: items.map(({ slug, name, kind, updated_at }) => ({ slug, name, kind, updated_at: updated_at || "" })) },
       }),
     onSuccess: (_, items) => {
+      // The whole recipe is left alone, so every row for it goes.
       const slugs = new Set(items.map((item) => item.slug));
       setLeft((prev) => new Set([...prev, ...slugs]));
       setSelected((prev) => new Set([...prev].filter((key) => !slugs.has(key.slice(key.indexOf(":") + 1)))));
       queryClient.invalidateQueries({ queryKey: ["library"] });
+      queryClient.invalidateQueries({ queryKey: ["library-kept"] });
     },
     onError: (exc) => onError?.(exc),
   });

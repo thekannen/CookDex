@@ -18,9 +18,14 @@ def test_a_kept_recipe_stays_kept_until_it_changes():
     assert not kept_recipes.is_kept({"slug": "toast"}, kept)
 
 
-def test_load_reads_the_job_environment():
+def test_load_reads_the_job_environment(tmp_path):
     env = {kept_recipes.ENV_KEY: json.dumps({"a": "x"})}
     assert kept_recipes.load(env) == {"a": "x"}
+    # The web UI passes a file, since a long list overflows an env variable.
+    path = tmp_path / "kept.json"
+    path.write_text(json.dumps({f"recipe-{n}": "2026-11-20T10:00:00" for n in range(5000)}), encoding="utf-8")
+    assert len(kept_recipes.load({kept_recipes.PATH_ENV_KEY: str(path)})) == 5000
+    assert kept_recipes.load({kept_recipes.PATH_ENV_KEY: str(tmp_path / "gone.json")}) == {}
     assert kept_recipes.load({kept_recipes.ENV_KEY: "not json"}) == {}
     assert kept_recipes.load({}) == {}
 
@@ -108,3 +113,30 @@ def test_jobs_get_the_kept_list(tmp_path):
     state.initialize([])
     kept.keep(state, [{"slug": "a", "name": "A", "kind": "junk", "updated_at": "t1"}], "admin")
     assert kept.job_env(state) == {"a": "t1"}
+
+
+def test_a_reviewed_rename_skips_a_recipe_left_as_is_since(tmp_path, monkeypatch):
+    from cookdex.recipe_name_normalizer import RecipeNameNormalizer
+
+    client = _Recipes([{"slug": "plum-jam-recipe", "name": "plum jam recipe", "updatedAt": "t1"}])
+    renamed = []
+    client.patch_recipe = lambda slug, payload: renamed.append(slug) or {}
+    monkeypatch.setattr("cookdex.recipe_name_normalizer.load_apply_plan",
+                        lambda kind: {"rename": {"plum-jam-recipe": {"from": "plum jam recipe", "to": "Plum Jam"}}})
+    monkeypatch.setenv(kept_recipes.ENV_KEY, json.dumps({"plum-jam-recipe": "t1"}))
+    RecipeNameNormalizer(client, dry_run=False, apply=True, report_file=tmp_path / "n.json").run()
+    assert renamed == []
+
+
+def test_duplicates_leave_a_kept_recipe_alone(tmp_path, monkeypatch):
+    from cookdex.deleted_recipes import RecipeArchive
+    from cookdex.recipe_deduplicator import RecipeDeduplicator
+    from tests.test_deleted_recipes import _dupe_mealie
+
+    mealie = _dupe_mealie()
+    slugs = sorted(mealie.recipes)
+    monkeypatch.setenv(kept_recipes.ENV_KEY, json.dumps({slug: "" for slug in slugs}))
+    archive = RecipeArchive(tmp_path / "copies", mealie)
+    report = RecipeDeduplicator(mealie, dry_run=False, apply=True, report_file=tmp_path / "d.json", archive=archive).run()
+    assert sorted(mealie.recipes) == slugs
+    assert report["summary"]["deleted"] == 0

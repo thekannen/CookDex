@@ -157,3 +157,21 @@ def test_daily_and_weekly_intervals_become_calendar_triggers(monkeypatch):
     assert store.to_calendar({"type": "interval", "seconds": 6 * 3600, "start_at": "2030-01-06T13:00:00Z"}, "UTC") is None
     kind, data = store.schedule_definition(trigger)
     assert kind == "calendar" and data["run_if_missed"] is True
+
+
+def test_an_automation_with_discover_waits_for_the_terms(tmp_path: Path, monkeypatch):
+    app, _ = _make_app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        _login(client)
+        body = {
+            "name": "Find recipes",
+            "trigger": {"type": "manual"},
+            "mode": "preview",
+            "steps": [{"task_id": "recipe-dredger", "options": {}}],
+        }
+        mine = _by_name(client.post(f"{API}/automations", json=body, headers=_CSRF).json(), "Find recipes")
+        refused = client.post(f"{API}/automations/{mine['id']}/run", json={"preview": True}, headers=_CSRF)
+        assert refused.status_code == 409 and "responsible-use" in refused.json()["detail"]
+        client.post(f"{API}/discover/responsible-use", headers=_CSRF)
+        started = client.post(f"{API}/automations/{mine['id']}/run", json={"preview": True}, headers=_CSRF)
+        assert started.status_code == 202, started.text

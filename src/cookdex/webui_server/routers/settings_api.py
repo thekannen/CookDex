@@ -164,7 +164,8 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
     }
     try:
         # URL validated by _openai_base_url above (scheme + metadata block).
-        response = requests.post(endpoint, headers=headers, json=body, timeout=15)  # nosec B113
+        # Redirects aren't followed: only the address checked above is contacted.
+        response = requests.post(endpoint, headers=headers, json=body, timeout=15, allow_redirects=False)  # nosec B113
         response.raise_for_status()
         if base_url != OPENAI_DEFAULT_BASE_URL:
             return True, f"{urlsplit(base_url).netloc} answered with model {body['model']}."
@@ -417,7 +418,7 @@ def _list_openai_models(api_key: str, base_url: str = "") -> list[str]:
     headers = {"Authorization": f"Bearer {api_key}"}
     try:
         # URL validated by _openai_base_url above (scheme + metadata block).
-        response = requests.get(f"{base_url}/models", headers=headers, timeout=12)  # nosec B113
+        response = requests.get(f"{base_url}/models", headers=headers, timeout=12, allow_redirects=False)  # nosec B113
         response.raise_for_status()
         data = response.json()
         available = {str(m.get("id", "")) for m in (data.get("data") or []) if isinstance(m, dict)}
@@ -804,7 +805,7 @@ def _validate_dredger_site_url(url: str) -> dict[str, Any]:
     from ...recipe_dredger.crawler import SitemapCrawler
     from ...recipe_dredger.rate_limiter import get_crawl_session
 
-    with get_crawl_session() as session:
+    with get_crawl_session(retry=False) as session:
         try:
             resp = request_with_url_validation(session, "HEAD", validated_url, timeout=10)
             if resp.status_code >= 400:

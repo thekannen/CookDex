@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from . import kept_recipes
-from .api_client import MealieApiClient, RecipeDeleteRefused
+from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
 from .deleted_recipes import CopyError, RecipeArchive
 from .mealie_placeholders import without_placeholders
@@ -775,7 +775,9 @@ class RecipeJunkFilter:
                     refused += 1
                     print(f"[skip] {action.slug}: {exc}", flush=True)
                 except Exception as exc:
-                    self.archive.forget(copy["id"])
+                    # Uncertain whether it's gone: keep the copy rather than risk losing it.
+                    if not isinstance(exc, RecipeDeleteUncertain):
+                        self.archive.forget(copy["id"])
                     entry["status"] = "error"
                     entry["error"] = str(exc)
                     failed += 1

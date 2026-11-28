@@ -855,3 +855,7 @@ def test_single_recipe_object_answer_is_classified_without_fallbacks(monkeypatch
     entry = categorizer.extract_entry_for_slug(parsed, "frijoles-charros")
     assert entry["categories"] == ["Soup"] and entry["tools"] == ["Dutch Oven"]
     assert len(answers) == 1
+
+
+def test_parse_json_response_leaves_other_lone_objects_alone():
+    assert parse_json_response('{"error": "rate limited"}') == {"error": "rate limited"}

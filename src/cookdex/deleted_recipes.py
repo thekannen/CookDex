@@ -482,3 +482,4 @@ class RecipeArchive:
                 line["note"] = str(linked["name"])
             out.append(line)
         return out
+

@@ -11,8 +11,12 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..api_client import _short_text
+
 _LINE = re.compile(r"^\[(error|warn|warning)\]\s*(.*)$")
 _MAX_LOG_BYTES = 50 * 1024 * 1024
+# Stored on the run and shown in lists; the log has the rest.
+_MAX_TEXT = 300
 
 
 def _plural(count: int, one: str, many: str) -> str:
@@ -61,4 +65,8 @@ def grade_run(log_path: Path, results: list[dict[str, Any]] | None) -> dict[str,
         parts.append(f"{_plural(item_problems, 'change was', 'changes were')} skipped or didn't go through.")
     if log_warnings:
         parts.append(f"{_plural(len(log_warnings), 'warning', 'warnings')} in the log. First: {log_warnings[0]}")
-    return {"errors": len(errors), "error_text": error_text, "warning_text": " ".join(parts)}
+    return {
+        "errors": len(errors),
+        "error_text": _short_text(error_text, _MAX_TEXT),
+        "warning_text": _short_text(" ".join(parts), _MAX_TEXT),
+    }

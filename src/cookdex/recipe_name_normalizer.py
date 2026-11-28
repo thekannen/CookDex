@@ -525,9 +525,13 @@ class RecipeNameNormalizer:
         if plan is not None:
             approved = plan.get("rename") or {}
             current = {str(r.get("slug") or ""): str(r.get("name") or "").strip() for r in recipes}
+            by_slug = {str(r.get("slug") or ""): r for r in recipes}
             planned: list[NameAction] = []
             for slug, change in approved.items():
                 if not isinstance(change, dict):
+                    continue
+                # Left as is since the preview: someone chose to keep this name.
+                if slug in by_slug and kept_recipes.is_kept(by_slug[slug], kept):
                     continue
                 old_name = str(change.get("from") or "").strip()
                 new_name = str(change.get("to") or "").strip()

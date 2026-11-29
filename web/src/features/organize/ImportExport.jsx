@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
 import { bundleFiles, exportFileName, summaryLines } from "./io.mjs";
@@ -84,67 +84,59 @@ function ImportPreview({ plan, backend, onStage, onClose }) {
   const changes = plan.changes || [];
   const lines = summaryLines(plan.summary);
   return (
-    <Dialog.Root open onOpenChange={(value) => { if (!value) onClose(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="sheet-overlay" />
-        <Dialog.Content className="review-sheet" aria-describedby="import-desc">
-          <header className="review-sheet-head">
-            <div>
-              <Dialog.Title className="review-sheet-title">
-                {changes.length ? `Stage ${changes.length} change${changes.length === 1 ? "" : "s"} from this file?` : "Nothing to import"}
-              </Dialog.Title>
-              <Dialog.Description id="import-desc" className="muted">
-                {changes.length
-                  ? `Adds what's missing in ${backend} and fills gaps. Nothing is deleted, and nothing changes until you apply.`
-                  : plan.empty
-                    ? "Couldn't find anything to import in the files you picked."
-                    : `Everything in this file is already in ${backend}.`}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close className="ghost small" aria-label="Close"><Icon name="x" /></Dialog.Close>
-          </header>
-          <div className="review-sheet-body">
-            {lines.length ? (
-              <ul className="import-summary">
-                {lines.map((line) => <li key={line}>{line}</li>)}
-              </ul>
-            ) : null}
-            {[...(plan.notes || []), ...(plan.skipped_sections || []).map((s) => `${s}: ${backend} doesn't support this, so it was left out`)].map(
-              (note) => <p key={note} className="muted tiny"><Icon name="info" /> {note}</p>
-            )}
-            {groupChanges(changes).map(([title, group]) => (
-              <section key={title} className="review-group">
-                <h4>{title} <span className="review-count">{group.length}</span></h4>
-                <ul className="review-list">
-                  {group.map((change) => (
-                    <li key={`${change.kind}-${change.id}`} className="review-row">
-                      <Icon name={change.op === "create" ? "plus" : "pencil"} />
-                      <span className="review-row-main"><strong>{describeChange(change)}</strong></span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
+    <Sheet
+      onOpenChange={(value) => { if (!value) onClose(); }}
+      title={changes.length ? `Stage ${changes.length} change${changes.length === 1 ? "" : "s"} from this file?` : "Nothing to import"}
+      description={
+        <>
+          {changes.length
+            ? `Adds what's missing in ${backend} and fills gaps. Nothing is deleted, and nothing changes until you apply.`
+            : plan.empty
+              ? "Couldn't find anything to import in the files you picked."
+              : `Everything in this file is already in ${backend}.`}
+        </>
+      }
+      footer={
+        <>
+          <span className="muted tiny">You'll review everything again before it's applied.</span>
+          {changes.length ? (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                for (const change of changes) onStage(change);
+                onClose();
+              }}
+            >
+              Stage {changes.length} change{changes.length === 1 ? "" : "s"}
+            </button>
+          ) : (
+            <Sheet.Close className="primary">Done</Sheet.Close>
+          )}
+        </>
+      }
+    >
+      {lines.length ? (
+        <ul className="import-summary">
+          {lines.map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      ) : null}
+      {[...(plan.notes || []), ...(plan.skipped_sections || []).map((s) => `${s}: ${backend} doesn't support this, so it was left out`)].map(
+        (note) => <p key={note} className="muted tiny"><Icon name="info" /> {note}</p>
+      )}
+      {groupChanges(changes).map(([title, group]) => (
+        <section key={title} className="review-group">
+          <h4>{title} <span className="review-count">{group.length}</span></h4>
+          <ul className="review-list">
+            {group.map((change) => (
+              <li key={`${change.kind}-${change.id}`} className="review-row">
+                <Icon name={change.op === "create" ? "plus" : "pencil"} />
+                <span className="review-row-main"><strong>{describeChange(change)}</strong></span>
+              </li>
             ))}
-          </div>
-          <footer className="review-sheet-foot">
-            <span className="muted tiny">You'll review everything again before it's applied.</span>
-            {changes.length ? (
-              <button
-                type="button"
-                className="primary"
-                onClick={() => {
-                  for (const change of changes) onStage(change);
-                  onClose();
-                }}
-              >
-                Stage {changes.length} change{changes.length === 1 ? "" : "s"}
-              </button>
-            ) : (
-              <Dialog.Close className="primary">Done</Dialog.Close>
-            )}
-          </footer>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          </ul>
+        </section>
+      ))}
+    </Sheet>
   );
 }

@@ -1,36 +1,30 @@
 import React, { useEffect, useMemo, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import StopRunButton from "../activity/StopRunButton";
-import { api } from "../../utils.jsx";
+import { useActiveRunOnMount } from "../activity/useActiveRun";
+import { api, scrollBehavior } from "../../utils.jsx";
+import { useOrganizeList } from "./useOrganizeList";
+import { FilterChips, StagedRow, TableHead } from "./OrganizeTable";
 import { useProvider } from "../provider/useProvider";
 import CookbooksPanel from "./CookbooksPanel";
 import ImportExport from "./ImportExport";
 import IngredientsPanel from "./IngredientsPanel";
 import LabelsPanel from "./LabelsPanel";
 import StarterPacks, { SPARSE_BELOW } from "./StarterPacks";
-import { applyBackupFirst, applyOutcome, dependencyProblem, describeChange, groupChanges, isUnused, needsBackup, stagedSummary } from "./model.mjs";
+import { applyBackupFirst, applyOutcome, bulkSuggestedMerges, bulkUnusedDeletes, dependencyProblem, describeChange, groupChanges, isUnused, needsBackup, stagedSummary } from "./model.mjs";
 
 const FINISHED = new Set(["succeeded", "failed", "canceled"]);
 
 const INGREDIENT_KINDS = new Set(["foods", "units", "labels"]);
 
-function useOrganizers(kind) {
-  return useQuery({
-    queryKey: ["organize", kind],
-    queryFn: () => api(`/organize/${kind}`, { timeout: 60000 }),
-    enabled: Boolean(kind),
-    staleTime: 30000,
-  });
-}
-
 // Tags, categories, tools, cookbooks, labels, foods and units, edited in Mealie itself. Changes are staged
 // here and applied together as one run, with a backup first when anything
 // could be lost.
-export default function OrganizePage({ canApply, onNotice, onError }) {
+export default function OrganizePage({ canApply, onConfirm, onNotice, onError }) {
   const queryClient = useQueryClient();
   const provider = useProvider();
   const KINDS = provider.term_kinds.map((id) => ({
@@ -61,7 +55,7 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
   const isLabels = kind === "labels";
   const isIngredients = kind === "foods" || kind === "units";
   const isPanel = isCookbooks || isLabels || isIngredients;
-  const list = useOrganizers(isPanel ? null : kind);
+  const list = useOrganizeList(isPanel ? null : kind);
   const items = list.data?.items || [];
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const changes = Object.values(staged);
@@ -91,21 +85,13 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
 
   // Coming back to the page (or reloading it) while changes are still being
   // applied shows that, instead of the old list with nothing happening.
-  useEffect(() => {
-    let active = true;
-    api("/runs")
-      .then((payload) => {
-        const run = (payload?.items || []).find((r) => r.task_id === "organize-apply" && !FINISHED.has(r.status));
-        if (active && run) {
-          setApplyBackup(run.options?.backup_first !== false);
-          setApplyRunId((current) => current || run.run_id);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
+  useActiveRunOnMount(
+    (run) => run.task_id === "organize-apply",
+    (run) => {
+      setApplyBackup(run.options?.backup_first !== false);
+      setApplyRunId((current) => current || run.run_id);
+    },
+  );
 
   useEffect(() => {
     if (!applyRunId || !FINISHED.has(applyRun.data?.status)) return;
@@ -180,18 +166,9 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
     />
   );
 
-  function stageAllSuggestions() {
-    for (const item of items) {
-      if (item.merge_into && !staged[item.id]) {
-        stage({ op: "merge", kind, id: item.id, name: item.name, target_id: item.merge_into.id, target_name: item.merge_into.name });
-      }
-    }
-  }
-  function stageAllUnused() {
-    for (const item of items) {
-      if (isUnused(item) && !staged[item.id]) stage({ op: "delete", kind, id: item.id, name: item.name, unused: true });
-    }
-  }
+  // Bulk actions act on the rows shown, never on ones the search hides.
+  const stageAllSuggestions = () => bulkSuggestedMerges(visible, staged, kind).forEach(stage);
+  const stageAllUnused = () => bulkUnusedDeletes(visible, staged, kind).forEach(stage);
 
   return (
     <section className="organize">
@@ -232,7 +209,7 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
                     onClick={(e) => {
                       setKind(option.id);
                       setFilter("all");
-                      e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "smooth" });
+                      e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: scrollBehavior() });
                     }}
                   >
                     {option.label}
@@ -249,7 +226,7 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
       ) : isLabels ? (
         <LabelsPanel staged={staged} onStage={stage} onUnstage={unstage} />
       ) : isIngredients ? (
-        <IngredientsPanel key={kind} kind={kind} withLabels={kind === "foods" && provider.has("labels")} staged={staged} onStage={stage} onUnstage={unstage} canApply={canApply} onNotice={onNotice} onError={onError} />
+        <IngredientsPanel key={kind} kind={kind} withLabels={kind === "foods" && provider.has("labels")} staged={staged} onStage={stage} onUnstage={unstage} canApply={canApply} onConfirm={onConfirm} onNotice={onNotice} onError={onError} />
       ) : (
         <>
       {sparse ? starterPacks(true) : null}
@@ -262,23 +239,15 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <div className="chip-row" role="group" aria-label="Show">
-          {[
+        <FilterChips
+          options={[
             { id: "all", label: "All" },
             { id: "suggested", label: `Suggested merges${list.data ? ` (${list.data.suggested_merges})` : ""}` },
             { id: "unused", label: `Unused${list.data ? ` (${list.data.unused})` : ""}` },
-          ].map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={`chip-btn${filter === option.id ? " active" : ""}`}
-              aria-pressed={filter === option.id}
-              onClick={() => setFilter(option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+          ]}
+          value={filter}
+          onChange={setFilter}
+        />
         {filter === "suggested" && list.data?.suggested_merges ? (
           <button type="button" className="ghost small" onClick={stageAllSuggestions}>Merge all suggested</button>
         ) : null}
@@ -305,23 +274,11 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
         </p>
       ) : (
         <div className="organize-table" role="table" aria-label={kindMeta.label}>
-          <div className="organize-row organize-row-head" role="row">
-            <span role="columnheader">Name</span>
-            <span role="columnheader" className="num">Recipes</span>
-            <span role="columnheader">Suggestion</span>
-            <span role="columnheader" className="sr-only">Actions</span>
-          </div>
+          <TableHead name="Name" count="Recipes" />
           {created.map((change) => (
-            <div key={change.id} className="organize-row is-staged" role="row">
-              <span role="cell" className="organize-name">
-                <strong>{change.to.name}</strong> <span className="staged-note">New</span>
-              </span>
-              <span role="cell" className="num">0</span>
-              <span role="cell" />
-              <span role="cell" className="organize-actions">
-                <button type="button" className="ghost small" onClick={() => unstage(change.id)}>Undo</button>
-              </span>
-            </div>
+            <StagedRow key={change.id} count={0} onUndo={() => unstage(change.id)}>
+              <strong>{change.to.name}</strong> <span className="staged-note">New</span>
+            </StagedRow>
           ))}
           {visible.map((item) => (
             <OrganizeRow
@@ -340,7 +297,7 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
       )}
 
       {changes.length > 0 || applying ? (
-        <div className="organize-tray" role="region" aria-label="Staged changes">
+        <div className="organize-tray" role="region" aria-label="Staged changes" aria-live="polite">
           <span>
             {applyQueued ? (
               <>
@@ -376,75 +333,70 @@ export default function OrganizePage({ canApply, onNotice, onError }) {
         </div>
       ) : null}
 
-      <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="sheet-overlay" />
-          <Dialog.Content className="review-sheet" aria-describedby="organize-review-desc">
-            <header className="review-sheet-head">
-              <div>
-                <Dialog.Title className="review-sheet-title">Apply {changes.length} change{changes.length === 1 ? "" : "s"} to Mealie?</Dialog.Title>
-                <Dialog.Description id="organize-review-desc" className="muted">
-                  {changes.some((c) => c.op === "merge" && ["tags", "categories", "tools"].includes(c.kind)) ? "Merges move recipes to the kept name and update cookbook filters. " : ""}
-                  {changes.some((c) => c.op === "merge" && (c.kind === "foods" || c.kind === "units")) ? "Food and unit merges repoint every ingredient and keep the old name as an alias. " : ""}
-                  {changes.some((c) => c.op === "merge" && c.kind === "labels") ? "Label merges move foods to the kept label. " : ""}
-                  {!backupNeeded
-                    ? "These only add new entries or remove ones nothing uses, so no backup is needed."
-                    : backupFirst
-                      ? `A ${provider.vocabulary.backend} backup is made first, which can take 15 minutes or more on a large library.`
-                      : `No backup first: these changes can't be undone from CookDex.`}
-                </Dialog.Description>
-              </div>
-              <Dialog.Close className="ghost small" aria-label="Close"><Icon name="x" /></Dialog.Close>
-            </header>
-            <div className="review-sheet-body">
-              {groupChanges(changes).map(([title, group]) => (
-                <section key={title} className="review-group">
-                  <h4>{title} <span className="review-count">{group.length}</span></h4>
-                  <ul className="review-list">
-                    {group.map((change) => (
-                      <li key={change.id} className="review-row">
-                        <Icon name={change.op === "delete" ? "trash" : change.op === "merge" ? "layers" : change.op === "create" ? "plus" : "pencil"} />
-                        <span className="review-row-main">
-                          <strong>{describeChange(change)}</strong>
-                          {change.op !== "rename" && byId.get(change.id)?.count ? (
-                            <span className="muted tiny">
-                              {change.op === "merge"
-                                ? `${byId.get(change.id).count} recipes move to "${change.target_name}"`
-                                : `Removed from ${byId.get(change.id).count} recipes`}
-                            </span>
-                          ) : null}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
-            <footer className="review-sheet-foot">
-              {canApply && backupNeeded && !planProblem ? (
-                <label className="checkbox-field review-backup">
-                  <input type="checkbox" checked={wantBackup} onChange={(e) => setWantBackup(e.target.checked)} />
-                  <span className="muted tiny">
-                    {wantBackup
-                      ? `Back up ${provider.vocabulary.backend} first (recommended).`
-                      : `No backup first. Use this only if you have a recent backup.`}
-                    {lastBackupAt && !Number.isNaN(lastBackupAt.getTime())
-                      ? ` Last backup CookDex made: ${formatDistanceToNow(lastBackupAt, { addSuffix: true })}.`
-                      : ""}
-                  </span>
-                </label>
-              ) : (
+      <Sheet
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        title={`Apply ${changes.length} change${changes.length === 1 ? "" : "s"} to Mealie?`}
+        description={
+          <>
+            {changes.some((c) => c.op === "merge" && ["tags", "categories", "tools"].includes(c.kind)) ? "Merges move recipes to the kept name and update cookbook filters. " : ""}
+            {changes.some((c) => c.op === "merge" && (c.kind === "foods" || c.kind === "units")) ? "Food and unit merges repoint every ingredient and keep the old name as an alias. " : ""}
+            {changes.some((c) => c.op === "merge" && c.kind === "labels") ? "Label merges move foods to the kept label. " : ""}
+            {!backupNeeded
+              ? "These only add new entries or remove ones nothing uses, so no backup is needed."
+              : backupFirst
+                ? `A ${provider.vocabulary.backend} backup is made first, which can take 15 minutes or more on a large library.`
+                : `No backup first: these changes can't be undone from CookDex.`}
+          </>
+        }
+        footer={
+          <>
+            {canApply && backupNeeded && !planProblem ? (
+              <label className="checkbox-field review-backup">
+                <input type="checkbox" checked={wantBackup} onChange={(e) => setWantBackup(e.target.checked)} />
                 <span className="muted tiny">
-                  {planProblem || (canApply ? "Nothing changes until you apply." : "An owner has to approve changes to Mealie's organizers.")}
+                  {wantBackup
+                    ? `Back up ${provider.vocabulary.backend} first (recommended).`
+                    : `No backup first. Use this only if you have a recent backup.`}
+                  {lastBackupAt && !Number.isNaN(lastBackupAt.getTime())
+                    ? ` Last backup CookDex made: ${formatDistanceToNow(lastBackupAt, { addSuffix: true })}.`
+                    : ""}
                 </span>
-              )}
-              <button type="button" className="primary" disabled={!canApply || apply.isPending || Boolean(planProblem)} onClick={() => apply.mutate()}>
-                {apply.isPending ? "Starting…" : `Apply ${changes.length} change${changes.length === 1 ? "" : "s"}`}
-              </button>
-            </footer>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+              </label>
+            ) : (
+              <span className="muted tiny">
+                {planProblem || (canApply ? "Nothing changes until you apply." : "An owner has to approve changes to Mealie's organizers.")}
+              </span>
+            )}
+            <button type="button" className="primary" disabled={!canApply || apply.isPending || Boolean(planProblem)} onClick={() => apply.mutate()}>
+              {apply.isPending ? "Starting…" : `Apply ${changes.length} change${changes.length === 1 ? "" : "s"}`}
+            </button>
+          </>
+        }
+      >
+        {groupChanges(changes).map(([title, group]) => (
+          <section key={title} className="review-group">
+            <h4>{title} <span className="review-count">{group.length}</span></h4>
+            <ul className="review-list">
+              {group.map((change) => (
+                <li key={change.id} className="review-row">
+                  <Icon name={change.op === "delete" ? "trash" : change.op === "merge" ? "layers" : change.op === "create" ? "plus" : "pencil"} />
+                  <span className="review-row-main">
+                    <strong>{describeChange(change)}</strong>
+                    {change.op !== "rename" && byId.get(change.id)?.count ? (
+                      <span className="muted tiny">
+                        {change.op === "merge"
+                          ? `${byId.get(change.id).count} recipes move to "${change.target_name}"`
+                          : `Removed from ${byId.get(change.id).count} recipes`}
+                      </span>
+                    ) : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </Sheet>
     </section>
   );
 }
@@ -456,17 +408,10 @@ function OrganizeRow({ item, kind, change, targets, onStage, onUnstage }) {
 
   if (change) {
     return (
-      <div className={`organize-row is-staged staged-${change.op}`} role="row">
-        <span role="cell" className="organize-name">
-          <span className="old">{item.name}</span>
-          <span className="staged-note">{describeChange(change, { short: true })}</span>
-        </span>
-        <span role="cell" className="num">{item.count}</span>
-        <span role="cell" />
-        <span role="cell" className="organize-actions">
-          <button type="button" className="ghost small" onClick={onUnstage}>Undo</button>
-        </span>
-      </div>
+      <StagedRow op={change.op} count={item.count} onUndo={onUnstage}>
+        <span className="old">{item.name}</span>
+        <span className="staged-note">{describeChange(change, { short: true })}</span>
+      </StagedRow>
     );
   }
 

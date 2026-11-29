@@ -202,7 +202,8 @@ export function groupJobs(tasks) {
   const order = Object.keys(JOBS);
   const byGoal = new Map(GOALS.map((goal) => [goal.id, []]));
   for (const task of tasks || []) {
-    if (HIDDEN_JOBS.has(task.task_id)) continue;
+    // The server hides jobs only other features start (automations, restores).
+    if (task.hidden || HIDDEN_JOBS.has(task.task_id)) continue;
     const info = jobInfo(task);
     (byGoal.get(info.goal) || byGoal.get("advanced")).push({ task, info });
   }

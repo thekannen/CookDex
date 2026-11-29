@@ -2,7 +2,16 @@
 // junk filter or the duplicate finder deleted. Pure functions, so they can be
 // tested without a browser.
 
+import { format, isValid } from "date-fns";
+
 const DAY_MS = 86_400_000;
+
+/** "Deleted Nov 3, 2026 4:05 PM", or "" when the date is missing or unreadable. */
+export function deletedAtText(item) {
+  if (!item?.deleted_at) return "";
+  const date = new Date(item.deleted_at);
+  return isValid(date) ? `Deleted ${format(date, "PP p")}` : "";
+}
 
 export function formatBytes(bytes) {
   const value = Number(bytes) || 0;

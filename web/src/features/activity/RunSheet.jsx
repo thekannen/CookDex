@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
-import { api } from "../../utils.jsx";
+import { api, copyText, scrollBehavior } from "../../utils.jsx";
 import RunResultPanel from "../run-results/RunResultPanel";
 import StopRunButton from "./StopRunButton";
 import StructuredLog from "./StructuredLog";
@@ -16,7 +16,16 @@ const LIVE = new Set(["queued", "running"]);
 
 // Everything about one run, readable first: what happened in a sentence, the
 // numbers that matter, what went wrong. The raw log is one click away.
-export default function RunSheet({ runId, open, onOpenChange, taskTitle, canApply, onApplyForReal, onError }) {
+export default function RunSheet({ runId: givenRunId, open, onOpenChange, taskTitle, canApply, onApplyForReal, onError }) {
+  // Applying a review from here starts a new run; the sheet follows it, so the
+  // preview (and its "Review changes") isn't left one click from a second run.
+  // Remembered with the run it came from, so opening another run drops it.
+  const [applied, setApplied] = useState(null); // { from, id }
+  const runId = applied?.from === givenRunId ? applied.id : givenRunId;
+  function handleOpenChange(next) {
+    if (!next) setApplied(null);
+    onOpenChange(next);
+  }
   const runQuery = useQuery({
     queryKey: ["run", runId],
     queryFn: () => api(`/runs/${runId}`),
@@ -48,7 +57,7 @@ export default function RunSheet({ runId, open, onOpenChange, taskTitle, canAppl
 
   function showLog() {
     setLogOpen(true);
-    window.requestAnimationFrame(() => logRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    window.requestAnimationFrame(() => logRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "start" }));
   }
 
   const story = useMemo(() => (run && finished ? runStory(run, resultQuery.data?.results) : null), [run, finished, resultQuery.data]);
@@ -67,154 +76,155 @@ export default function RunSheet({ runId, open, onOpenChange, taskTitle, canAppl
     !(REVIEWABLE_TASKS.has(run.task_id) && hasReview) && run.task_id !== "workflow" && story.sections.some((s) => !isQuiet(s.headline));
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="sheet-overlay" />
-        <Dialog.Content className="review-sheet run-sheet" aria-describedby="run-sheet-kind">
-          <header className="review-sheet-head">
-            <div>
-              <Dialog.Title className="review-sheet-title">{title}</Dialog.Title>
-              <p id="run-sheet-kind" className="muted">
-                {run ? runKind(run) : "Loading…"}
-                {run?.created_at ? ` · ${format(new Date(run.created_at), "EEE, MMM d 'at' p")}` : ""}
-                {run?.started_at ? ` · took ${duration(run)}` : ""}
-              </p>
-            </div>
-            <div className="run-sheet-head-side">
-              {run ? (
-                <button type="button" className="ghost small" onClick={showLog}>
-                  <Icon name="list" /> Technical output
-                </button>
-              ) : null}
-              {run ? <span className={`status-pill ${status.tone}`} title={status.label}>{status.short || status.label}</span> : null}
-              <Dialog.Close className="ghost icon-btn" aria-label="Close">
-                <Icon name="x" />
-              </Dialog.Close>
-            </div>
-          </header>
-
-          <div className="review-sheet-body">
-            {run && !finished ? (
-              <section className="run-live" aria-live="polite">
-                <p className="run-headline">
-                  {run.status === "queued" ? (
-                    <>
-                      <Icon name="clock" /> {run.waiting?.message || "Waiting to start"}…
-                    </>
-                  ) : (
-                    <>
-                      <Icon name="loader" className="spin" /> {progress?.label || "Working…"}
-                    </>
-                  )}
-                </p>
-                {progress?.percent != null ? (
-                  <>
-                    <span className="scan-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
-                      <span style={{ width: `${progress.percent}%` }} />
-                    </span>
-                    <p className="muted tiny">{progress.detail}</p>
-                  </>
-                ) : null}
-                <div className="run-live-foot">
-                  <p className="muted tiny">You can close this; the job keeps going and shows up in Activity.</p>
-                  <StopRunButton runIds={[run.run_id]} queued={run.status === "queued"} what={run.status === "queued" ? "this job before it starts" : "this job"} onError={onError} />
-                </div>
-              </section>
-            ) : null}
-
-            {isWorkflow && plannedSteps.length ? (
-              <ol className="run-steps">
-                {plannedSteps.map((step, index) => {
-                  const seen = workflowSteps?.steps.find((item) => item.index === index + 1);
-                  const state = seen?.status || (finished ? "skipped" : "waiting");
-                  return (
-                    <li key={index} className={`is-${state}`}>
-                      <Icon
-                        name={state === "done" ? "check-circle" : state === "failed" ? "x-circle" : state === "running" ? "loader" : "clock"}
-                        className={state === "running" ? "spin" : ""}
-                      />
-                      <span>{stepTitle(step, taskTitle)}</span>
-                      <span className="muted tiny">
-                        {{ done: "done", failed: "didn't finish", running: "running", waiting: "waiting", skipped: "didn't run" }[state]}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : null}
-
-            {story ? (
+    <Sheet
+      open={open}
+      onOpenChange={handleOpenChange}
+      className="run-sheet"
+      title={title}
+      description={
+        <>
+          {run ? runKind(run) : "Loading…"}
+          {run?.created_at ? ` · ${format(new Date(run.created_at), "EEE, MMM d 'at' p")}` : ""}
+          {run?.started_at ? ` · took ${duration(run)}` : ""}
+        </>
+      }
+      closeButton="icon"
+      headSide={
+        run ? (
+          <>
+            <button type="button" className="ghost small" onClick={showLog}>
+              <Icon name="list" /> Technical output
+            </button>
+            <span className={`status-pill ${status.tone}`} title={status.label}>{status.short || status.label}</span>
+          </>
+        ) : null
+      }
+      footer={
+        offerApply ? (
+          <>
+            <span className="muted tiny">Happy with the preview? Apply it to make these changes in Mealie.</span>
+            <button type="button" className="primary" onClick={() => onApplyForReal(run)}>
+              <Icon name="check-circle" /> Apply these changes
+            </button>
+          </>
+        ) : null
+      }
+    >
+      {run && !finished ? (
+        <section className="run-live" aria-live="polite">
+          <p className="run-headline">
+            {run.status === "queued" ? (
               <>
-                <p className={`run-headline ${run.status === "failed" ? "danger-text" : ""}`}>{story.headline}</p>
-                {run.status === "failed" && run.error ? <p className="run-error">{run.error}</p> : null}
-                {run.status === "succeeded" && run.warning ? (
-                  <p className="run-warning"><Icon name="alertTriangle" /> {run.warning}</p>
-                ) : null}
-                {story.sections.map((section, index) => (
-                  <section key={index} className="run-section">
-                    {story.sections.length > 1 ? <h4>{section.title}</h4> : null}
-                    {section.stats.length ? (
-                      <dl className="run-stats">
-                        {section.stats.map((item) => (
-                          <div key={item.label} className={item.tone ? `is-${item.tone}` : ""}>
-                            <dt>{item.label}</dt>
-                            <dd>{item.value}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    ) : null}
-                  </section>
-                ))}
-                <RunResultPanel run={run} taskTitle={taskTitle} canApply={allowed} onError={onError} />
+                <Icon name="clock" /> {run.waiting?.message || "Waiting to start"}…
               </>
-            ) : null}
-
-            {problems.items.length ? (
-              <section className="run-problems">
-                <h4>Worth a look</h4>
-                <ul>
-                  {problems.items.map((item) => (
-                    <li key={`${item.level}:${item.message}`} className={item.level === "error" ? "is-error" : ""}>
-                      <Icon name={item.level === "error" ? "x-circle" : "alert-triangle"} />
-                      <span>
-                        {item.message}
-                        {item.count > 1 ? <span className="muted"> ({item.count} times, similar)</span> : null}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                {problems.more ? <p className="muted tiny">And {problems.more} more in the technical log.</p> : null}
-              </section>
-            ) : null}
-
-            {run ? (
-              <TechnicalLog
-                ref={logRef}
-                run={run}
-                live={!finished}
-                open={logOpen}
-                onOpenChange={setLogOpen}
-                text={typeof logQuery.data === "string" ? logQuery.data : ""}
-              />
-            ) : null}
-          </div>
-
-          {offerApply ? (
-            <footer className="review-sheet-foot">
-              <span className="muted tiny">Happy with the preview? Apply it to make these changes in Mealie.</span>
-              <button type="button" className="primary" onClick={() => onApplyForReal(run)}>
-                <Icon name="check-circle" /> Apply these changes
-              </button>
-            </footer>
+            ) : (
+              <>
+                <Icon name="loader" className="spin" /> {progress?.label || "Working…"}
+              </>
+            )}
+          </p>
+          {progress?.percent != null ? (
+            <>
+              <span className="scan-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
+                <span style={{ width: `${progress.percent}%` }} />
+              </span>
+              <p className="muted tiny">{progress.detail}</p>
+            </>
           ) : null}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          <div className="run-live-foot">
+            <p className="muted tiny">You can close this; the job keeps going and shows up in Activity.</p>
+            <StopRunButton runIds={[run.run_id]} queued={run.status === "queued"} what={run.status === "queued" ? "this job before it starts" : "this job"} onError={onError} />
+          </div>
+        </section>
+      ) : null}
+
+      {isWorkflow && plannedSteps.length ? (
+        <ol className="run-steps">
+          {plannedSteps.map((step, index) => {
+            const seen = workflowSteps?.steps.find((item) => item.index === index + 1);
+            const state = seen?.status || (finished ? "skipped" : "waiting");
+            return (
+              <li key={index} className={`is-${state}`}>
+                <Icon
+                  name={state === "done" ? "check-circle" : state === "failed" ? "x-circle" : state === "running" ? "loader" : "clock"}
+                  className={state === "running" ? "spin" : ""}
+                />
+                <span>{stepTitle(step, taskTitle)}</span>
+                <span className="muted tiny">
+                  {{ done: "done", failed: "didn't finish", running: "running", waiting: "waiting", skipped: "didn't run" }[state]}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+
+      {story ? (
+        <>
+          <p className={`run-headline ${run.status === "failed" ? "danger-text" : ""}`}>{story.headline}</p>
+          {run.status === "failed" && run.error ? <p className="run-error">{run.error}</p> : null}
+          {run.status === "succeeded" && run.warning ? (
+            <p className="run-warning"><Icon name="alertTriangle" /> {run.warning}</p>
+          ) : null}
+          {story.sections.map((section, index) => (
+            <section key={index} className="run-section">
+              {story.sections.length > 1 ? <h4>{section.title}</h4> : null}
+              {section.stats.length ? (
+                <dl className="run-stats">
+                  {section.stats.map((item) => (
+                    <div key={item.label} className={item.tone ? `is-${item.tone}` : ""}>
+                      <dt>{item.label}</dt>
+                      <dd>{item.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+            </section>
+          ))}
+          <RunResultPanel
+            run={run}
+            taskTitle={taskTitle}
+            canApply={canApply}
+            onApplied={(newRun) => newRun?.run_id && setApplied({ from: givenRunId, id: newRun.run_id })}
+            onError={onError}
+          />
+        </>
+      ) : null}
+
+      {problems.items.length ? (
+        <section className="run-problems">
+          <h4>Worth a look</h4>
+          <ul>
+            {problems.items.map((item) => (
+              <li key={`${item.level}:${item.message}`} className={item.level === "error" ? "is-error" : ""}>
+                <Icon name={item.level === "error" ? "x-circle" : "alert-triangle"} />
+                <span>
+                  {item.message}
+                  {item.count > 1 ? <span className="muted"> ({item.count} times, similar)</span> : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {problems.more ? <p className="muted tiny">And {problems.more} more in the technical log.</p> : null}
+        </section>
+      ) : null}
+
+      {run ? (
+        <TechnicalLog
+          ref={logRef}
+          run={run}
+          live={!finished}
+          open={logOpen}
+          onOpenChange={setLogOpen}
+          text={typeof logQuery.data === "string" ? logQuery.data : ""}
+        />
+      ) : null}
+    </Sheet>
   );
 }
 
 const TechnicalLog = React.forwardRef(function TechnicalLog({ run, text, live, open, onOpenChange }, ref) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState(null); // "ok" | "failed"
   const [raw, setRaw] = useState(false);
   const logEnd = useRef(null);
   // While the job runs, keep the newest lines in view.
@@ -222,13 +232,10 @@ const TechnicalLog = React.forwardRef(function TechnicalLog({ run, text, live, o
     if (live && open) logEnd.current?.scrollIntoView({ block: "nearest" });
   }, [text, live, open, raw]);
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard can be blocked; the text is still selectable below.
-    }
+    // Clipboard can be blocked; then say so, since the text is still selectable below.
+    const ok = await copyText(text);
+    setCopyState(ok ? "ok" : "failed");
+    setTimeout(() => setCopyState(null), ok ? 1500 : 4000);
   }
   return (
     <details ref={ref} className="run-technical" open={open} onToggle={(e) => onOpenChange?.(e.currentTarget.open)}>
@@ -239,7 +246,7 @@ const TechnicalLog = React.forwardRef(function TechnicalLog({ run, text, live, o
       </p>
       <div className="run-technical-actions">
         <button type="button" className="ghost small" onClick={copy} disabled={!text}>
-          <Icon name="copy" /> {copied ? "Copied" : "Copy log"}
+          <Icon name="copy" /> {copyState === "ok" ? "Copied" : copyState === "failed" ? "Select the text and copy it" : "Copy log"}
         </button>
         <a className="ghost small button-link" href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`} download={`cookdex-${run.task_id}-${run.run_id.slice(0, 8)}.log`}>
           <Icon name="download" /> Download

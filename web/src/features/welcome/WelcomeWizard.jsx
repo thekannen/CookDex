@@ -2,26 +2,19 @@ import React, { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
-import { api, normalizeErrorMessage } from "../../utils.jsx";
+import { api, normalizeErrorMessage, readStored, writeStored } from "../../utils.jsx";
 import { FORKED_APP_STORE_URL } from "../forked/forked";
 import forkedIcon from "../../assets/forked-icon-112.png";
 
 const WELCOME_DISMISSED_KEY = "cookdex_welcome_dismissed";
 
+// If storage is blocked, the wizard just shows again next time.
 export function dismissWelcome() {
-  try {
-    window.localStorage.setItem(WELCOME_DISMISSED_KEY, "1");
-  } catch {
-    // Browser storage is a convenience; the wizard just shows again next time.
-  }
+  writeStored(WELCOME_DISMISSED_KEY, "1");
 }
 
 export function welcomeDismissed() {
-  try {
-    return window.localStorage.getItem(WELCOME_DISMISSED_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readStored(WELCOME_DISMISSED_KEY) === "1";
 }
 
 // First run for a new owner: connect Mealie, then scan the library, ending

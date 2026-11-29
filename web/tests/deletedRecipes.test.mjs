@@ -51,3 +51,11 @@ test("a finished restore is announced plainly", () => {
   assert.equal(restoreNotice(restoreOutcome(mixed)).text, "1 restored, 1 couldn't be. Mealie didn't answer.");
   assert.equal(restoreNotice(restoreOutcome([])), null);
 });
+
+import { deletedAtText } from "../src/features/library/deleted.mjs";
+
+test("A missing or unreadable deletion date reads as nothing, not a crash", () => {
+  assert.equal(deletedAtText({}), "");
+  assert.equal(deletedAtText({ deleted_at: "not a date" }), "");
+  assert.match(deletedAtText({ deleted_at: "2026-11-03T12:00:00Z" }), /^Deleted Nov 3, 2026/);
+});

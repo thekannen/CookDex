@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import LoadError from "../../components/LoadError";
 import StopRunButton from "../activity/StopRunButton";
@@ -30,7 +30,7 @@ function orList(words) {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}`;
 }
 
-export default function DiscoverPage({ canImport, onNotice, onError }) {
+export default function DiscoverPage({ canImport, onConfirm, onNotice, onError }) {
   const queryClient = useQueryClient();
   const [amount, setAmount] = useState(25);
   const [onlyTags, setOnlyTags] = useState("");
@@ -41,7 +41,13 @@ export default function DiscoverPage({ canImport, onNotice, onError }) {
   // Groups someone opened or closed by hand; the rest open when a source in them is on.
   const [groupOpen, setGroupOpen] = useState(() => new Map());
 
-  const discover = useQuery({ queryKey: ["discover"], queryFn: () => api("/discover") });
+  // A run started elsewhere (or before leaving this page) is followed here
+  // until it ends, so the page doesn't stay on "Visiting sources…".
+  const discover = useQuery({
+    queryKey: ["discover"],
+    queryFn: () => api("/discover"),
+    refetchInterval: (query) => (query.state.data?.running ? 3000 : false),
+  });
   const data = discover.data;
   const sources = data?.sources || [];
   const groups = useMemo(() => groupSources(sources), [sources]);
@@ -331,7 +337,20 @@ export default function DiscoverPage({ canImport, onNotice, onError }) {
                           {source.imported ? `${source.imported} imported` : "Nothing imported yet"}
                           {source.last_imported_at ? ` · last ${formatDistanceToNow(new Date(source.last_imported_at), { addSuffix: true })}` : ""}
                         </span>
-                        <button type="button" className="ghost small" aria-label={`Remove ${source.label}`} onClick={() => remove.mutate(source.id)}>
+                        <button
+                          type="button"
+                          className="ghost small"
+                          aria-label={`Remove ${source.label}`}
+                          disabled={remove.isPending}
+                          onClick={() =>
+                            onConfirm({
+                              title: `Remove ${source.label}?`,
+                              message: "Discover stops visiting it. Recipes it already imported stay in Mealie.",
+                              confirmLabel: "Remove",
+                              action: () => remove.mutate(source.id),
+                            })
+                          }
+                        >
                           <Icon name="x" />
                         </button>
                       </li>
@@ -346,28 +365,27 @@ export default function DiscoverPage({ canImport, onNotice, onError }) {
       </div>
       </div>
 
-      <Dialog.Root open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="sheet-overlay" />
-          <Dialog.Content className="review-sheet review-sheet-small" aria-describedby="discover-confirm-desc">
-            <header className="review-sheet-head">
-              <div>
-                <Dialog.Title className="review-sheet-title">Import up to {amount} new recipes{tagWords.length ? ` tagged ${orList(tagWords)}` : ""}?</Dialog.Title>
-                <Dialog.Description id="discover-confirm-desc" className="muted">
-                  From {enabledCount} source{enabledCount === 1 ? "" : "s"}. Only pages that are real recipes are imported, and
-                  recipes you already have are skipped. You can review and clean them up from the Library afterwards.
-                </Dialog.Description>
-              </div>
-            </header>
-            <footer className="review-sheet-foot">
-              <Dialog.Close className="ghost">Cancel</Dialog.Close>
-              <button type="button" className="primary" disabled={start.isPending} onClick={() => start.mutate({ live: true })}>
-                {start.isPending ? "Starting…" : "Import"}
-              </button>
-            </footer>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <Sheet
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        className="review-sheet-small"
+        title={`Import up to ${amount} new recipes${tagWords.length ? ` tagged ${orList(tagWords)}` : ""}?`}
+        description={
+          <>
+            From {enabledCount} source{enabledCount === 1 ? "" : "s"}. Only pages that are real recipes are imported, and
+            recipes you already have are skipped. You can review and clean them up from the Library afterwards.
+          </>
+        }
+        closeButton={false}
+        footer={
+          <>
+            <Sheet.Close className="ghost">Cancel</Sheet.Close>
+            <button type="button" className="primary" disabled={start.isPending} onClick={() => start.mutate({ live: true })}>
+              {start.isPending ? "Starting…" : "Import"}
+            </button>
+          </>
+        }
+      />
     </section>
   );
 }

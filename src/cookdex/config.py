@@ -261,13 +261,39 @@ def resolve_repo_path(path_value):
     return REPO_ROOT / path
 
 
+# Names earlier releases read for the Mealie address and token. They are no
+# longer read; anyone still setting them is told so rather than left to
+# wonder why CookDex can't find Mealie.
+RETIRED_MEALIE_ENV = (("MEALIE_BASE_URL", "MEALIE_URL"), ("MEALIE_API_TOKEN", "MEALIE_API_KEY"))
+
+
+def retired_mealie_env_hint(env=None):
+    """A sentence naming retired Mealie variables that are still set, or ""."""
+    env = os.environ if env is None else env
+    found = [(old, new) for old, new in RETIRED_MEALIE_ENV if str(env.get(old) or "").strip()]
+    if not found:
+        return ""
+    names = " and ".join(old for old, _new in found)
+    replacements = " and ".join(new for _old, new in found)
+    verb = "is" if len(found) == 1 else "are"
+    return f"{names} {verb} set but no longer read. Use {replacements} instead, or enter them in Settings."
+
+
+def _with_retired_hint(message):
+    hint = retired_mealie_env_hint()
+    return f"{message} {hint}" if hint else message
+
+
 def resolve_mealie_url():
     primary = os.environ.get("MEALIE_URL", "")
-    return require_mealie_url(primary if primary.strip() else MEALIE_URL_PLACEHOLDER)
+    try:
+        return require_mealie_url(primary if primary.strip() else MEALIE_URL_PLACEHOLDER)
+    except RuntimeError as exc:
+        raise RuntimeError(_with_retired_hint(str(exc))) from None
 
 
 def resolve_mealie_api_key(required=True):
     key = os.environ.get("MEALIE_API_KEY", "").strip()
     if not key and required:
-        raise RuntimeError("MEALIE_API_KEY is empty. Set MEALIE_API_KEY.")
+        raise RuntimeError(_with_retired_hint("MEALIE_API_KEY is empty. Set MEALIE_API_KEY."))
     return key

@@ -9,7 +9,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...api_client import MealieApiClient
-from ...config import normalize_mealie_url, normalize_ollama_url
+from ...config import normalize_mealie_url, normalize_ollama_url, retired_mealie_env_hint
 from ...db_client import build_db_url, legacy_db_fields, parse_db_url
 from ...deleted_recipes import MAX_KEEP_DAYS
 from ...mealie_backup import MAX_BACKUP_TIMEOUT_MINUTES
@@ -634,7 +634,14 @@ def test_mealie_settings(
     if not mealie_url or not mealie_api_key:
         return {
             "ok": False,
-            "detail": "Mealie URL and API key are required. To test a different URL, enter its API key too.",
+            "detail": " ".join(
+                part
+                for part in (
+                    "Mealie URL and API key are required. To test a different URL, enter its API key too.",
+                    retired_mealie_env_hint(),
+                )
+                if part
+            ),
         }
     ok, detail, capabilities = _test_mealie_connection(mealie_url, mealie_api_key)
     result: dict[str, Any] = {"ok": ok, "detail": detail}

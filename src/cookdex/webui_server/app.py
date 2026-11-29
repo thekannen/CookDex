@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import mealie_slots
-from ..config import REPO_ROOT
+from ..config import REPO_ROOT, retired_mealie_env_hint
 from . import responsible_use
 from .automations import migrate as migrate_automations
 from .deps import Services, build_runtime_env, require_services
@@ -339,6 +339,10 @@ def create_app() -> FastAPI:
         addr = f"{scheme}://{settings.bind_host}:{settings.bind_port}{settings.base_path}"
         print(f"[start] webui-server listening on {addr}", flush=True)
         logger.info("webui-server started — %s", addr)
+        retired = retired_mealie_env_hint()
+        if retired:
+            print(f"[warn] {retired}", flush=True)
+            logger.warning(retired)
         try:
             yield
         finally:

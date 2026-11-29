@@ -197,3 +197,39 @@ def test_backup_uses_the_wait_and_says_when_it_ran_out(tmp_path, monkeypatch, ca
     assert mealie_backup.create_backup(client, ledger=tmp_path / "ledger.json") is False
     assert seen["timeout"] == 45 * 60
     assert "within 45 minutes" in capsys.readouterr().out
+
+
+class _SomeoneElseBacksUpToo(FakeMealie):
+    """Another backup lands in Mealie while CookDex's request is running."""
+
+    def __init__(self, backups, *, message: str = "Backup created successfully") -> None:
+        super().__init__(backups)
+        self.message = message
+
+    def request_json(self, method, path, **kwargs):
+        if (method, path) == ("POST", "/admin/backups"):
+            self.backups.append({"name": "made-by-hand.zip", "date": "2026-10-05T03:00:00Z", "size": "1 MB"})
+            super().request_json(method, path, **kwargs)
+            return {"message": self.message.format(name=self.backups[-1]["name"])}
+        return super().request_json(method, path, **kwargs)
+
+
+def test_a_backup_someone_else_made_meanwhile_is_not_recorded(tmp_path, capsys):
+    client = _SomeoneElseBacksUpToo([])
+    ledger = tmp_path / "backup_ledger.json"
+
+    assert mealie_backup.create_backup(client, ledger=ledger)
+
+    assert mealie_backup.read_ledger(ledger) == []
+    assert "can't tell which is its own" in capsys.readouterr().out
+    mealie_backup.prune_backups(client, 1, ledger=ledger)
+    assert client.deleted == []
+
+
+def test_the_backup_the_response_names_is_the_one_recorded(tmp_path):
+    client = _SomeoneElseBacksUpToo([], message="Backup created at {name}")
+    ledger = tmp_path / "backup_ledger.json"
+
+    assert mealie_backup.create_backup(client, ledger=ledger)
+
+    assert [e["name"] for e in mealie_backup.read_ledger(ledger)] == ["mealie_v3.29.0_2026.10.01.03.00.00.zip"]

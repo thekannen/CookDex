@@ -747,6 +747,70 @@ async function main() {
     await expectVisible(page.locator(".library-head, .library-empty").first(), "Library tab didn't come back.");
   });
 
+  await check("features-confirms-and-shell", async () => {
+    // Each page names itself in the tab title.
+    await clickNav("Library");
+    if ((await page.title()) !== "Library · CookDex") throw new Error(`Library tab title is '${await page.title()}'.`);
+
+    // Tools lists only jobs you can run from it; hidden ones stay off.
+    await page.goto(`${baseUrl}/tools`, { waitUntil: "networkidle" });
+    await expectVisible(page.getByRole("heading", { name: /^tools$/i, level: 2 }).first(), "Tools header missing.");
+    const toolsText = await page.locator(".content-shell").innerText();
+    if (/Restore Deleted Recipes/.test(toolsText)) throw new Error("Tools shows the hidden restore job.");
+    markInteraction("tools", "hidden-jobs-left-out");
+
+    // Automations: a live run and an approval both ask first, and cancelling
+    // either leaves the page usable without starting anything.
+    await page.goto(`${baseUrl}/automations`, { waitUntil: "networkidle" });
+    const backup = page.locator("article.automation", { hasText: "Back up Mealie every night" }).first();
+    await expectVisible(backup, "Nightly backup automation missing.");
+    const runsBefore = (await apiRequest("GET", "/runs")).payload?.items?.length ?? 0;
+    await backup.getByRole("button", { name: /^run now$/i }).click();
+    const runDialog = page.getByRole("dialog", { name: /run .* now\?/i });
+    await expectVisible(runDialog, "Run now didn't ask first.");
+    await page.keyboard.press("Escape");
+    await runDialog.waitFor({ state: "hidden", timeout: 5000 });
+    const runsAfter = (await apiRequest("GET", "/runs")).payload?.items?.length ?? 0;
+    if (runsAfter !== runsBefore) throw new Error("Cancelling Run now still started a run.");
+    markControl("automations", "automations:run-now-confirm-cancel");
+
+    // The switch's input is styled away; its label is what gets clicked.
+    const toggle = backup.locator('input[role="switch"]');
+    const toggleLabel = backup.locator(".routine-toggle");
+    if (!(await toggle.isChecked())) {
+      await toggleLabel.click();
+      const allow = page.getByRole("dialog").filter({ hasText: /change mealie on its own/i });
+      if (await allow.isVisible({ timeout: 5000 }).catch(() => false)) {
+        await allow.getByRole("button", { name: /^cancel$/i }).click();
+        await allow.waitFor({ state: "hidden", timeout: 5000 });
+        await page.waitForTimeout(300);
+        if (await toggle.isDisabled()) throw new Error("Cancelling the approval left the page busy.");
+        if (await backup.getByRole("button", { name: /^edit$/i }).isDisabled()) throw new Error("Edit stayed disabled after a cancelled approval.");
+        markControl("automations", "automations:approval-cancel");
+      } else {
+        // Already approved here: turn it back off so the run stays offline.
+        await page.waitForTimeout(500);
+        if (await toggle.isChecked()) await toggleLabel.click();
+        markInteraction("automations", "approval-not-asked");
+      }
+    }
+    await ensureNoErrorBanner("Automations");
+    await screenshot("automations");
+
+    // On a phone the menu is a dialog: it opens, says it's open, and Escape closes it.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForTimeout(250);
+    const openMenu = page.getByRole("button", { name: "Open menu" });
+    await openMenu.click();
+    await expectVisible(page.getByRole("dialog", { name: "Menu" }), "The phone menu didn't open as a dialog.");
+    if ((await openMenu.getAttribute("aria-expanded")) !== "true") throw new Error("Open menu doesn't say it's expanded.");
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "Menu" }).waitFor({ state: "hidden", timeout: 5000 });
+    markControl("global", "global:mobile-menu-dialog");
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.waitForTimeout(250);
+  });
+
   async function expandAllTaskGroups() {
     const groupHeaders = page.locator(".task-group-header");
     const count = await groupHeaders.count();

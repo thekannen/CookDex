@@ -59,7 +59,7 @@ class UnitsCleanupManager(MergeCheckpointMixin):
         ``cup`` still fold together.
         """
         text = " ".join(unicodedata.normalize("NFKC", str(name or "")).split())
-        return text if len(text) <= 2 else text.casefold()
+        return text if len(text) <= 2 else MergeCheckpointMixin.normalize_name(text)
 
     @classmethod
     def live_alias_entries(cls, units: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -42,7 +42,7 @@ from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, t
 from .providers import Collection, Food, MealieProvider, ProviderError, RecipeProvider, Unit
 from .organize_plan import validate_dependencies
 from .reporting import emit_items, emit_summary, load_apply_plan
-from .taxonomy_duplicates import TaxonomyDuplicatesManager, normalize_name, singular_candidates
+from .taxonomy_duplicates import CookbookRepointer, normalize_name, singular_candidates
 
 KINDS = {"tags": "tags", "categories": "categories", "tools": "tools"}
 OPS = {"create", "rename", "merge", "delete"}
@@ -402,13 +402,17 @@ def _current_ids(provider: RecipeProvider, kind: str) -> set[str] | None:
     return None
 
 
-def _still_separate(
-    change: dict[str, Any], current: dict[str, dict[str, dict[str, Any]]], kind: str,
-    load: Callable[[], dict[str, dict[str, Any]]],
-) -> bool:
-    """After a merge raised: re-read the kind and say whether it really didn't merge."""
-    current[kind] = load()
-    return str(change["id"]) in current[kind] or str(change["target_id"]) not in current[kind]
+def _merge(
+    repointer: CookbookRepointer, change: dict[str, Any], current: dict[str, dict[str, dict[str, Any]]], kind: str,
+    merge: Callable[[], Any], load: Callable[[], dict[str, dict[str, Any]]],
+) -> None:
+    """Merge and repoint cookbooks; a merge that raises re-reads the kind, so ``current`` matches Mealie."""
+
+    def reread() -> set[str]:
+        current[kind] = load()
+        return set(current[kind])
+
+    repointer.merge_and_repoint(kind, str(change["id"]), str(change["target_id"]), merge, reread)
 
 
 def _term_name(change: dict[str, Any]) -> str:
@@ -433,7 +437,7 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
     unused_ids: dict[str, set[str] | None] = {}
     # Repoints cookbook filters right after each merge (Mealie's merges leave
     # them naming the deleted item), and finishes any a stopped run left.
-    repointer = TaxonomyDuplicatesManager(client, kinds=["tags", "categories"])
+    repointer = CookbookRepointer(client)
     if not dry_run:
         repointer.resume_pending(lambda kind: _current_ids(provider, kind))
 
@@ -512,11 +516,8 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
                 continue
             try:
                 if op == "merge" and kind in FILTERED_KINDS:
-                    repointer.merge_and_repoint(
-                        kind, str(change["id"]), str(change["target_id"]),
-                        lambda: section.apply(provider, change, current[kind]),
-                        lambda: _still_separate(change, current, kind, lambda: section.load(provider)),
-                    )
+                    _merge(repointer, change, current, kind,
+                           lambda: section.apply(provider, change, current[kind]), lambda: section.load(provider))
                 else:
                     section.apply(provider, change, current[kind])
                 items.append({**item, "status": "applied"})
@@ -565,11 +566,9 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
                 provider.rename_term(kind, str(change["id"]), str(change["to"]).strip())
                 current[kind][str(change["id"])]["name"] = str(change["to"]).strip()
             elif op == "merge":
-                repointer.merge_and_repoint(
-                    kind, str(change["id"]), str(change["target_id"]),
-                    lambda: provider.merge_terms(kind, str(change["id"]), str(change["target_id"])),
-                    lambda: _still_separate(change, current, kind, lambda: _list_items(provider, kind)),
-                )
+                _merge(repointer, change, current, kind,
+                       lambda: provider.merge_terms(kind, str(change["id"]), str(change["target_id"])),
+                       lambda: _list_items(provider, kind))
                 current[kind].pop(str(change["id"]), None)
             else:
                 provider.delete_term(kind, str(change["id"]))
@@ -598,7 +597,7 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
             flush=True,
         )
 
-    cookbooks = repointer.cookbook_stats
+    cookbooks = repointer.stats
     missing = [] if unreachable else repointer.missing_references(
         {kind: set(found) for kind, found in current.items() if kind in FILTERED_KINDS}
     )

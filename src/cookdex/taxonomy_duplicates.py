@@ -42,6 +42,10 @@ _NOUNS = {**_SINGULAR, "tools": "tool", "labels": "label", "foods": "food"}
 PENDING_REPOINTS = "cookbook_repoints_pending.json"
 
 
+def _ids(items: list[dict[str, Any]]) -> set[str]:
+    return {str(item.get("id") or "") for item in items}
+
+
 def default_pending_path() -> Path:
     base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
     return resolve_repo_path(str(base)) / PENDING_REPOINTS
@@ -148,6 +152,207 @@ def choose_canonical(candidates: list[dict[str, Any]], usage: dict[str, int]) ->
     return sorted(candidates, key=rank)[0]
 
 
+class CookbookRepointer:
+    """Keeps cookbook filters pointing at what a merge kept.
+
+    Mealie's merges leave cookbook filters naming the deleted source. Each
+    merge is noted on disk first, then its cookbooks are repointed straight
+    away; a run stopped in between finishes the repoint next time
+    (``resume_pending``). Used by every job that merges something a filter
+    can name: tags, categories, tools, labels and foods.
+    """
+
+    def __init__(self, client: Any, pending_file: Path | str | None = None) -> None:
+        self.client = client
+        self.pending_file = Path(pending_file) if pending_file else default_pending_path()
+        self.stats = {"repointed": 0, "failed": 0, "unchecked": 0}
+        self._pending: dict[str, dict[str, str]] | None = None
+        self._cookbooks: list[dict[str, Any]] | None = None
+        self._cookbooks_error: Exception | None = None
+
+    @property
+    def pending(self) -> dict[str, dict[str, str]]:
+        """The notes on disk, read once per run."""
+        if self._pending is None:
+            try:
+                data = json.loads(self.pending_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            self._pending = {
+                str(source): {"kind": str(entry["kind"]), "target_id": str(entry["target_id"])}
+                for source, entry in (data.items() if isinstance(data, dict) else [])
+                if isinstance(entry, dict) and entry.get("kind") and entry.get("target_id")
+            }
+        return self._pending
+
+    def _save_pending(self) -> None:
+        if not self.pending:
+            self.pending_file.unlink(missing_ok=True)
+            return
+        self.pending_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.pending_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.pending, indent=2, sort_keys=True), encoding="utf-8")
+        tmp.replace(self.pending_file)
+
+    def merge_and_repoint(
+        self,
+        kind: str,
+        source_id: str,
+        target_id: str,
+        merge: Callable[[], Any],
+        current_ids: Callable[[], set[str]],
+    ) -> None:
+        """Merge, then repoint cookbook filters straight away.
+
+        A merge that raises is checked against ``current_ids()``: when the
+        source is gone and the target still there, Mealie did merge, so the
+        filters are repointed anyway. A real failure re-raises the merge's
+        error; when the check itself fails, the note stays for the next run.
+        """
+        self.pending[source_id] = {"kind": kind, "target_id": target_id}
+        self._save_pending()
+        try:
+            merge()
+        except Exception as exc:
+            try:
+                ids = current_ids()
+            except Exception:
+                raise exc  # can't tell; the note stays for the next run
+            if source_id in ids or target_id not in ids:
+                self.pending.pop(source_id, None)
+                self._save_pending()
+                raise
+            print(f"[info] The merge into '{target_id}' reported an error ({exc}), but Mealie did merge it.", flush=True)
+        self._repoint({source_id: target_id})
+
+    def resume_pending(self, current_ids: Callable[[str], set[str] | None]) -> None:
+        """Finish repoints a stopped run left behind.
+
+        ``current_ids(kind)`` lists the ids that exist now, or None for a kind
+        the caller doesn't handle (that note waits for a job that does). A
+        noted source that is gone was merged, so its filters are repointed;
+        one still there was never merged, so the note is dropped.
+        """
+        if not self.pending:
+            return
+        merged: dict[str, str] = {}
+        for kind in sorted({entry["kind"] for entry in self.pending.values()}):
+            try:
+                ids = current_ids(kind)
+            except Exception as exc:
+                print(f"[warn] Couldn't check earlier {kind} merges for cookbook repoints ({exc}); trying next run.", flush=True)
+                continue
+            if ids is None:
+                continue
+            for source_id, entry in list(self.pending.items()):
+                if entry["kind"] != kind:
+                    continue
+                if source_id in ids:
+                    self.pending.pop(source_id)
+                else:
+                    merged[source_id] = entry["target_id"]
+        if merged:
+            print(f"[start] Finishing cookbook repoints for {len(merged)} earlier merge(s) ...", flush=True)
+            self._repoint(merged)
+        else:
+            self._save_pending()
+
+    def _repoint(self, merged_ids: dict[str, str]) -> None:
+        """Repoint ``merged_ids`` and drop their notes once no filter can still name them."""
+        result = self.repoint_cookbooks(merged_ids, executable=True)
+        for key, value in result.items():
+            self.stats[key] += value
+        if not (result["failed"] or result["unchecked"]):
+            for source_id in merged_ids:
+                self.pending.pop(source_id, None)
+        self._save_pending()
+
+    def _load_cookbooks(self) -> list[dict[str, Any]]:
+        """The cookbooks, read once per run; after a failed read the error is re-raised without asking again."""
+        if self._cookbooks_error is not None:
+            raise self._cookbooks_error
+        if self._cookbooks is None:
+            try:
+                self._cookbooks = list(self.client.list_cookbooks())
+            except requests.RequestException as exc:
+                self._cookbooks_error = exc
+                raise
+        return self._cookbooks
+
+    def repoint_cookbooks(self, merged_ids: dict[str, str], *, executable: bool) -> dict[str, int]:
+        """Point cookbook filters that name a merged-away item at the kept one.
+
+        ``unchecked`` counts merged ids whose cookbooks couldn't be read; any
+        cookbook filtering on them may still point at a deleted item.
+        """
+        result = {"repointed": 0, "failed": 0, "unchecked": 0}
+        try:
+            cookbooks = self._load_cookbooks()
+        except requests.RequestException as exc:
+            result["unchecked"] = len(merged_ids)
+            print(
+                f"[error] Could not list cookbooks to repoint filters: {exc}. "
+                f"Cookbooks filtering on the {len(merged_ids)} merged item(s) may now match nothing; "
+                "the next run tries again.",
+                flush=True,
+            )
+            return result
+        for index, cookbook in enumerate(cookbooks):
+            original = str(cookbook.get("queryFilterString") or "")
+            updated = original
+            for source_id, target_id in merged_ids.items():
+                pattern = rf"([\"']){re.escape(source_id)}\1"
+                updated = re.sub(pattern, rf"\g<1>{target_id}\g<1>", updated, flags=re.IGNORECASE)
+            if updated == original:
+                continue
+            name = cookbook.get("name")
+            if not executable:
+                print(f"[plan] would repoint cookbook '{name}' to the kept item", flush=True)
+                result["repointed"] += 1
+                continue
+            try:
+                self.client.update_cookbook({**cookbook, "queryFilterString": updated})
+                cookbooks[index] = {**cookbook, "queryFilterString": updated}
+                result["repointed"] += 1
+                print(f"[ok] Repointed cookbook '{name}' to the kept item", flush=True)
+            except requests.RequestException as exc:
+                result["failed"] += 1
+                print(f"[error] repoint cookbook '{name}': {exc}", flush=True)
+        return result
+
+    def missing_references(self, current_ids: dict[str, set[str]]) -> list[str]:
+        """Cookbook filters naming an id that no longer exists, as readable lines.
+
+        ``current_ids`` maps a filter resource ("tags", "labels", ...) to the
+        ids that exist now; other resources aren't checked. A filter like that
+        matches nothing for the missing id, so the run reports it.
+        """
+        try:
+            cookbooks = self._load_cookbooks()
+        except requests.RequestException:
+            return []
+        known = {resource: {item.casefold() for item in ids} for resource, ids in current_ids.items()}
+        found: list[str] = []
+        for cookbook in cookbooks:
+            try:
+                clauses = parse_cookbook_filter(normalize_query_filter_string(str(cookbook.get("queryFilterString") or "")))
+            except CookbookFilterParseError:
+                continue
+            for clause in clauses:
+                ids = known.get(clause.resource)
+                if clause.identifier != "id" or ids is None:
+                    continue
+                noun = _NOUNS.get(clause.resource, clause.resource)
+                found += [
+                    f"Cookbook '{cookbook.get('name')}' filters on a {noun} that no longer exists ({value})."
+                    for value in clause.values
+                    if value.casefold() not in ids
+                ]
+        for line in found:
+            print(f"[warn] {line} Edit its filter in Mealie.", flush=True)
+        return found
+
+
 class TaxonomyDuplicatesManager:
     def __init__(
         self,
@@ -169,14 +374,11 @@ class TaxonomyDuplicatesManager:
         self.apply = apply
         self.max_actions = max(1, int(max_actions))
         self.report_file = Path(report_file)
-        self.pending_file = Path(pending_file) if pending_file else default_pending_path()
+        self.repointer = CookbookRepointer(client, pending_file)
         self._recipes: list[dict[str, Any]] | None = None
-        self._cookbooks: list[dict[str, Any]] | None = None
-        self._cookbooks_error: Exception | None = None
-        self.cookbook_stats = {"repointed": 0, "failed": 0, "unchecked": 0}
 
     def _organizer_ids(self, kind: str) -> set[str]:
-        return {str(item.get("id") or "") for item in self.client.get_organizer_items(kind, per_page=1000)}
+        return _ids(self.client.get_organizer_items(kind, per_page=1000))
 
     def build_usage(self, kind: str, items: list[dict[str, Any]]) -> dict[str, int]:
         # Mealie v3.25+ reports an accurate recipeCount for tags and categories.
@@ -226,12 +428,14 @@ class TaxonomyDuplicatesManager:
         attempted: list[dict[str, Any]] = []
         per_kind: dict[str, dict[str, Any]] = {}
 
+        listed = {kind: self.client.get_organizer_items(kind, per_page=1000) for kind in self.kinds}
+        current_ids = {kind: _ids(items) for kind, items in listed.items()}
         if executable:
-            self.resume_pending(lambda kind: self._organizer_ids(kind) if kind in KINDS else None)
-        current_ids: dict[str, set[str]] = {}
+            self.repointer.resume_pending(
+                lambda kind: (current_ids[kind] if kind in current_ids else self._organizer_ids(kind)) if kind in KINDS else None
+            )
         for kind in self.kinds:
-            items = self.client.get_organizer_items(kind, per_page=1000)
-            current_ids[kind] = {str(item.get("id") or "") for item in items}
+            items = listed[kind]
             print(f"[start] Scanning {len(items)} {kind} for duplicates ...", flush=True)
             groups = build_duplicate_groups(items)
             usage = self.build_usage(kind, items) if groups else {}
@@ -274,11 +478,10 @@ class TaxonomyDuplicatesManager:
                     entry["status"] = "unsupported"
                 else:
                     try:
-                        self.merge_and_repoint(
+                        self.repointer.merge_and_repoint(
                             kind, action.source_id, action.target_id,
                             lambda: self.client.merge_organizer_item(kind, action.source_id, action.target_id),
-                            lambda: action.source_id in self._organizer_ids(kind)
-                            or action.target_id not in self._organizer_ids(kind),
+                            lambda: self._organizer_ids(kind),
                         )
                         stats["merge_supported"] = True
                         applied += 1
@@ -308,12 +511,12 @@ class TaxonomyDuplicatesManager:
         if not executable:
             planned = {e["source_id"]: e["target_id"] for e in attempted if e.get("status") == "planned"}
             if planned:
-                self.cookbook_stats = self.repoint_cookbooks(planned, executable=False)
-        cookbooks = self.cookbook_stats
+                self.repointer.stats = self.repointer.repoint_cookbooks(planned, executable=False)
+        cookbooks = self.repointer.stats
         for entry in attempted:
             if entry.get("status") == "merged":
                 current_ids[entry["kind"]].discard(entry["source_id"])
-        missing = self.missing_references(current_ids)
+        missing = self.repointer.missing_references(current_ids)
 
         report = {
             "summary": {
@@ -363,190 +566,6 @@ class TaxonomyDuplicatesManager:
         summary["Mode"] = s["mode"]
         emit_summary(summary)
         return report
-
-    def _read_pending(self) -> dict[str, dict[str, str]]:
-        try:
-            data = json.loads(self.pending_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        if not isinstance(data, dict):
-            return {}
-        return {
-            str(source): {"kind": str(entry["kind"]), "target_id": str(entry["target_id"])}
-            for source, entry in data.items()
-            if isinstance(entry, dict) and entry.get("kind") and entry.get("target_id")
-        }
-
-    def _write_pending(self, pending: dict[str, dict[str, str]]) -> None:
-        if not pending:
-            self.pending_file.unlink(missing_ok=True)
-            return
-        self.pending_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.pending_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(pending, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(self.pending_file)
-
-    def merge_and_repoint(
-        self,
-        kind: str,
-        source_id: str,
-        target_id: str,
-        merge: Callable[[], Any],
-        still_separate: Callable[[], bool],
-    ) -> Any:
-        """Merge, then repoint cookbook filters straight away.
-
-        The merge is noted on disk first, so a run stopped before the repoint
-        finishes it next time (see ``resume_pending``). A merge that raises is
-        checked with ``still_separate``: when the source is gone and the target
-        still there, Mealie did merge, so the filters are repointed anyway. A
-        real failure re-raises the merge's error.
-        """
-        pending = self._read_pending()
-        pending[source_id] = {"kind": kind, "target_id": target_id}
-        self._write_pending(pending)
-        try:
-            result = merge()
-        except Exception as exc:
-            try:
-                separate = still_separate()
-            except Exception:
-                separate = None  # can't tell; the note stays for the next run
-            if separate is not False:
-                if separate:
-                    pending.pop(source_id, None)
-                    self._write_pending(pending)
-                raise
-            print(f"[info] The merge into '{target_id}' reported an error ({exc}), but Mealie did merge it.", flush=True)
-            result = None
-        self._repoint_pending(pending, {source_id: target_id})
-        return result
-
-    def resume_pending(self, current_ids: Callable[[str], set[str] | None]) -> None:
-        """Finish repoints a stopped run left behind.
-
-        ``current_ids(kind)`` lists the ids that exist now, or None for a kind
-        the caller doesn't handle (that note waits for a job that does). A
-        noted source that is gone was merged, so its filters are repointed;
-        one still there was never merged, so the note is dropped.
-        """
-        pending = self._read_pending()
-        if not pending:
-            return
-        merged: dict[str, str] = {}
-        for kind in sorted({entry["kind"] for entry in pending.values()}):
-            try:
-                ids = current_ids(kind)
-            except Exception as exc:
-                print(f"[warn] Couldn't check earlier {kind} merges for cookbook repoints ({exc}); trying next run.", flush=True)
-                continue
-            if ids is None:
-                continue
-            for source_id, entry in list(pending.items()):
-                if entry["kind"] != kind:
-                    continue
-                if source_id in ids:
-                    pending.pop(source_id)
-                else:
-                    merged[source_id] = entry["target_id"]
-        if merged:
-            print(f"[start] Finishing cookbook repoints for {len(merged)} earlier merge(s) ...", flush=True)
-        self._repoint_pending(pending, merged)
-
-    def _repoint_pending(self, pending: dict[str, dict[str, str]], merged_ids: dict[str, str]) -> None:
-        """Repoint ``merged_ids`` and drop their notes once no filter can still name them."""
-        if merged_ids:
-            result = self.repoint_cookbooks(merged_ids, executable=True)
-            for key, value in result.items():
-                self.cookbook_stats[key] += value
-            if result["failed"] or result["unchecked"]:
-                self._write_pending(pending)
-                return
-        for source_id in merged_ids:
-            pending.pop(source_id, None)
-        self._write_pending(pending)
-
-    def _load_cookbooks(self) -> list[dict[str, Any]]:
-        """The cookbooks, read once per run; after a failed read the error is re-raised without asking again."""
-        if self._cookbooks_error is not None:
-            raise self._cookbooks_error
-        if self._cookbooks is None:
-            try:
-                self._cookbooks = list(self.client.list_cookbooks())
-            except requests.RequestException as exc:
-                self._cookbooks_error = exc
-                raise
-        return self._cookbooks
-
-    def repoint_cookbooks(self, merged_ids: dict[str, str], *, executable: bool) -> dict[str, int]:
-        """Point cookbook filters that name a merged-away organizer at the kept one.
-
-        ``unchecked`` counts merged ids whose cookbooks couldn't be read; any
-        cookbook filtering on them may still point at a deleted tag or category.
-        """
-        result = {"repointed": 0, "failed": 0, "unchecked": 0}
-        try:
-            cookbooks = self._load_cookbooks()
-        except requests.RequestException as exc:
-            result["unchecked"] = len(merged_ids)
-            print(
-                f"[error] Could not list cookbooks to repoint filters: {exc}. "
-                f"Cookbooks filtering on the {len(merged_ids)} merged item(s) may now match nothing; "
-                "the next run tries again.",
-                flush=True,
-            )
-            return result
-        for index, cookbook in enumerate(cookbooks):
-            original = str(cookbook.get("queryFilterString") or "")
-            updated = original
-            for source_id, target_id in merged_ids.items():
-                pattern = rf"([\"']){re.escape(source_id)}\1"
-                updated = re.sub(pattern, rf"\g<1>{target_id}\g<1>", updated, flags=re.IGNORECASE)
-            if updated == original:
-                continue
-            name = cookbook.get("name")
-            if not executable:
-                print(f"[plan] would repoint cookbook '{name}' to the kept item", flush=True)
-                result["repointed"] += 1
-                continue
-            try:
-                self.client.update_cookbook({**cookbook, "queryFilterString": updated})
-                cookbooks[index] = {**cookbook, "queryFilterString": updated}
-                result["repointed"] += 1
-                print(f"[ok] Repointed cookbook '{name}' to the kept item", flush=True)
-            except requests.RequestException as exc:
-                result["failed"] += 1
-                print(f"[error] repoint cookbook '{name}': {exc}", flush=True)
-        return result
-
-    def missing_references(self, current_ids: dict[str, set[str]]) -> list[str]:
-        """Cookbook filters naming an id that no longer exists, as readable lines.
-
-        ``current_ids`` maps a filter resource ("tags", "labels", ...) to the
-        ids that exist now; other resources aren't checked. A filter like that
-        matches nothing for the missing id, so the run reports it.
-        """
-        try:
-            cookbooks = self._load_cookbooks()
-        except requests.RequestException:
-            return []
-        found: list[str] = []
-        for cookbook in cookbooks:
-            try:
-                clauses = parse_cookbook_filter(normalize_query_filter_string(str(cookbook.get("queryFilterString") or "")))
-            except CookbookFilterParseError:
-                continue
-            for clause in clauses:
-                ids = current_ids.get(clause.resource)
-                if clause.identifier != "id" or ids is None:
-                    continue
-                known = {item.casefold() for item in ids}
-                for value in clause.values:
-                    if value.casefold() not in known:
-                        found.append(f"Cookbook '{cookbook.get('name')}' filters on a {_NOUNS.get(clause.resource, clause.resource)} that no longer exists ({value}).")
-        for line in found:
-            print(f"[warn] {line} Edit its filter in Mealie.", flush=True)
-        return found
 
 
 def parse_kinds(raw: str) -> list[str]:

@@ -152,3 +152,38 @@ def test_a_preview_still_runs_when_mealie_cant_be_read(store, monkeypatch, capsy
     assert "may list recipes that are already in Mealie" in capsys.readouterr().out
     assert provider.timeouts == [20]  # a preview doesn't wait out the slow retry
     assert provider.imported == []
+
+
+class _StallingPage(_FakeResponse):
+    """A page whose body stops arriving partway, as urllib3 reports it."""
+
+    @property
+    def raw(self):
+        import urllib3
+
+        class _Raw:
+            def read(self, amount=None, decode_content=False):
+                raise urllib3.exceptions.ReadTimeoutError(None, "https://example.com/soup", "Read timed out.")
+
+        return _Raw()
+
+
+def test_a_stalled_download_is_tried_again_not_rejected(monkeypatch):
+    """R5: the urllib3 error reached the catch-all and the page was rejected for good."""
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    page = _StallingPage(200, "", url="https://example.com/soup")
+    ok, error, transient = RecipeVerifier(_FakeSession(page), language_filter_enabled=False).verify_recipe(
+        "https://example.com/soup"
+    )
+    assert (ok, transient) == (False, True)
+    assert "stopped arriving" in error
+
+
+def test_an_unknown_charset_still_reads_the_page(monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    page = _FakeResponse(200, "<html><body><div class='wprm-recipe'>Soup</div></body></html>", url="https://example.com/soup")
+    page.encoding = "x-made-up-charset"
+    _ok, error, _transient = RecipeVerifier(_FakeSession(page), language_filter_enabled=False).verify_recipe(
+        "https://example.com/soup"
+    )
+    assert not str(error or "").startswith("Exception:")

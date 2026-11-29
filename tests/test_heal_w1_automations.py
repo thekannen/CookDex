@@ -555,3 +555,25 @@ def test_the_policy_key_names_the_automation_and_its_steps():
     key = policy_key(WORKFLOW_TASK, store.workflow_options(record))
     assert key.startswith(f"workflow:{record['id']}:") and len(key.split(":")[-1]) == 16
     assert policy_key(WORKFLOW_TASK, {}) == "workflow:"
+
+
+def test_the_listing_says_when_an_approval_was_withdrawn(tmp_path: Path, monkeypatch):
+    """#241: an automation that is on but lost its approval has its scheduled runs skipped."""
+    app, _ = _make_app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        _login(client)
+        backup = next(i for i in client.get(f"{API}/automations").json()["items"] if i["builtin"] == "nightly-backup")
+        assert backup["approval_withdrawn"] is False
+        on = client.post(f"{API}/automations/{backup['id']}/enabled",
+                         json={"enabled": True, "start_at": START, "allow_changes": True}, headers=_CSRF)
+        assert _by_name(on.json(), backup["name"])["approval_withdrawn"] is False
+
+        state = app.state.services.state
+        record = store.load(state)["items"][backup["id"]]
+        store.set_approved(state, record, False)
+        listed = _by_name(client.get(f"{API}/automations").json(), backup["name"])
+        assert listed["enabled"] is True and listed["approved"] is False
+        assert listed["approval_withdrawn"] is True
+
+        off = client.post(f"{API}/automations/{backup['id']}/enabled", json={"enabled": False}, headers=_CSRF)
+        assert _by_name(off.json(), backup["name"])["approval_withdrawn"] is False

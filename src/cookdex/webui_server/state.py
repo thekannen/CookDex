@@ -5,7 +5,6 @@ import logging
 import os
 import signal
 import sqlite3
-import subprocess  # nosec B404
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -20,29 +19,44 @@ logger = logging.getLogger(__name__)
 
 
 
-def _group_belongs_to_run(pgid: int, run_id: str) -> bool:
-    """Whether the process leading *pgid* is still that run's job, not a reused id."""
+# Where Linux shows each process's environment and parent; tests point it elsewhere.
+_PROC = Path("/proc")
+
+
+def _orphaned_job(pgid: int, run_id: str) -> str:
+    """Whether the process leading *pgid* is that run's job, left behind by a
+    server that's gone: "yes", or why it's left alone ("" when there's nothing
+    to say, like a process that's already gone)."""
     if pgid <= 1 or pgid == os.getpid() or (hasattr(os, "getpgrp") and pgid == os.getpgrp()):
-        return False
-    proc = Path("/proc")
-    if not proc.is_dir():
-        return True  # no way to look closer (macOS); the group id alone has to do
+        return ""
+    if not _PROC.is_dir():
+        return "this system can't show whether it's still that run's job"
     try:
-        environ = (proc / str(pgid) / "environ").read_bytes()
+        environ = (_PROC / str(pgid) / "environ").read_bytes()
+        stat = (_PROC / str(pgid) / "stat").read_text()
     except OSError:
-        return False
-    return f"{RUN_ID_ENV}={run_id}".encode() in environ.split(b"\0")
+        return ""  # gone
+    if f"{RUN_ID_ENV}={run_id}".encode() not in environ.split(b"\0"):
+        return ""  # the id now belongs to another process
+    # A job whose server died is handed to init (pid 1). One with another
+    # parent still has its server: another CookDex using this state.db.
+    parent = stat.rpartition(")")[2].split()[1:2]
+    if parent != ["1"]:
+        return "its CookDex server is still running"
+    return "yes"
 
 
 def end_process_group(pgid: int, run_id: str, *, grace_seconds: float = 2.0) -> bool:
-    """End a job left running by a server that crashed. True when one was ended."""
-    if not _group_belongs_to_run(pgid, run_id):
+    """End a job left running by a server that crashed. True when one was ended.
+
+    Only a job whose identity can be checked (Linux) is ended; anywhere else,
+    or while its server is still alive, it's left alone with a warning.
+    """
+    verdict = _orphaned_job(pgid, run_id)
+    if verdict != "yes":
+        if verdict:
+            logger.warning("Run %s may still be running as process %s, left alone: %s", run_id, pgid, verdict)
         return False
-    if not hasattr(os, "killpg"):  # Windows: no process groups, end the tree under the job
-        result = subprocess.run(  # nosec B603 B607
-            ["taskkill", "/PID", str(int(pgid)), "/T", "/F"], capture_output=True, check=False
-        )
-        return result.returncode == 0
     try:
         os.killpg(pgid, signal.SIGTERM)
     except OSError:

@@ -2,22 +2,21 @@
 from __future__ import annotations
 
 import os
+import signal
 import sqlite3
-import subprocess
 import sys
 import time
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
 from cookdex.webui_server import migrations
+from cookdex.webui_server import state as state_module
 from cookdex.webui_server.migrations import MIGRATIONS, current_version, migrate
 from cookdex.webui_server.runner import RunQueueManager
 from cookdex.webui_server.state import StateStore
 from cookdex.webui_server.tasks import TaskExecution
-
-posix_only = pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 
 
 def _manager(tmp_path: Path, execution: TaskExecution, *, max_log_files: int = 50):
@@ -103,42 +102,61 @@ def _running(store: StateStore, tmp_path: Path, run_id: str, pgid: int) -> None:
     store.set_run_process_group(run_id, pgid)
 
 
-@posix_only
-def test_recovery_ends_a_job_left_running(tmp_path):
-    store = StateStore(tmp_path / "state.db")
-    store.initialize(["clean-recipes"])
-    orphan = subprocess.Popen(  # noqa: S603 - the test's own interpreter
-        [sys.executable, "-c", "import time; time.sleep(60)"],
-        env={**os.environ, "COOKDEX_RUN_ID": "run-o"}, start_new_session=True,
-    )
-    try:
-        _running(store, tmp_path, "run-o", orphan.pid)
-        assert store.recover_interrupted_runs() == 1
-        assert orphan.wait(timeout=10) is not None
-        assert store.get_run("run-o")["status"] == "failed"
-    finally:
-        if orphan.poll() is None:
-            orphan.kill()
+PGID = 424242
 
 
-@posix_only
-def test_recovery_never_signals_its_own_process_group(tmp_path):
+def _fake_proc(root: Path, *, run_id: str | None = "run-o", parent: int = 1) -> Path:
+    """A /proc with one process leading group PGID."""
+    folder = root / "proc" / str(PGID)
+    folder.mkdir(parents=True)
+    env = [b"PATH=/usr/bin"] + ([f"COOKDEX_RUN_ID={run_id}".encode()] if run_id else [])
+    (folder / "environ").write_bytes(b"\0".join(env) + b"\0")
+    (folder / "stat").write_text(f"{PGID} (python3 (job)) S {parent} {PGID} {PGID} 0")
+    return root / "proc"
+
+
+def _recover(tmp_path: Path, monkeypatch, proc: Path):
     store = StateStore(tmp_path / "state.db")
     store.initialize(["clean-recipes"])
-    _running(store, tmp_path, "run-self", os.getpgrp())
-    with patch("os.killpg") as killpg:
-        assert store.recover_interrupted_runs() == 1
+    _running(store, tmp_path, "run-o", PGID)
+    monkeypatch.setattr(state_module, "_PROC", proc)
+    killpg = Mock(side_effect=[None, ProcessLookupError()])  # SIGTERM, then it's gone
+    monkeypatch.setattr(state_module.os, "killpg", killpg, raising=False)
+    assert store.recover_interrupted_runs() == 1
+    assert store.get_run("run-o")["status"] == "failed"
+    return killpg
+
+
+def test_recovery_ends_a_verified_orphan(tmp_path, monkeypatch):
+    killpg = _recover(tmp_path, monkeypatch, _fake_proc(tmp_path))
+    assert killpg.call_args_list[0].args == (PGID, signal.SIGTERM)
+
+
+def test_a_reused_process_id_is_left_alone(tmp_path, monkeypatch):
+    killpg = _recover(tmp_path, monkeypatch, _fake_proc(tmp_path, run_id="another-run"))
     killpg.assert_not_called()
 
 
-def test_recovery_skips_a_group_that_is_gone(tmp_path):
+def test_a_job_whose_server_is_still_alive_is_left_alone(tmp_path, monkeypatch, caplog):
+    killpg = _recover(tmp_path, monkeypatch, _fake_proc(tmp_path, parent=5150))
+    killpg.assert_not_called()
+    assert "still running" in caplog.text and "run-o" in caplog.text
+
+
+def test_where_the_job_cant_be_checked_it_is_left_alone_with_a_warning(tmp_path, monkeypatch, caplog):
+    killpg = _recover(tmp_path, monkeypatch, tmp_path / "no-proc-here")
+    killpg.assert_not_called()
+    assert "run-o" in caplog.text and "left alone" in caplog.text
+
+
+def test_recovery_never_signals_its_own_process_group(tmp_path, monkeypatch):
     store = StateStore(tmp_path / "state.db")
     store.initialize(["clean-recipes"])
-    finished = subprocess.Popen([sys.executable, "-c", "pass"])  # noqa: S603
-    finished.wait()
-    _running(store, tmp_path, "run-gone", finished.pid)
+    _running(store, tmp_path, "run-self", os.getpid())
+    killpg = Mock()
+    monkeypatch.setattr(state_module.os, "killpg", killpg, raising=False)
     assert store.recover_interrupted_runs() == 1
-    assert store.get_run("run-gone")["status"] == "failed"
+    killpg.assert_not_called()
 
 
 # ── T19: migrations ──

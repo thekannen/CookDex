@@ -7,6 +7,7 @@ import Icon from "../../components/Icon";
 import StopRunButton from "../activity/StopRunButton";
 import { api, scrollBehavior } from "../../utils.jsx";
 import { useOrganizeList } from "./useOrganizeList";
+import { FilterChips, StagedRow, TableHead } from "./OrganizeTable";
 import { useProvider } from "../provider/useProvider";
 import CookbooksPanel from "./CookbooksPanel";
 import ImportExport from "./ImportExport";
@@ -245,23 +246,15 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <div className="chip-row" role="group" aria-label="Show">
-          {[
+        <FilterChips
+          options={[
             { id: "all", label: "All" },
             { id: "suggested", label: `Suggested merges${list.data ? ` (${list.data.suggested_merges})` : ""}` },
             { id: "unused", label: `Unused${list.data ? ` (${list.data.unused})` : ""}` },
-          ].map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={`chip-btn${filter === option.id ? " active" : ""}`}
-              aria-pressed={filter === option.id}
-              onClick={() => setFilter(option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+          ]}
+          value={filter}
+          onChange={setFilter}
+        />
         {filter === "suggested" && list.data?.suggested_merges ? (
           <button type="button" className="ghost small" onClick={stageAllSuggestions}>Merge all suggested</button>
         ) : null}
@@ -288,23 +281,11 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
         </p>
       ) : (
         <div className="organize-table" role="table" aria-label={kindMeta.label}>
-          <div className="organize-row organize-row-head" role="row">
-            <span role="columnheader">Name</span>
-            <span role="columnheader" className="num">Recipes</span>
-            <span role="columnheader">Suggestion</span>
-            <span role="columnheader" className="sr-only">Actions</span>
-          </div>
+          <TableHead name="Name" count="Recipes" />
           {created.map((change) => (
-            <div key={change.id} className="organize-row is-staged" role="row">
-              <span role="cell" className="organize-name">
-                <strong>{change.to.name}</strong> <span className="staged-note">New</span>
-              </span>
-              <span role="cell" className="num">0</span>
-              <span role="cell" />
-              <span role="cell" className="organize-actions">
-                <button type="button" className="ghost small" onClick={() => unstage(change.id)}>Undo</button>
-              </span>
-            </div>
+            <StagedRow key={change.id} count={0} onUndo={() => unstage(change.id)}>
+              <strong>{change.to.name}</strong> <span className="staged-note">New</span>
+            </StagedRow>
           ))}
           {visible.map((item) => (
             <OrganizeRow
@@ -434,17 +415,10 @@ function OrganizeRow({ item, kind, change, targets, onStage, onUnstage }) {
 
   if (change) {
     return (
-      <div className={`organize-row is-staged staged-${change.op}`} role="row">
-        <span role="cell" className="organize-name">
-          <span className="old">{item.name}</span>
-          <span className="staged-note">{describeChange(change, { short: true })}</span>
-        </span>
-        <span role="cell" className="num">{item.count}</span>
-        <span role="cell" />
-        <span role="cell" className="organize-actions">
-          <button type="button" className="ghost small" onClick={onUnstage}>Undo</button>
-        </span>
-      </div>
+      <StagedRow op={change.op} count={item.count} onUndo={onUnstage}>
+        <span className="old">{item.name}</span>
+        <span className="staged-note">{describeChange(change, { short: true })}</span>
+      </StagedRow>
     );
   }
 

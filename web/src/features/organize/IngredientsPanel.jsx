@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
 import { useOrganizeList } from "./useOrganizeList";
+import { FilterChips, StagedRow, TableHead } from "./OrganizeTable";
 import { bulkSuggestedMerges, bulkUnusedDeletes, describeChange, isUnused, onShoppingList } from "./model.mjs";
 import { aliasesToText, ingredientEdit, textToAliases } from "./ingredients.mjs";
 
@@ -73,19 +74,7 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
           value={search}
           onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }}
         />
-        <div className="chip-row" role="group" aria-label="Show">
-          {filters.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={`chip-btn${filter === option.id ? " active" : ""}`}
-              aria-pressed={filter === option.id}
-              onClick={() => { setFilter(option.id); setLimit(PAGE); }}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        <FilterChips options={filters} value={filter} onChange={(id) => { setFilter(id); setLimit(PAGE); }} />
         {filter === "suggested" && list.data?.suggested_merges ? (
           <button type="button" className="ghost small" onClick={stageAllSuggestions}>Merge all suggested</button>
         ) : null}
@@ -112,12 +101,7 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
 
       {list.data ? (
         <div className="organize-table" role="table" aria-label={copy.title}>
-          <div className="organize-row organize-row-head" role="row">
-            <span role="columnheader">{copy.noun}</span>
-            <span role="columnheader" className="num">Recipes</span>
-            <span role="columnheader">Suggestion</span>
-            <span role="columnheader" className="sr-only">Actions</span>
-          </div>
+          <TableHead name={copy.noun} count="Recipes" />
           {adding ? (
             <IngredientForm
               kind={kind}
@@ -131,18 +115,11 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
             />
           ) : null}
           {created.map((change) => (
-            <div key={change.id} className="organize-row is-staged" role="row">
-              <span role="cell" className="organize-name">
-                <strong>{change.to.name}</strong>
-                {change.to.abbreviation ? <span className="muted"> ({change.to.abbreviation})</span> : null}
-                <span className="staged-note">New</span>
-              </span>
-              <span role="cell" className="num">0</span>
-              <span role="cell" />
-              <span role="cell" className="organize-actions">
-                <button type="button" className="ghost small" onClick={() => onUnstage(change.id)}>Undo</button>
-              </span>
-            </div>
+            <StagedRow key={change.id} count={0} onUndo={() => onUnstage(change.id)}>
+              <strong>{change.to.name}</strong>
+              {change.to.abbreviation ? <span className="muted"> ({change.to.abbreviation})</span> : null}
+              <span className="staged-note">New</span>
+            </StagedRow>
           ))}
           {visible.length === 0 ? (
             items.length === 0 && created.length === 0 ? (
@@ -264,18 +241,11 @@ function IngredientRow({ kind, noun, item, change, targets, labelOptions, withLa
       ? labelOptions.find((l) => l.id === change.to.label_id)
       : null;
     return (
-      <div className={`organize-row is-staged staged-${change.op}`} role="row">
-        <span role="cell" className="organize-name">
-          <span className="old">{item.name}</span>
-          <span className="staged-note">{describeChange(change, { short: true })}</span>
-          {nextLabel && nextLabel.id !== item.label_id ? <LabelChip label={nextLabel} /> : null}
-        </span>
-        <span role="cell" className="num">{item.count ?? "–"}</span>
-        <span role="cell" />
-        <span role="cell" className="organize-actions">
-          <button type="button" className="ghost small" onClick={onUnstage}>Undo</button>
-        </span>
-      </div>
+      <StagedRow op={change.op} count={item.count ?? "–"} onUndo={onUnstage}>
+        <span className="old">{item.name}</span>
+        <span className="staged-note">{describeChange(change, { short: true })}</span>
+        {nextLabel && nextLabel.id !== item.label_id ? <LabelChip label={nextLabel} /> : null}
+      </StagedRow>
     );
   }
 

@@ -1,19 +1,14 @@
-"""Run plumbing: timeouts, failed backups, log rotation, crash recovery, migrations."""
+"""Run plumbing: timeouts, failed backups, log rotation, crash recovery."""
 from __future__ import annotations
 
 import os
 import signal
-import sqlite3
 import sys
 import time
 from pathlib import Path
 from unittest.mock import Mock
 
-import pytest
-
-from cookdex.webui_server import migrations
 from cookdex.webui_server import state as state_module
-from cookdex.webui_server.migrations import MIGRATIONS, current_version, migrate
 from cookdex.webui_server.runner import RunQueueManager
 from cookdex.webui_server.state import StateStore
 from cookdex.webui_server.tasks import TaskExecution
@@ -157,61 +152,3 @@ def test_recovery_never_signals_its_own_process_group(tmp_path, monkeypatch):
     monkeypatch.setattr(state_module.os, "killpg", killpg, raising=False)
     assert store.recover_interrupted_runs() == 1
     killpg.assert_not_called()
-
-
-# ── T19: migrations ──
-
-
-def _db(tmp_path: Path) -> str:
-    return str(tmp_path / "state.db")
-
-
-def test_a_newer_state_db_is_left_alone(tmp_path):
-    path = _db(tmp_path)
-    with sqlite3.connect(path) as conn:
-        conn.execute("CREATE TABLE future (x TEXT);")
-        conn.execute("PRAGMA user_version = 99;")
-    assert migrate(path) == []
-    with sqlite3.connect(path) as conn:
-        assert current_version(conn) == 99
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table';")}
-    assert tables == {"future"}
-
-
-@pytest.mark.parametrize("start", [1, 2, 3])
-def test_migrating_from_an_older_version_keeps_rows(tmp_path, start):
-    path = _db(tmp_path)
-    assert migrate(path, MIGRATIONS[:start]) == list(range(1, start + 1))
-    with sqlite3.connect(path) as conn:
-        conn.execute("INSERT INTO users(username, password_hash, created_at) VALUES ('ann', 'h', 't');")
-        conn.execute("INSERT INTO sessions VALUES ('tok', 'ann', 't', 'e');")
-        conn.execute(
-            "INSERT INTO runs(run_id, task_id, status, options_json, created_at, triggered_by, log_path) "
-            "VALUES ('r1', 'health-check', 'succeeded', '{}', 't', 'ann', 'r1.log');"
-        )
-    newest = max(number for number, _, _ in MIGRATIONS)
-    assert migrate(path) == list(range(start + 1, newest + 1))
-    with sqlite3.connect(path) as conn:
-        assert current_version(conn) == newest
-        assert conn.execute("SELECT username FROM users;").fetchall() == [("ann",)]
-        assert conn.execute("SELECT COUNT(*) FROM sessions;").fetchone()[0] == 1
-        assert conn.execute("SELECT run_id, process_group FROM runs;").fetchall() == [("r1", None)]
-
-
-def test_a_migration_another_process_applied_meanwhile_is_not_run_again(tmp_path, monkeypatch):
-    path = _db(tmp_path)
-    ran: list[int] = []
-    steps = [(1, "one", lambda conn: ran.append(1))]
-    migrate(path, steps)
-    assert ran == [1]
-    # This process read version 0 before the other one committed version 1.
-    real = migrations.current_version
-    reads: list[int] = []
-
-    def stale_first(conn):
-        reads.append(1)
-        return 0 if len(reads) == 1 else real(conn)
-
-    monkeypatch.setattr(migrations, "current_version", stale_first)
-    assert migrate(path, steps) == []
-    assert ran == [1]

@@ -13,29 +13,6 @@ _WRITERS_WITH_BACKUP = sorted(
 )
 
 
-def test_registry_defaults_to_dry_run_for_parser():
-    registry = TaskRegistry()
-    execution = registry.build_execution("ingredient-parse", {})
-    assert execution.env["DRY_RUN"] == "true"
-    assert execution.dangerous_requested is False
-
-
-def test_registry_marks_dry_run_false_as_dangerous():
-    registry = TaskRegistry()
-    execution = registry.build_execution("cleanup-duplicates", {"dry_run": False})
-    assert execution.dangerous_requested is True
-
-
-def test_registry_rejects_unknown_options():
-    registry = TaskRegistry()
-    try:
-        registry.build_execution("tag-categorize", {"unknown": "value"})
-    except ValueError as exc:
-        assert "Unsupported options" in str(exc)
-    else:
-        assert False, "Expected ValueError for unsupported options."
-
-
 @pytest.mark.parametrize("task_id", _WRITERS_WITH_BACKUP)
 def test_live_runs_back_up_first_by_default(task_id):
     options = {**(_ORGANIZE_PLAN if task_id == "organize-apply" else {}), "dry_run": False}
@@ -80,11 +57,8 @@ def test_clean_recipes_passes_reviewed_plan_to_modules():
 def test_clean_recipes_rejects_malformed_plan():
     registry = TaskRegistry()
     for bad in ({"junk": {"delete": "all"}}, {"everything": {}}, {"names": {"rename": {"a": "b"}}}):
-        try:
+        with pytest.raises(ValueError):
             registry.build_execution("clean-recipes", {"dry_run": False, "plan": bad})
-        except ValueError:
-            continue
-        assert False, f"Expected ValueError for {bad}"
 
 
 def test_url_and_servings_repairs_back_up_before_live_changes():

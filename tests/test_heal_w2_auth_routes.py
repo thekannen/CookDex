@@ -1,48 +1,21 @@
 """T11: signed-out, stale and under-privileged requests are refused on every route."""
 from __future__ import annotations
 
-import importlib
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from cryptography.fernet import Fernet
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from cookdex.webui_server.deps import require_editor_session, require_owner_session, require_session
 from cookdex.webui_server.security import hash_password
-from tests.test_webui_app import _CSRF, _login_as, _seed_config_root
+from tests.webapp import BASE, OWNER, make_app
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import login_as as login
 
-BASE = "/cookdex/api/v1"
-OWNER = ("admin", "Secret-pass1")
 EDITOR = ("cook", "Editor-pass1")
-
-
-def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **env: str):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-    values = {
-        "MO_WEBUI_MASTER_KEY": Fernet.generate_key().decode("utf-8"),
-        "WEB_BOOTSTRAP_PASSWORD": OWNER[1],
-        "WEB_BOOTSTRAP_USER": OWNER[0],
-        "WEB_STATE_DB_PATH": str(tmp_path / "state.db"),
-        "WEB_BASE_PATH": "/cookdex",
-        "WEB_CONFIG_ROOT": str(config_root),
-        "WEB_COOKIE_SECURE": "false",
-        "MEALIE_URL": "http://127.0.0.1:9/api",
-        "MEALIE_API_KEY": "placeholder",
-        **env,
-    }
-    for key, value in values.items():
-        monkeypatch.setenv(key, value)
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    return app_module.create_app()
-
-
-login = _login_as
 
 
 def _needs(route: APIRoute) -> str:
@@ -96,7 +69,7 @@ PUBLIC = {
 
 @pytest.fixture
 def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    return make_app(tmp_path, monkeypatch)
+    return make_app(tmp_path, monkeypatch)[0]
 
 
 @pytest.fixture

@@ -119,7 +119,7 @@ def test_guarded_owner_mutations_allow_safe_changes(tmp_path: Path):
     assert store.get_user("editor")["role"] == "owner"
 
 
-def test_prune_runs_keeps_newest_and_drops_orphan_logs(tmp_path, monkeypatch):
+def test_prune_runs_keeps_newest_and_drops_the_rest_with_their_run_log_rows(tmp_path, monkeypatch):
     from cookdex.webui_server import state as state_mod
     from cookdex.webui_server.state import StateStore
 

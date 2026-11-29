@@ -4,6 +4,7 @@ import pytest
 
 from cookdex.config import normalize_mealie_url, require_mealie_url
 from cookdex.webui_server.routers import settings_api
+from tests.fakes import FakeResponse
 
 
 @pytest.mark.parametrize(
@@ -26,21 +27,7 @@ def test_require_mealie_url_appends_api() -> None:
     assert require_mealie_url("http://mealie:9000/") == "http://mealie:9000/api"
 
 
-class _Response:
-    text = ""
-
-    def __init__(self, status_code: int, payload=None, *, html: bool = False) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        self._html = html
-
-    def json(self):
-        if self._html:
-            raise ValueError("not json")
-        return self._payload
-
-
-def _patch(monkeypatch, responses: dict[str, _Response]) -> list[str]:
+def _patch(monkeypatch, responses: dict[str, FakeResponse]) -> list[str]:
     seen: list[str] = []
 
     def fake_request(self, method, url, **kwargs):
@@ -48,7 +35,7 @@ def _patch(monkeypatch, responses: dict[str, _Response]) -> list[str]:
         for suffix, response in responses.items():
             if url.endswith(suffix):
                 return response
-        return _Response(404, {"detail": "Not found"})
+        return FakeResponse(404, {"detail": "Not found"})
 
     monkeypatch.setattr(settings_api, "_validate_service_url", lambda url, allow_private=False: url)
     monkeypatch.setattr(settings_api.requests.Session, "request", fake_request)
@@ -58,7 +45,7 @@ def _patch(monkeypatch, responses: dict[str, _Response]) -> list[str]:
 def test_mealie_test_rejects_html_frontend(monkeypatch) -> None:
     # Mealie's web UI answers any path with 200 and an HTML page.
     monkeypatch.setattr(settings_api, "normalize_mealie_url", lambda url: url)
-    _patch(monkeypatch, {"/users/self": _Response(200, html=True)})
+    _patch(monkeypatch, {"/users/self": FakeResponse(200, text="<!doctype html>")})
     ok, detail, _ = settings_api._test_mealie_connection("http://mealie:9000", "token")
     assert ok is False
     assert "isn't the Mealie API" in detail
@@ -68,8 +55,8 @@ def test_mealie_test_adds_api_and_reports_user(monkeypatch) -> None:
     seen = _patch(
         monkeypatch,
         {
-            "/api/users/self": _Response(200, {"id": "u1", "username": "admin"}),
-            "/api/about": _Response(200, {"version": "v3.28.0"}),
+            "/api/users/self": FakeResponse(200, {"id": "u1", "username": "admin"}),
+            "/api/about": FakeResponse(200, {"version": "v3.28.0"}),
         },
     )
     ok, detail, capabilities = settings_api._test_mealie_connection("http://mealie:9000", "token")
@@ -80,7 +67,7 @@ def test_mealie_test_adds_api_and_reports_user(monkeypatch) -> None:
 
 
 def test_mealie_test_explains_bad_token(monkeypatch) -> None:
-    _patch(monkeypatch, {"/api/users/self": _Response(401, {"detail": "Unauthorized"})})
+    _patch(monkeypatch, {"/api/users/self": FakeResponse(401, {"detail": "Unauthorized"})})
     ok, detail, _ = settings_api._test_mealie_connection("http://mealie:9000/api", "bad")
     assert ok is False
     assert "rejected the API token" in detail

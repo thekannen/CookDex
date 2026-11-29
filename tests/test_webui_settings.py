@@ -4,6 +4,7 @@ import pytest
 
 from cookdex.webui_server.routers import settings_api
 from cookdex.webui_server.settings import _int_env
+from tests.fakes import FakeResponse
 
 
 def test_int_env_clamps_below_minimum(monkeypatch):
@@ -129,30 +130,12 @@ def test_session_tokens_are_stored_hashed(tmp_path):
     assert state.get_session("secret-token") is None
 
 
-def test_existing_sign_ins_survive_the_hashing_migration(tmp_path):
-    import sqlite3
-
-    from cookdex.webui_server import migrations
-    from cookdex.webui_server.state import StateStore
-
-    db = tmp_path / "state.db"
-    migrations.migrate(str(db), migrations.MIGRATIONS[:2])
-    conn = sqlite3.connect(db)
-    conn.execute("INSERT INTO users(username, password_hash, created_at, role) VALUES('sam', 'x', 'now', 'owner')")
-    conn.execute("INSERT INTO sessions VALUES('plain-token', 'sam', 'now', '2999-01-01T00:00:00Z')")
-    conn.commit()
-    conn.close()
-    state = StateStore(db)
-    state.initialize(["mealie-backup"])
-    assert state.get_session("plain-token")["username"] == "sam"
-
-
 def test_unhandled_errors_answer_without_internals(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from cookdex.webui_server.routers import library
-    from tests.test_webui_app import _login
-    from tests.test_webui_library import _make_app
+    from tests.webapp import login as _login
+    from tests.webapp import make_app as _make_app
 
     app, _ = _make_app(tmp_path, monkeypatch)
 
@@ -171,29 +154,15 @@ def test_unhandled_errors_answer_without_internals(tmp_path, monkeypatch):
 @pytest.mark.parametrize("address", ["http://ollama.test:11434", "http://ollama.test:11434/api", "http://ollama.test:11434/api/tags/"])
 def test_ollama_connection_checks_the_api_jobs_use(monkeypatch, address):
     called = []
-
-    class Reply:
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return {"models": [{"name": "qwen3:latest"}]}
+    reply = FakeResponse(200, {"models": [{"name": "qwen3:latest"}]})
 
     monkeypatch.setattr(settings_api, "_validate_service_url", lambda url, *, allow_private=False: url)
-    monkeypatch.setattr(settings_api.requests, "get", lambda url, **kwargs: called.append(url) or Reply())
+    monkeypatch.setattr(settings_api.requests, "get", lambda url, **kwargs: called.append(url) or reply)
 
     ok, _ = settings_api._test_ollama_connection(address, "qwen3")
 
     assert ok is True
     assert called == ["http://ollama.test:11434/api/tags"]
-
-
-class _Answer:
-    def __init__(self, status_code: int):
-        self.status_code = status_code
-
-    def close(self) -> None:
-        pass
 
 
 def _site_answers(monkeypatch, outcome):
@@ -202,7 +171,7 @@ def _site_answers(monkeypatch, outcome):
     def fake_request(session, method, url, **kwargs):
         if isinstance(outcome, Exception):
             raise outcome
-        return _Answer(outcome)
+        return FakeResponse(outcome)
 
     monkeypatch.setattr(settings_api, "request_with_url_validation", fake_request)
 

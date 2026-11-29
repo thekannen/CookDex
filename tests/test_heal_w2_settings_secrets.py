@@ -14,8 +14,9 @@ from fastapi.testclient import TestClient
 from cookdex.webui_server import settings as webui_settings
 from cookdex.webui_server.env_catalog import ENV_VAR_SPECS
 from cookdex.webui_server.routers import settings_api
-from tests.test_heal_w2_auth_routes import BASE, OWNER, login, make_app
-from tests.test_webui_app import _CSRF
+from tests.webapp import BASE, OWNER, make_app
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import login_as as login
 
 
 def _secret_value(key: str) -> str:
@@ -73,7 +74,7 @@ def test_saved_secrets_are_masked_stored_encrypted_and_kept_out_of_the_debug_log
     master_key = Fernet.generate_key().decode()
     for key in SECRET_KEYS:
         monkeypatch.delenv(key, raising=False)
-    app = make_app(tmp_path, monkeypatch, MO_WEBUI_MASTER_KEY=master_key)
+    app = make_app(tmp_path, monkeypatch, MO_WEBUI_MASTER_KEY=master_key)[0]
     with _owner(app) as client:
         saved = client.put(
             f"{BASE}/settings",
@@ -110,7 +111,7 @@ def test_saved_secrets_are_masked_stored_encrypted_and_kept_out_of_the_debug_log
         assert _plaintext(key).encode() not in db_bytes, key
 
     # Starting with another master key can't read the old secrets, but doesn't break.
-    other = make_app(tmp_path, monkeypatch, MO_WEBUI_MASTER_KEY=Fernet.generate_key().decode())
+    other = make_app(tmp_path, monkeypatch, MO_WEBUI_MASTER_KEY=Fernet.generate_key().decode())[0]
     with _owner(other) as client:
         assert client.get(f"{BASE}/settings").status_code == 200
         assert client.get(f"{BASE}/debug-log").status_code == 200
@@ -120,7 +121,7 @@ def test_debug_report_tests_openai_at_the_saved_gateway(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub_connection_tests, repo_root: Path
 ) -> None:
     """S2: a key saved for LiteLLM or OpenRouter must not be sent to api.openai.com."""
-    app = make_app(tmp_path, monkeypatch)
+    app = make_app(tmp_path, monkeypatch)[0]
     with _owner(app) as client:
         saved = client.put(
             f"{BASE}/settings",
@@ -136,7 +137,7 @@ def test_debug_report_tests_openai_at_the_saved_gateway(
 
 def test_a_save_that_fails_validation_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """B17: the address change must not land without its key being forgotten."""
-    app = make_app(tmp_path, monkeypatch)
+    app = make_app(tmp_path, monkeypatch)[0]
     with _owner(app) as client:
         state = app.state.services.state
         before_settings = state.list_settings()
@@ -153,7 +154,7 @@ def test_a_save_that_fails_validation_writes_nothing(tmp_path: Path, monkeypatch
 
 def test_changing_the_ssh_host_forgets_the_saved_db_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """S10: the database URL (with its password) belongs to the SSH host it was saved with."""
-    app = make_app(tmp_path, monkeypatch)
+    app = make_app(tmp_path, monkeypatch)[0]
     with _owner(app) as client:
         url = "postgresql://mealie:pw@localhost:5432/mealie"
         first = client.put(
@@ -178,7 +179,7 @@ def test_db_test_ignores_the_stored_url_for_another_ssh_endpoint(
     """S10: the DB test must not send the stored password through a host it wasn't saved for."""
     seen: list[dict[str, str]] = []
     monkeypatch.setattr(settings_api, "_test_db_connection", lambda env: seen.append(dict(env)) or (True, "stub"))
-    app = make_app(tmp_path, monkeypatch)
+    app = make_app(tmp_path, monkeypatch)[0]
     with _owner(app) as client:
         url = "postgresql://mealie:pw@localhost:5432/mealie"
         client.put(
@@ -200,7 +201,7 @@ def test_db_test_ignores_the_stored_url_for_another_ssh_endpoint(
 
 def test_renaming_a_discover_source_to_an_existing_url_is_409(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """B32."""
-    app = make_app(tmp_path, monkeypatch)
+    app = make_app(tmp_path, monkeypatch)[0]
     with _owner(app) as client:
         store = settings_api._get_dredger_store()
         first = store.add_site("https://one.example", label="One")

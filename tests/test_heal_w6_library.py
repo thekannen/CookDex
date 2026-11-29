@@ -5,8 +5,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from tests.test_webui_app import _login
-from tests.test_webui_library import _finished_run, _make_app
+from tests.webapp import login as _login
+from tests.webapp import finished_run as _finished_run
+from tests.webapp import make_app as _make_app
 
 _FULL_PREVIEW = [
     {"source": "j", "kind": "recipe_delete", "items": [

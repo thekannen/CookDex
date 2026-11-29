@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -174,12 +176,16 @@ def _manager(tmp_path, plans):
     return manager, state
 
 
-def _wait_for(predicate, timeout=15.0):
+# Longer than any test needs, so a slow machine can't end it early; stop() or cancel() does.
+LONG_JOB_SECONDS = 120
+
+
+def _wait_for(predicate, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return True
-        time.sleep(0.05)
+        time.sleep(0.02)
     return False
 
 
@@ -189,7 +195,7 @@ def test_light_change_finishes_while_a_long_job_runs(tmp_path):
         "quick": lanes.RunLane(lanes.LIGHT, frozenset({"tags:dinner"})),
     })
     try:
-        long_run = manager.enqueue("long", {"seconds": 5}, "tester")
+        long_run = manager.enqueue("long", {"seconds": LONG_JOB_SECONDS}, "tester")
         assert _wait_for(lambda: state.get_run(long_run["run_id"])["status"] == "running")
         quick = manager.enqueue("quick", {}, "tester")
         assert _wait_for(lambda: state.get_run(quick["run_id"])["status"] == "succeeded")
@@ -204,11 +210,13 @@ def test_queued_change_says_what_it_waits_for_and_can_be_canceled(tmp_path):
         "quick": lanes.RunLane(lanes.LIGHT, frozenset({"tags:parser: needs review"})),
     })
     try:
-        long_run = manager.enqueue("long", {"seconds": 5}, "tester")
+        long_run = manager.enqueue("long", {"seconds": LONG_JOB_SECONDS}, "tester")
         assert _wait_for(lambda: state.get_run(long_run["run_id"])["status"] == "running")
         manager._progress[long_run["run_id"]] = {"label": "Parsing", "done": 142, "total": 4397}
         quick = manager.enqueue("quick", {}, "tester")
-        time.sleep(0.3)
+        # What the dispatcher asks on each pass: nothing may start while the long job runs.
+        with manager._cond:
+            assert manager._next_startable() is None
         described = manager.describe(state.get_run(quick["run_id"]))
         assert described["status"] == "queued"
         assert described["waiting"]["message"] == "Waiting for long (142 of 4,397) to finish"
@@ -244,7 +252,7 @@ def test_log_rotation_keeps_logs_of_runs_in_use(tmp_path):
     manager = RunQueueManager(None, _FakeRegistry({}), lambda: {}, tmp_path, max_log_files=1)  # type: ignore[arg-type]
     old = tmp_path / "busy.log"
     old.write_text("x")
-    time.sleep(0.01)
+    os.utime(old, (1_000_000_000, 1_000_000_000))
     (tmp_path / "new.log").write_text("y")
     manager._running = {"busy": _slot("busy")}
     manager._rotate_logs()
@@ -254,15 +262,21 @@ def test_log_rotation_keeps_logs_of_runs_in_use(tmp_path):
 # ── Shared cap on Mealie requests ────────────────────────────────────────
 
 
-def _count_concurrency(slot_sets, threads_each=6, hold_seconds=0.05):
+def _count_concurrency(slot_sets, cap, threads_each=6, hold_seconds=0.05):
+    """The most threads that held a slot at once, when *cap* of them should be able to."""
     lock = threading.Lock()
     now = {"in": 0, "max": 0}
+    reached = threading.Event()
 
     def worker(slots):
         with slots.hold():
             with lock:
                 now["in"] += 1
                 now["max"] = max(now["max"], now["in"])
+                if now["in"] >= cap:
+                    reached.set()
+            # Nobody lets go until the cap is reached; then the hold gives any extra thread time to get in.
+            reached.wait(10)
             time.sleep(hold_seconds)
             with lock:
                 now["in"] -= 1
@@ -271,29 +285,46 @@ def _count_concurrency(slot_sets, threads_each=6, hold_seconds=0.05):
     for t in workers:
         t.start()
     for t in workers:
-        t.join(10)
+        t.join(30)
+    assert not any(t.is_alive() for t in workers)
     return now["max"]
+
+
+@contextlib.contextmanager
+def _holding(slots, indexes):
+    """Lock the slot files at *indexes* that are free; yields their descriptors and closes those still listed."""
+    held = [fd for fd in (slots._try(i) for i in indexes) if fd is not None]
+    try:
+        yield held
+    finally:
+        for fd in held:
+            os.close(fd)
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
 def test_jobs_share_one_cap(tmp_path):
     # Two "jobs" with their own slot objects, like two processes would have.
     jobs = [mealie_slots.RequestSlots(tmp_path, 4, lanes.HEAVY) for _ in range(2)]
-    assert _count_concurrency(jobs) <= 2  # 4 slots, 2 kept for light jobs
+    assert _count_concurrency(jobs, cap=2) == 2  # 4 slots, 2 kept for light jobs
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
 def test_light_job_gets_a_slot_while_a_long_job_uses_its_share(tmp_path):
     heavy = mealie_slots.RequestSlots(tmp_path, 4, lanes.HEAVY)
-    held = [heavy._try(i) for i in heavy.candidates]
-    assert all(fd is not None for fd in held)
     light = mealie_slots.RequestSlots(tmp_path, 4, lanes.LIGHT)
-    started = time.monotonic()
-    with light.hold():
-        pass
-    assert time.monotonic() - started < 0.5
+    got_one = threading.Event()
+
+    def take_one():
+        with light.hold():
+            got_one.set()
+
+    with _holding(heavy, heavy.candidates) as held:
+        assert len(held) == len(heavy.candidates)
+        # hold() has no time limit of its own, so a thread keeps a broken one from hanging the run.
+        threading.Thread(target=take_one, daemon=True).start()
+        assert got_one.wait(10)
     # And a light job alone never sends more than two requests at once.
-    assert _count_concurrency([light]) <= 2
+    assert _count_concurrency([light], cap=2) == 2
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
@@ -305,18 +336,21 @@ def test_cap_holds_across_processes(tmp_path):
         f"s = RequestSlots(Path({str(tmp_path)!r}), 3, 'heavy')\n"
         "fds = [s._try(i) for i in s.candidates]\n"
         f"Path({str(ready)!r}).write_text(str(sum(fd is not None for fd in fds)))\n"
-        "time.sleep(30)\n",
-    ], env={**__import__("os").environ, "PYTHONPATH": str(Path(organize_apply.__file__).parents[1])})
+        "time.sleep(120)\n",
+    ], env={**os.environ, "PYTHONPATH": str(Path(organize_apply.__file__).parents[1])})
     try:
-        assert _wait_for(ready.exists)
+        # The file shows up before its text does, so wait for the text.
+        assert _wait_for(lambda: ready.exists() and ready.read_text() != "")
         assert ready.read_text() == "1"
         mine = mealie_slots.RequestSlots(tmp_path, 3, lanes.HEAVY)
-        assert [mine._try(i) for i in mine.candidates] == [None]
+        with _holding(mine, mine.candidates) as held:
+            assert held == []
     finally:
         child.kill()
         child.wait()
     # The lock goes with the process, so nothing stays stuck.
-    assert mine._try(0) is not None
+    with _holding(mine, [0]) as held:
+        assert len(held) == 1
 
 
 def test_no_shared_cap_outside_the_runner(monkeypatch):
@@ -371,37 +405,44 @@ def test_organize_stops_when_mealie_doesnt_answer(monkeypatch, tmp_path, capsys)
 # ── The web UI's own reads ───────────────────────────────────────────────
 
 
-def _hold_all(tmp_path, limit):
-    holder = mealie_slots.RequestSlots(tmp_path, limit, lanes.LIGHT)
-    return [fd for fd in (holder._try(i) for i in range(limit)) if fd is not None]
+def _holding_all(tmp_path, limit):
+    return _holding(mealie_slots.RequestSlots(tmp_path, limit, lanes.LIGHT), range(limit))
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
 def test_web_ui_tries_the_kept_slots_first(tmp_path):
-    ui = mealie_slots.RequestSlots(tmp_path, 8, mealie_slots.UI, max_wait=1.0)
+    # A long max_wait, so no thread goes ahead without a slot and inflates the count.
+    ui = mealie_slots.RequestSlots(tmp_path, 8, mealie_slots.UI, max_wait=30.0)
     assert ui.candidates[:2] == [7, 6]
-    assert _count_concurrency([ui], threads_each=8, hold_seconds=0.1) <= mealie_slots.UI_PER_PROCESS
+    cap = mealie_slots.UI_PER_PROCESS
+    assert _count_concurrency([ui], cap=cap, threads_each=8, hold_seconds=0.1) == cap
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
-def test_a_page_never_waits_long_behind_jobs(tmp_path):
-    held = _hold_all(tmp_path, 4)
-    assert len(held) == 4
+def test_a_page_never_waits_long_behind_jobs(tmp_path, monkeypatch):
+    # Waiting the default instead of this slot's own max_wait would break the bound below.
+    monkeypatch.setattr(mealie_slots, "UI_MAX_WAIT_SECONDS", 60.0)
     ui = mealie_slots.RequestSlots(tmp_path, 4, mealie_slots.UI, max_wait=0.3)
-    started = time.monotonic()
-    with ui.hold():
-        waited = time.monotonic() - started
-    assert 0.25 <= waited < 1.0
+    with _holding_all(tmp_path, 4) as held:
+        assert len(held) == 4
+        started = time.monotonic()
+        with ui.hold():
+            waited = time.monotonic() - started
+    assert 0.25 <= waited < 10
     assert ui.overflowed == 1
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
 def test_a_page_takes_a_slot_that_frees_up_while_it_waits(tmp_path):
-    held = _hold_all(tmp_path, 2)
-    ui = mealie_slots.RequestSlots(tmp_path, 2, mealie_slots.UI, max_wait=2.0)
-    threading.Timer(0.2, lambda: __import__("os").close(held.pop())).start()
-    with ui.hold():
-        pass
+    ui = mealie_slots.RequestSlots(tmp_path, 2, mealie_slots.UI, max_wait=30.0)
+    with _holding_all(tmp_path, 2) as held:
+        release = threading.Timer(0.2, os.close, [held.pop()])
+        release.start()
+        try:
+            with ui.hold():
+                pass
+        finally:
+            release.join()
     assert ui.overflowed == 0
 
 

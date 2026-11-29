@@ -10,31 +10,7 @@ from cookdex.recipe_deduplicator import RecipeDeduplicator
 from cookdex.recipe_junk_filter import RecipeJunkFilter
 from cookdex.recipe_name_normalizer import RecipeNameNormalizer
 from cookdex.reporting import read_results
-
-
-class FakeClient:
-    def __init__(self, recipes: list[dict]) -> None:
-        self.recipes = {r["slug"]: r for r in recipes}
-        self.deleted: list[str] = []
-        self.patched: dict[str, dict] = {}
-
-    def get_recipes(self):
-        return list(self.recipes.values())
-
-    def get_recipe(self, slug):
-        return self.recipes[slug]
-
-    def delete_recipe(self, slug):
-        self.deleted.append(slug)
-
-    def patch_recipe(self, slug, payload):
-        self.patched[slug] = payload
-
-    def recipe_export_formats(self):
-        return {}
-
-    def get_recipe_image(self, recipe_id):
-        return None
+from tests.fakes import FakeMealie
 
 
 def _full(slug, name, *, ingredients=True, steps=True, url=None):
@@ -55,7 +31,7 @@ def _plan(monkeypatch, tmp_path: Path, plan: dict) -> Path:
 
 
 def test_junk_filter_deletes_only_approved_items_including_review_candidates(monkeypatch, tmp_path):
-    client = FakeClient([
+    client = FakeMealie([
         _full("privacy-policy", "Privacy Policy", ingredients=False, steps=False),
         _full("untitled-recipe", "Untitled Recipe", ingredients=False, steps=False),
         _full("gift-guide", "Kitchen Gadget Gift Guide 2026"),
@@ -74,7 +50,7 @@ def test_junk_filter_deletes_only_approved_items_including_review_candidates(mon
 
 
 def test_junk_filter_preview_lists_review_candidates(monkeypatch, tmp_path):
-    client = FakeClient([_full("gift-guide", "Kitchen Gadget Gift Guide 2026")])
+    client = FakeMealie([_full("gift-guide", "Kitchen Gadget Gift Guide 2026")])
     results = tmp_path / "results.jsonl"
     monkeypatch.delenv("COOKDEX_APPLY_PLAN", raising=False)
     monkeypatch.setenv("COOKDEX_RESULT_PATH", str(results))
@@ -91,7 +67,7 @@ def test_junk_filter_preview_lists_review_candidates(monkeypatch, tmp_path):
 
 def test_deduplicator_skips_unapproved_duplicates(monkeypatch, tmp_path):
     url = "https://example.com/chili"
-    client = FakeClient([
+    client = FakeMealie([
         _full("weeknight-chili-better", "Weeknight Chili (Better)", url=url),
         _full("weeknight-chili", "weeknight-chili", url=url),
         _full("weeknight-chili-copy", "Weeknight Chili (Copy)", url=url),
@@ -104,7 +80,7 @@ def test_deduplicator_skips_unapproved_duplicates(monkeypatch, tmp_path):
 
 
 def test_name_normalizer_applies_edited_names_and_skips_changed_recipes(monkeypatch, tmp_path):
-    client = FakeClient([
+    client = FakeMealie([
         {"slug": "banana-bread-2", "name": "banana-bread-2"},
         {"slug": "pad-thai", "name": "Pad Thai (renamed since preview)"},
     ])
@@ -122,7 +98,7 @@ def test_name_normalizer_applies_edited_names_and_skips_changed_recipes(monkeypa
 
 
 def test_name_normalizer_reports_renames_for_removed_recipes(monkeypatch, tmp_path):
-    client = FakeClient([{"slug": "pad-thai", "name": "pad-thai"}])
+    client = FakeMealie([{"slug": "pad-thai", "name": "pad-thai"}])
     results = _plan(monkeypatch, tmp_path, {"names": {"rename": {"gone-1": {"from": "gone-1", "to": "Gone"}}}})
 
     RecipeNameNormalizer(client, dry_run=False, apply=True, report_file=tmp_path / "r.json").run()
@@ -158,7 +134,7 @@ def test_duplicates_keep_the_complete_copy_with_the_best_name(names, kept_as):
 
 def test_kept_copy_is_renamed_when_its_duplicate_goes(monkeypatch, tmp_path):
     url = "https://example.com/cookies"
-    client = FakeClient([
+    client = FakeMealie([
         dict(_full("chocolate-chip-cookies", "Chocolate Chip Cookies", url=url)),
         dict(_full("the-best-cookies", "THE BEST Chocolate Chip Cookies (Seriously!)", url=url), image="x", tags=[{"name": "Dessert"}]),
     ])

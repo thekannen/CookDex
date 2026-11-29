@@ -11,7 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from ...api_client import MealieApiClient
 from ...config import normalize_mealie_url, normalize_ollama_url
 from ...db_client import build_db_url, legacy_db_fields, parse_db_url
-from ...url_security import request_with_url_validation, validate_service_url
+from ...deleted_recipes import MAX_KEEP_DAYS
+from ...mealie_backup import MAX_BACKUP_TIMEOUT_MINUTES
+from ...mealie_slots import MAX_LIMIT as MAX_PARALLEL_REQUESTS
+from ...url_security import check_url_shape, request_with_url_validation, validate_service_url
 from ..db_detect import (
     _HostKeyChangedError,
     _detect_db_credentials,
@@ -308,37 +311,83 @@ def _require_catalog_spec(key_name: str) -> EnvVarSpec:
     return ENV_SPEC_BY_KEY[key_name]
 
 
+# Number settings and the range a save accepts: (whole number, smallest,
+# largest or None). Jobs read stored values leniently (out-of-range values
+# are clamped, unreadable ones fall back to the default), so only new saves
+# are checked and nothing already stored needs migrating.
+_NUMBER_RANGES: dict[str, tuple[bool, float, float | None]] = {
+    "MAX_RUN_DURATION_SECONDS": (True, 1, MAX_RUN_DURATION_SECONDS_CAP),
+    "MEALIE_MAX_PARALLEL_REQUESTS": (True, 1, MAX_PARALLEL_REQUESTS),
+    "DELETED_RECIPES_KEEP_DAYS": (True, 1, MAX_KEEP_DAYS),
+    "MEALIE_BACKUP_TIMEOUT_MINUTES": (True, 1, MAX_BACKUP_TIMEOUT_MINUTES),
+    "OLLAMA_NUM_CTX": (True, 1, None),
+    "OLLAMA_NUM_PREDICT": (True, 1, None),
+    "OLLAMA_BATCH_SIZE": (True, 1, None),
+    "OLLAMA_NUM_THREAD": (True, 1, None),
+    "OLLAMA_REQUEST_TIMEOUT": (True, 1, None),
+    "AI_BATCH_HEARTBEAT_SECONDS": (True, 0, None),
+    "DREDGER_CACHE_EXPIRY_DAYS": (True, 0, None),
+    "DREDGER_CRAWL_DELAY": (False, 0, None),
+}
+# Address settings, with how jobs normalise them before use.
+_URL_KEYS = {
+    "MEALIE_URL": normalize_mealie_url,
+    "OLLAMA_URL": normalize_ollama_url,
+    "OPENAI_BASE_URL": lambda url: url.rstrip("/"),
+}
+
+
+def _label(key_name: str) -> str:
+    spec = ENV_SPEC_BY_KEY.get(key_name)
+    return f"{spec.label} ({key_name})" if spec else key_name
+
+
+def _number_value(key_name: str, value: str) -> str:
+    whole, smallest, largest = _NUMBER_RANGES[key_name]
+    kind = "a whole number" if whole else "a number"
+    bounds = f"from {smallest:g} to {largest:g}" if largest is not None else f"of {smallest:g} or more"
+    message = f"{_label(key_name)} must be {kind} {bounds}."
+    try:
+        number = int(value) if whole else float(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=message) from exc
+    if number != number or number < smallest or (largest is not None and number > largest):  # NaN too
+        raise HTTPException(status_code=422, detail=message)
+    return str(number) if whole else value
+
+
 def _validate_env_value(key_name: str, value: str) -> str:
-    if key_name == "MEALIE_URL":
-        return normalize_mealie_url(value)
+    """Check a value a save sends and return what to store.
+
+    Every value is trimmed: a key pasted with a trailing space or newline
+    would otherwise test fine in the page and be saved broken.
+    """
+    value = value.strip()
+    spec = ENV_SPEC_BY_KEY.get(key_name)
     if key_name == "MEALIE_DB_URL":
         try:
             parse_db_url(value)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return value.strip()
-    if key_name != "MAX_RUN_DURATION_SECONDS":
         return value
-
-    try:
-        seconds = int(value.strip())
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail="MAX_RUN_DURATION_SECONDS must be a whole number of seconds.",
-        ) from exc
-
-    if seconds <= 0:
-        raise HTTPException(
-            status_code=422,
-            detail="MAX_RUN_DURATION_SECONDS must be greater than zero.",
-        )
-    if seconds > MAX_RUN_DURATION_SECONDS_CAP:
-        raise HTTPException(
-            status_code=422,
-            detail="MAX_RUN_DURATION_SECONDS cannot exceed 43200 seconds (12 hours).",
-        )
-    return str(seconds)
+    if key_name in _URL_KEYS:
+        normalized = _URL_KEYS[key_name](value)
+        try:
+            check_url_shape(normalized)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"{_label(key_name)}: {exc}") from exc
+        return normalized if key_name == "MEALIE_URL" else value
+    if key_name in _NUMBER_RANGES:
+        return _number_value(key_name, value)
+    if spec is not None and spec.choices:
+        lowered = value.lower()
+        if lowered not in spec.choices:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{_label(key_name)} must be one of: {', '.join(c for c in spec.choices if c)}.",
+            )
+        return lowered
+    return value
 
 
 _DB_URL_KEY = "MEALIE_DB_URL"
@@ -398,7 +447,8 @@ def put_settings(
                 status_code=422,
                 detail=f"{key_name} is not a secret; send it under 'env' or 'settings'.",
             )
-        changes.append((True, key_name, None if value is None or str(value) == "" else str(value)))
+        text = "" if value is None else str(value).strip()
+        changes.append((True, key_name, _validate_env_value(key_name, text) if text else None))
 
     for key, value in payload.env.items():
         key_name = key.strip().upper()

@@ -20,16 +20,32 @@ def is_private(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return ip.is_private or ip.is_loopback or ip.is_reserved or ip in _SHARED_ADDRESS_SPACE
 
 
-def validate_service_url(url: str, *, allow_private: bool = False) -> str:
-    """Validate a server-side request URL and return a normalized equivalent."""
+def check_url_shape(url: str):
+    """Parse *url* and check it is http(s) with a hostname, without a DNS lookup.
+
+    Settings use this on save, so an address that only resolves inside the
+    container, or a server that is off right now, can still be saved; the
+    full check runs before each request.
+    """
     parsed = urlparse(str(url or "").strip())
     if parsed.scheme not in ("http", "https"):
         raise ValueError("URL must use http or https.")
-    host = (parsed.hostname or "").lower()
+    try:
+        host = (parsed.hostname or "").lower()
+        _ = parsed.port  # raises ValueError for a port that isn't a number
+    except ValueError as exc:
+        raise ValueError("URL has a port that isn't a number.") from exc
     if not host:
         raise ValueError("URL must include a hostname.")
     if host in _BLOCKED_METADATA_HOSTS:
         raise ValueError("Requests to cloud metadata endpoints are not allowed.")
+    return parsed
+
+
+def validate_service_url(url: str, *, allow_private: bool = False) -> str:
+    """Validate a server-side request URL and return a normalized equivalent."""
+    parsed = check_url_shape(url)
+    host = (parsed.hostname or "").lower()
 
     try:
         addr_info = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)

@@ -628,7 +628,8 @@ class MealieCategorizer:
     def with_details(self, recipes):
         """Full recipes (ingredients, description) for the prompt; the list has neither.
 
-        A recipe that can't be opened is sent with what the list had.
+        A recipe that can't be opened comes back as the very object the list
+        had (an opened one is always a new dict), so a caller can tell.
         """
         if not recipes:
             return recipes
@@ -655,7 +656,7 @@ class MealieCategorizer:
         return self.client.get_organizer_items("tags")
 
     @staticmethod
-    def _sanitize_field(value: str, max_len: int = 200) -> str:
+    def _sanitize_field(value: str, max_len: int | None = 200) -> str:
         """Strip control chars and truncate to limit prompt injection surface."""
         cleaned = re.sub(r"[\x00-\x1f\x7f]", "", str(value))
         # Collapse sequences that look like prompt injection boundaries
@@ -681,7 +682,8 @@ class MealieCategorizer:
     def _format_recipe_lines(cls, recipes):
         lines = ""
         for recipe in recipes:
-            slug = cls._sanitize_field(recipe.get("slug", ""), 80)
+            # Never shortened: the answer is matched to the recipe by slug.
+            slug = cls._sanitize_field(recipe.get("slug", ""), None)
             name = cls._sanitize_field(recipe.get("name", ""), 200)
             description = cls._sanitize_field(recipe.get("description") or "", 160)
             ingredients = ", ".join(
@@ -931,13 +933,19 @@ Recipes:
         if self.lists_key and recipe.get("slug"):
             self.suggestions.put(recipe["slug"], self._suggestion_key(recipe), categories, tags, tools)
 
-    def _record_item(self, recipe, status, added=None, error=None, suggested=None):
-        """Note one recipe's outcome for the run's results (and a preview's saved plan)."""
+    def _record_item(self, recipe, status, added=None, error=None, suggested=None, removed=None):
+        """Note one recipe's outcome for the run's results (and a preview's saved plan).
+
+        With "Re-categorize All", ``removed`` lists what the update takes off,
+        as ``{"categories": [...], "tags": [...], "tools": [...]}``.
+        """
         item = {"status": status, "slug": recipe.get("slug"), "name": recipe.get("name") or recipe.get("slug")}
         for field, names in zip(("categories", "tags", "tools"), added or ([], [], [])):
             item[field] = list(names)
         if self.replace_existing:
             item["replace"] = True
+            if removed is not None:
+                item["removed"] = dict(zip(("categories", "tags", "tools"), (list(v) for v in removed)))
         if error:
             item["error"] = error
         with self.items_lock:
@@ -1009,6 +1017,18 @@ Recipes:
             self.advance_progress(1)
             return False
         added = (cats_added, tags_added, tools_added)
+        removed = None
+        if self.replace_existing:
+            # A changed list replaces the recipe's whole list; say what that takes off.
+            def taken_off(before, after, changed):
+                kept = {item.get("slug") for item in after}
+                return [item.get("name") for item in before if changed and item.get("slug") not in kept]
+
+            removed = (
+                taken_off(recipe.get("recipeCategory") or [], updated_categories, cats_changed),
+                taken_off(recipe.get("tags") or [], updated_tags, tags_changed),
+                taken_off(self._existing_tools(recipe), updated_tools, tools_changed),
+            )
 
         payload = {}
         if cats_changed:
@@ -1034,7 +1054,7 @@ Recipes:
             self.increment_stat("categories_added", len(cats_added))
             self.increment_stat("tags_added", len(tags_added))
             self.increment_stat("tools_added", len(tools_added))
-            self._record_item(recipe, "planned", added, suggested=(category_names or [], tag_names or [], tool_names or []))
+            self._record_item(recipe, "planned", added, suggested=(category_names or [], tag_names or [], tool_names or []), removed=removed)
             self.advance_progress(1)
             return True
 
@@ -1044,7 +1064,7 @@ Recipes:
             # One unreachable PATCH is one failed recipe, not a crashed batch.
             self.log(f"[error] Update failed '{recipe_slug}': {exc}")
             self.increment_stat("update_failures")
-            self._record_item(recipe, "error", added, error="Mealie couldn't be reached.")
+            self._record_item(recipe, "error", added, error="Mealie couldn't be reached.", removed=removed)
             self.advance_progress(1)
             return False
         if response.status_code == 403:
@@ -1053,18 +1073,18 @@ Recipes:
                 f"stored slug differs from name-derived slug; see mealie#4915)"
             )
             self.increment_stat("update_failures")
-            self._record_item(recipe, "error", added, error="Mealie refused the update (its slug doesn't match its name).")
+            self._record_item(recipe, "error", added, error="Mealie refused the update (its slug doesn't match its name).", removed=removed)
             self.advance_progress(1)
             return False
         if response.status_code != 200:
             self.log(f"[error] Update failed '{recipe_slug}': {response.status_code} {response.text}")
             self.increment_stat("update_failures")
-            self._record_item(recipe, "error", added, error=f"Mealie answered {response.status_code}.")
+            self._record_item(recipe, "error", added, error=f"Mealie answered {response.status_code}.", removed=removed)
             self.advance_progress(1)
             return False
 
         self.increment_stat("recipes_updated")
-        self._record_item(recipe, "applied", added)
+        self._record_item(recipe, "applied", added, removed=removed)
         self.increment_stat("categories_added", len(cats_added))
         self.increment_stat("tags_added", len(tags_added))
         self.increment_stat("tools_added", len(tools_added))
@@ -1144,6 +1164,9 @@ Recipes:
             slug = str(entry.get("slug") or "").strip()
             if not slug:
                 continue
+            if slug in processed:
+                self.log(f"[warn] Ignoring a second answer from the model for: {slug}")
+                continue
             recipe = recipes_by_slug.get(slug)
             if not recipe:
                 self.log(f"[warn] Ignoring unknown slug from model: {slug}")
@@ -1221,8 +1244,10 @@ Recipes:
         tags_by_name,
         tools_by_name,
     ):
+        """Classify each recipe on its own. Returns how many got an answer."""
         self.log("[retry] Falling back to per-recipe classification for this batch.")
         self.increment_stat("fallback_batches")
+        classified = 0
         for recipe in batch:
             if self._provider_unavailable:
                 self.advance_progress(1)
@@ -1242,6 +1267,7 @@ Recipes:
                 self.advance_progress(1)
                 continue
 
+            classified += 1
             categories = self.normalize_name_list(entry.get("categories"))
             tags = self.normalize_name_list(entry.get("tags"))
             tools = self.normalize_name_list(entry.get("tools"))
@@ -1255,6 +1281,7 @@ Recipes:
                 tags_by_name,
                 tools_by_name,
             )
+        return classified
 
     def _apply_saved_suggestions(self, batch, categories_by_name, tags_by_name, tools_by_name):
         """Use saved answers for recipes whose prompt input hasn't changed; return the rest."""
@@ -1359,7 +1386,7 @@ Recipes:
                 return
             self.log("[retry] Batch failed parsing after retries.")
             self.increment_stat("batch_parse_failures")
-            self.process_batch_with_fallback(
+            if self.process_batch_with_fallback(
                 batch,
                 category_names,
                 tag_names,
@@ -1367,7 +1394,9 @@ Recipes:
                 categories_by_name,
                 tags_by_name,
                 tools_by_name,
-            )
+            ):
+                # The provider answers, one recipe at a time (small local models).
+                self._consecutive_failures = 0
             return
 
         self._consecutive_failures = 0  # reset on success
@@ -1560,9 +1589,17 @@ Recipes:
                 chosen.append(planned)
         self.log(f"[info] {len(chosen)} reviewed recipe(s) to update; {len(exclude)} left out in the review.")
 
-        details = self.with_details([by_slug[str(p["slug"])] for p in chosen])
+        listed = [by_slug[str(p["slug"])] for p in chosen]
+        details = self.with_details(listed)
         self.set_progress_total(len(chosen))
-        for planned, recipe in zip(chosen, details):
+        for planned, summary_row, recipe in zip(chosen, listed, details):
+            if recipe is summary_row:
+                # Not "changed since the preview": it couldn't be read at all.
+                self.log(f"[error] Couldn't read '{recipe.get('slug')}' from Mealie to check it before updating.")
+                self.increment_stat("update_failures")
+                self._record_item(recipe, "error", error="Mealie couldn't be reached to read it.")
+                self.advance_progress(1)
+                continue
             reason = None
             if self._content_key(recipe) != planned.get("content_key"):
                 reason = "The recipe changed after the preview, so its suggestions may not fit any more."

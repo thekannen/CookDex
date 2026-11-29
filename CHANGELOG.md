@@ -11,6 +11,9 @@ All notable changes to CookDex are documented here.
 - **A Discover preview leaves out recipes Mealie already has,** as a live run does. When it can't read Mealie's list it says the preview may include some.
 - **The recipe list is read from Mealie in a stable order** (by web address, so roughly by name), so no recipe is missed between pages. A run capped to a few recipes (the parser's, the AI tagger's or re-import's "at most") now takes them in that order rather than the order Mealie picked, which was often newest first. Later capped runs still reach the rest: recipes a run finished drop out of the next one.
 - **Discarding staged changes on Organize asks first.**
+- **A trusted SSH host key is kept when the container is recreated** — Detect and the database tunnel kept trusted host keys in `/tmp` inside the image, so a recreated container forgot them and the next Detect trusted whatever key the host showed. They are now kept in `known_hosts` next to `state.db` (`/app/cache/webui`), readable only by CookDex. Run Detect once after upgrading to trust your host again. Outside Docker, keys already in your own `~/.ssh/known_hosts` still count, and CookDex never writes there.
+- **The database tunnel setup script works on macOS and with a key that has no `.pub`** — It makes the missing public key from the private key, and edits `compose.yaml` without GNU-only `sed -i`.
+- **Load models for OpenAI lists the models your key can use,** newest included, instead of a fixed list that offered `o4-mini` and `o3-mini`. A model the key can't use now says so instead of "Request failed with HTTP 404."
 - The Discover "At most" choice has its own name for screen readers, and Recently deleted now says a restored recipe gets its attached files back too.
 
 ### Added

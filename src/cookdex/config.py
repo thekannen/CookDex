@@ -211,24 +211,12 @@ def resolve_repo_path(path_value):
 
 
 def resolve_mealie_url():
-    primary = os.environ.get("MEALIE_URL")
-    legacy = os.environ.get("MEALIE_BASE_URL")
-    if primary and primary.strip():
-        return require_mealie_url(primary)
-    if legacy and legacy.strip():
-        print("[warn] MEALIE_BASE_URL is deprecated; prefer MEALIE_URL.", flush=True)
-        return require_mealie_url(legacy)
-    return require_mealie_url(MEALIE_URL_PLACEHOLDER)
+    primary = os.environ.get("MEALIE_URL", "")
+    return require_mealie_url(primary if primary.strip() else MEALIE_URL_PLACEHOLDER)
 
 
 def resolve_mealie_api_key(required=True):
-    primary = os.environ.get("MEALIE_API_KEY", "").strip()
-    if primary:
-        return primary
-    legacy = os.environ.get("MEALIE_API_TOKEN", "").strip()
-    if legacy:
-        print("[warn] MEALIE_API_TOKEN is deprecated; prefer MEALIE_API_KEY.", flush=True)
-        return legacy
-    if required:
-        raise RuntimeError("MEALIE_API_KEY is empty. Set MEALIE_API_KEY (or legacy MEALIE_API_TOKEN).")
-    return ""
+    key = os.environ.get("MEALIE_API_KEY", "").strip()
+    if not key and required:
+        raise RuntimeError("MEALIE_API_KEY is empty. Set MEALIE_API_KEY.")
+    return key

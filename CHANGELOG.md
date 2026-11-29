@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.1-beta.3] - 2026-11-29
+
+The third 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.3` only; `latest` stays on 2026.11.4. It makes the upgrade from 2026.11.4 work without anyone having to change a setting or approve something again.
+
 ### Fixed
 Upgrading from 2026.11.4 needs nothing from you:
 - **The old Mealie variable names are saved in Settings** — An install that still sets `MEALIE_BASE_URL` or `MEALIE_API_TOKEN` in its compose file gets them saved once, under `MEALIE_URL` and `MEALIE_API_KEY` (the token encrypted), unless the new name is already set. The startup log and Settings say so, and that the old line can go. The old names are still not read when a job runs.

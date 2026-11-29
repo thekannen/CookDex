@@ -1,17 +1,17 @@
 """Discover: recipe sources, what each has contributed, and the latest run.
 
-Source add/update/delete stay on the existing /settings/dredger-sites routes.
+Sources are added and deleted through the /settings/dredger-sites routes.
 Runs go through the recipe-dredger task.
 """
 from __future__ import annotations
 
 from typing import Annotated, Any
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ...recipe_dredger import sites as suggested
+from ...recipe_dredger.url_utils import host_key, with_scheme
 from .. import responsible_use
 from ..deps import ROLE_OWNER, Services, require_editor_session, require_owner_session, require_services
 from .settings_api import _get_dredger_store
@@ -20,7 +20,8 @@ router = APIRouter(tags=["discover"])
 
 
 def _host(url: str) -> str:
-    return (urlsplit(url if "://" in url else f"https://{url}").hostname or "").lower().removeprefix("www.")
+    """The host of a source address, which may have been typed without a scheme."""
+    return host_key(with_scheme(url))
 
 
 # The suggestions list version this install last saw. An install from before
@@ -217,5 +218,5 @@ def set_sources_enabled(
 ) -> dict[str, Any]:
     """Switch several sources on or off at once, e.g. a whole cuisine group."""
     store = _get_dredger_store()
-    changed = sum(1 for site_id in payload.ids if store.update_site(site_id, enabled=payload.enabled))
+    changed = sum(1 for site_id in payload.ids if store.set_site_enabled(site_id, payload.enabled))
     return {"changed": changed}

@@ -24,7 +24,6 @@ Usage
 from __future__ import annotations
 
 import argparse
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -33,7 +32,6 @@ from uuid import UUID
 from slugify import slugify
 
 from .api_client import MealieApiClient
-from .config import resolve_mealie_api_key, resolve_mealie_url
 from .db_client import wants_db
 from .reporting import emit_summary, safe_print
 
@@ -220,13 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     use_db = wants_db(args.use_db)
     safe_print(f"[start] Slug Repair -- dry_run={dry_run}" + (" via database" if use_db and not dry_run else ""))
 
-    mealie_url = resolve_mealie_url()
-    api_key = resolve_mealie_api_key()
-    if not mealie_url or not api_key:
-        safe_print("[error] MEALIE_URL and MEALIE_API_KEY must be set.")
-        sys.exit(1)
-
-    client = MealieApiClient(mealie_url, api_key, timeout_seconds=60, retries=3, backoff_seconds=0.4)
+    client = MealieApiClient.from_env()
     safe_print("[info] Fetching all recipes from Mealie...")
     recipes = client.get_recipes()
     total_recipes, mismatches = scan_mismatches(client, recipes)

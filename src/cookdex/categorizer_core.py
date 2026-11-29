@@ -11,6 +11,7 @@ import requests
 from json_repair import loads as repair_json_loads
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .categorize_preview import PROMPT_VERSION, SuggestionCache, digest, load_preview, save_preview
 from .config import env_or_config, require_float, require_int
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
@@ -382,7 +383,6 @@ class MealieCategorizer:
         if provider_heartbeat_seconds is None:
             provider_heartbeat_seconds = env_or_config(
                 "AI_BATCH_HEARTBEAT_SECONDS",
-                "categorizer.provider_heartbeat_seconds",
                 30,
                 float,
             )
@@ -393,12 +393,12 @@ class MealieCategorizer:
         self.query_retries = max(
             1,
             require_int(
-                env_or_config("QUERY_RETRIES", "categorizer.query_retries", 3, int),
+                env_or_config("QUERY_RETRIES", 3, int),
                 "categorizer.query_retries",
             ),
         )
         self.query_retry_base_seconds = require_float(
-            env_or_config("QUERY_RETRY_BASE_SECONDS", "categorizer.query_retry_base_seconds", 1.25, float),
+            env_or_config("QUERY_RETRY_BASE_SECONDS", 1.25, float),
             "categorizer.query_retry_base_seconds",
         )
         # All Mealie traffic goes through the shared client (auth, retries,
@@ -470,8 +470,8 @@ class MealieCategorizer:
             return
         try:
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            with self.cache_file.open("w", encoding="utf-8") as f:
-                json.dump(self.cache, f, indent=2)
+            # Saved after every recipe, and only decides what to skip: not worth a disk sync.
+            atomic_write_text(self.cache_file, json.dumps(self.cache, indent=2), durable=False)
         except OSError as exc:
             self.cache_enabled = False
             self.log(f"[warn] Cache disabled: cannot write '{self.cache_file}': {exc}")

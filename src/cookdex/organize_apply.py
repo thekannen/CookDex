@@ -629,7 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", True, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", True, to_bool))
     client = MealieApiClient(resolve_mealie_url(), resolve_mealie_api_key(required=True))
     result = run(client, dry_run=dry_run)
     return 1 if result["failed"] or result["cookbooks_failed"] else 0

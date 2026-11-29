@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from ..config import state_db_path
-from .url_utils import canonicalize_url
+from .url_utils import canonicalize_url, host_key
 
 TABLES = ("dredger_imported", "dredger_rejects", "dredger_retry_queue", "dredger_sitemap_cache", "dredger_sites")
 
@@ -297,12 +297,10 @@ class DredgerStore:
 
     def site_stats(self) -> dict[str, dict[str, Any]]:
         """Imported and rejected counts per host, with the latest import time."""
-        from urllib.parse import urlsplit
-
         stats: dict[str, dict[str, Any]] = {}
 
         def bucket(url: str) -> dict[str, Any]:
-            host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+            host = host_key(url)
             return stats.setdefault(host, {"imported": 0, "rejected": 0, "last_imported_at": None})
 
         with _connect(self.db_path, readonly=True) as conn:
@@ -345,30 +343,11 @@ class DredgerStore:
             )
             return cursor.lastrowid or 0
 
-    def update_site(self, site_id: int, url: str | None = None, label: str | None = None,
-                    group: str | None = None, enabled: bool | None = None) -> bool:
-        """Update a site. Returns True if a row was changed."""
-        fields: list[str] = []
-        values: list[Any] = []
-        if url is not None:
-            fields.append("url = ?")
-            values.append(url.rstrip("/"))
-        if label is not None:
-            fields.append("label = ?")
-            values.append(label)
-        if group is not None:
-            fields.append("site_group = ?")
-            values.append(group)
-        if enabled is not None:
-            fields.append("enabled = ?")
-            values.append(1 if enabled else 0)
-        if not fields:
-            return False
-        values.append(site_id)
+    def set_site_enabled(self, site_id: int, enabled: bool) -> bool:
+        """Switch a site on or off. Returns True if a row was changed."""
         with _connect(self.db_path) as conn:
             cursor = conn.execute(
-                f"UPDATE dredger_sites SET {', '.join(fields)} WHERE id = ?",
-                values,
+                "UPDATE dredger_sites SET enabled = ? WHERE id = ?", (1 if enabled else 0, site_id)
             )
             return cursor.rowcount > 0
 
@@ -378,18 +357,15 @@ class DredgerStore:
             return cursor.rowcount > 0
 
     def seed_defaults(
-        self, defaults: list[dict[str, str]], force: bool = False, merge: bool = False, *, enabled: bool = True
+        self, defaults: list[dict[str, str]], merge: bool = False, *, enabled: bool = True
     ) -> int:
         """Insert default sites. Returns number inserted.
 
-        If force=True, clears the table first then inserts all defaults.
         If merge=True, adds missing defaults without removing existing sites.
         Otherwise only seeds when the table is empty.
         """
         with _connect(self.db_path) as conn:
-            if force:
-                conn.execute("DELETE FROM dredger_sites")
-            elif not merge:
+            if not merge:
                 count = conn.execute("SELECT COUNT(*) FROM dredger_sites").fetchone()[0]
                 if count > 0:
                     return 0

@@ -22,11 +22,10 @@ from typing import Any, Callable
 import requests
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .cookbook_filters import CookbookFilterParseError, normalize_query_filter_string, parse_cookbook_filter
 from .config import (
     env_or_config,
-    resolve_mealie_api_key,
-    resolve_mealie_url,
     resolve_repo_path,
     to_bool,
 )
@@ -47,7 +46,7 @@ def _ids(items: list[dict[str, Any]]) -> set[str]:
 
 
 def default_pending_path() -> Path:
-    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / PENDING_REPOINTS
 
 
@@ -190,9 +189,7 @@ class CookbookRepointer:
             self.pending_file.unlink(missing_ok=True)
             return
         self.pending_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.pending_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.pending, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(self.pending_file)
+        atomic_write_text(self.pending_file, json.dumps(self.pending, indent=2, sort_keys=True))
 
     def merge_and_repoint(
         self,
@@ -539,7 +536,7 @@ class TaxonomyDuplicatesManager:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2))
         s = report["summary"]
         print(
             f"[done] {s['merge_candidates_total']} merge candidate(s) across "
@@ -593,7 +590,7 @@ def build_parser() -> argparse.ArgumentParser:
     cleanup.add_argument(
         "--max-actions",
         type=int,
-        default=int(env_or_config("MAX_ACTIONS_PER_STAGE", "maintenance.max_actions_per_stage", 250, int)),
+        default=int(env_or_config("MAX_ACTIONS_PER_STAGE", 250, int)),
     )
     cleanup.add_argument("--report-file", default="reports/taxonomy_duplicates_report.json")
     return parser
@@ -604,17 +601,11 @@ def main() -> int:
     if args.command != "cleanup":
         raise RuntimeError(f"Unsupported command: {args.command}")
 
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
 
-    client = MealieApiClient(
-        base_url=resolve_mealie_url(),
-        api_key=resolve_mealie_api_key(required=True),
-        timeout_seconds=60,
-        retries=3,
-        backoff_seconds=0.4,
-    )
+    client = MealieApiClient.from_env()
     manager = TaxonomyDuplicatesManager(
         client,
         kinds=args.kinds,

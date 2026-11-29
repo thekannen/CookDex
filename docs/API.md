@@ -58,9 +58,7 @@ All API routes are prefixed with `/cookdex/api/v1` by default. If `WEB_BASE_PATH
 - `POST /settings/detect/db`
 - `GET /settings/dredger-sites`
 - `POST /settings/dredger-sites`
-- `PUT /settings/dredger-sites/{site_id}`
 - `DELETE /settings/dredger-sites/{site_id}`
-- `POST /settings/dredger-sites/seed`
 - `POST /settings/dredger-sites/validate`
 
 **Users**
@@ -115,6 +113,5 @@ Copies of recipes the junk filter deleted, kept in `deleted-recipes/` next to st
 
 - `GET /health`
 - `GET /metrics/overview`
-- `GET /metrics/quality`
 - `GET /about/meta`
 - `GET /debug-log`

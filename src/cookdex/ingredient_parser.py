@@ -12,7 +12,8 @@ from typing import Any
 import requests
 
 from .api_client import MealieApiClient, _short_text, mealie_unreachable
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, to_bool
+from .atomic_write import atomic_write_text
+from .config import env_or_config, preview_only, resolve_mealie_api_key, resolve_mealie_url, to_bool
 from .config import require_float, require_int
 from .local_ingredient_parser import LocalIngredientParser, LocalParserUnavailable
 from .recipe_text_cache import stamp
@@ -204,8 +205,8 @@ def _parse_parser_strategies(raw: str, force_parser: str | None) -> tuple[str, .
 
 
 def parser_run_config() -> ParserRunConfig:
-    force_parser = _str_or_none(env_or_config("FORCE_PARSER", "parser.force_parser", None))
-    raw_strategies = env_or_config("PARSER_STRATEGIES", "parser.strategies", ",".join(DEFAULT_PARSER_STRATEGIES))
+    force_parser = _str_or_none(env_or_config("FORCE_PARSER", None))
+    raw_strategies = env_or_config("PARSER_STRATEGIES", ",".join(DEFAULT_PARSER_STRATEGIES))
     if isinstance(raw_strategies, list):
         raw_strategies = ",".join(str(item).strip() for item in raw_strategies if str(item).strip())
     parser_strategies = _parse_parser_strategies(
@@ -215,42 +216,42 @@ def parser_run_config() -> ParserRunConfig:
 
     return ParserRunConfig(
         confidence_threshold=require_float(
-            env_or_config("CONFIDENCE_THRESHOLD", "parser.confidence_threshold", 0.70, float),
+            env_or_config("CONFIDENCE_THRESHOLD", 0.70, float),
             "parser.confidence_threshold",
         ),
         parser_strategies=parser_strategies,
         force_parser=force_parser,
-        page_size=require_int(env_or_config("PAGE_SIZE", "parser.page_size", 200, int), "parser.page_size"),
+        page_size=require_int(env_or_config("PAGE_SIZE", 200, int), "parser.page_size"),
         delay_seconds=require_float(
-            env_or_config("DELAY_SECONDS", "parser.delay_seconds", 0.10, float),
+            env_or_config("DELAY_SECONDS", 0.10, float),
             "parser.delay_seconds",
         ),
         timeout_seconds=require_int(
-            env_or_config("REQUEST_TIMEOUT_SECONDS", "parser.request_timeout_seconds", 30, int),
+            env_or_config("REQUEST_TIMEOUT_SECONDS", 30, int),
             "parser.request_timeout_seconds",
         ),
         request_retries=require_int(
-            env_or_config("REQUEST_RETRIES", "parser.request_retries", 3, int),
+            env_or_config("REQUEST_RETRIES", 3, int),
             "parser.request_retries",
         ),
         request_backoff_seconds=require_float(
-            env_or_config("REQUEST_BACKOFF_SECONDS", "parser.request_backoff_seconds", 0.4, float),
+            env_or_config("REQUEST_BACKOFF_SECONDS", 0.4, float),
             "parser.request_backoff_seconds",
         ),
         max_recipes=None,  # only set via CLI --max or UI; no config fallback
-        after_slug=_str_or_none(env_or_config("AFTER_SLUG", "parser.after_slug", None)),
-        dry_run=bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool)),
-        output_dir=Path(str(env_or_config("OUTPUT_DIR", "parser.output_dir", "reports"))),
+        after_slug=_str_or_none(env_or_config("AFTER_SLUG", None)),
+        dry_run=bool(env_or_config("DRY_RUN", False, to_bool)),
+        output_dir=Path(str(env_or_config("OUTPUT_DIR", "reports"))),
         low_confidence_filename=str(
-            env_or_config("LOW_CONFIDENCE_FILE", "parser.low_confidence_file", "review_low_confidence.json")
+            env_or_config("LOW_CONFIDENCE_FILE", "review_low_confidence.json")
         ),
-        success_log_filename=str(env_or_config("SUCCESS_FILE", "parser.success_file", "parsed_success.log")),
-        scan_cache_filename=str(env_or_config("SCAN_CACHE_FILE", "parser.scan_cache_file", "parse_scan_cache.json")),
-        recheck_review=bool(env_or_config("PARSER_RECHECK_REVIEW", "parser.recheck_review", False, to_bool)),
+        success_log_filename=str(env_or_config("SUCCESS_FILE", "parsed_success.log")),
+        scan_cache_filename=str(env_or_config("SCAN_CACHE_FILE", "parse_scan_cache.json")),
+        recheck_review=bool(env_or_config("PARSER_RECHECK_REVIEW", False, to_bool)),
         no_cache=False,
-        review_tag_name=str(env_or_config("PARSER_REVIEW_TAG", "parser.review_tag_name", "Parser: Needs Review")),
-        mealie_fallback=bool(env_or_config("PARSER_MEALIE_FALLBACK", "parser.mealie_fallback", True, to_bool)),
-        default_unit=str(env_or_config("PARSER_DEFAULT_UNIT", "parser.default_unit", "") or "").strip(),
+        review_tag_name=str(env_or_config("PARSER_REVIEW_TAG", "Parser: Needs Review")),
+        mealie_fallback=bool(env_or_config("PARSER_MEALIE_FALLBACK", True, to_bool)),
+        default_unit=str(env_or_config("PARSER_DEFAULT_UNIT", "") or "").strip(),
     )
 
 
@@ -268,7 +269,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, help="HTTP timeout seconds")
     parser.add_argument("--retries", type=int, help="HTTP retry count")
     parser.add_argument("--backoff", type=float, help="HTTP retry backoff factor")
-    parser.add_argument("--dry-run", action="store_true", help="do not PATCH recipes")
+    parser.add_argument("--apply", action="store_true", help="write changes to Mealie (the default is a preview)")
+    parser.add_argument("--dry-run", action="store_true", help="preview only, even with --apply or DRY_RUN=false")
     parser.add_argument("--output-dir", help="directory for output artifacts")
     parser.add_argument(
         "--recheck-review",
@@ -312,7 +314,7 @@ def apply_cli_overrides(config: ParserRunConfig, args: argparse.Namespace) -> Pa
         request_backoff_seconds=args.backoff if args.backoff is not None else config.request_backoff_seconds,
         max_recipes=args.max_recipes if args.max_recipes is not None else config.max_recipes,
         after_slug=args.after_slug if args.after_slug is not None else config.after_slug,
-        dry_run=True if args.dry_run else config.dry_run,
+        dry_run=preview_only(args.apply, forced=args.dry_run or config.dry_run),
         output_dir=Path(args.output_dir) if args.output_dir else config.output_dir,
         low_confidence_filename=config.low_confidence_filename,
         success_log_filename=config.success_log_filename,
@@ -1006,7 +1008,7 @@ def _load_scan_cache(path: Path) -> dict[str, dict[str, str]]:
 
 def _save_scan_cache(path: Path, cache: dict[str, dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
+    atomic_write_text(path, json.dumps(cache, indent=2, sort_keys=True))
 
 
 def _set_scan_cache(
@@ -1586,11 +1588,11 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
 
     if successes:
         success_path = config.output_dir / config.success_log_filename
-        success_path.write_text("\n".join(successes), encoding="utf-8")
+        atomic_write_text(success_path, "\n".join(successes))
         print(f"[done] Parsed {len(successes)} recipes. Wrote {success_path}", flush=True)
     if reviews:
         review_path = config.output_dir / config.low_confidence_filename
-        review_path.write_text(json.dumps(reviews, indent=2), encoding="utf-8")
+        atomic_write_text(review_path, json.dumps(reviews, indent=2))
         # Recipes waiting on the AI are retried next run; no one needs to look at them.
         summary.requires_review = sum(1 for review in reviews if review.get("reason") != "ai_no_answer")
         summary.failed = sum(1 for review in reviews if review.get("reason") in FAILURE_REVIEW_REASONS)

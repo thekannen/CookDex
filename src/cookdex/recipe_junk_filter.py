@@ -39,10 +39,12 @@ from typing import Any
 
 from . import kept_recipes
 from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
+from .atomic_write import atomic_write_text
+from .config import env_or_config, resolve_repo_path, to_bool
 from .deleted_recipes import CopyError, RecipeArchive
 from .mealie_placeholders import without_placeholders
 from .recipe_text_cache import read_versioned_cache, write_versioned_cache
+from .recipe_text_cache import stamp as recipe_stamp
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
 
 DEFAULT_REPORT = "reports/recipe_junk_filter_report.json"
@@ -578,12 +580,8 @@ def _inspect(full: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _stamp(recipe: dict[str, Any]) -> str:
-    return str(recipe.get("updatedAt") or recipe.get("dateUpdated") or "")
-
-
 def default_cache_path() -> Path:
-    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / CACHE_NAME
 
 
@@ -636,7 +634,7 @@ class RecipeJunkFilter:
         for recipe in recipes:
             slug = str(recipe.get("slug") or "")
             cached = cache.get(slug)
-            if cached and _stamp(recipe) and cached.get("updated") == _stamp(recipe):
+            if cached and recipe_stamp(recipe) and cached.get("updated") == recipe_stamp(recipe):
                 facts[slug] = cached
             else:
                 todo.append(slug)
@@ -646,7 +644,7 @@ class RecipeJunkFilter:
         progress = Progress("Checking recipes for pages that aren't recipes", len(recipes))
         progress.advance(len(facts))
         failed = 0
-        stamps = {str(r.get("slug") or ""): _stamp(r) for r in recipes}
+        stamps = {str(r.get("slug") or ""): recipe_stamp(r) for r in recipes}
 
         def fetch(slug: str) -> tuple[str, dict[str, Any] | None, str]:
             try:
@@ -694,7 +692,7 @@ class RecipeJunkFilter:
             if kept_recipes.is_kept(recipe, kept):
                 left_as_is += 1
                 continue
-            stamp = kept_recipes.stamp(recipe)
+            stamp = recipe_stamp(recipe)
             fact = facts.get(slug)
             if fact is None:
                 continue
@@ -845,7 +843,7 @@ class RecipeJunkFilter:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         top_reason = max(by_reason, key=by_reason.get) if by_reason else "none"
         print(
@@ -889,17 +887,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
     junk_filter = RecipeJunkFilter(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         dry_run=dry_run,
         apply=bool(args.apply),
         filter_reason=args.reason,

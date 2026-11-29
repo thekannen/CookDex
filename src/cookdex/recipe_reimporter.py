@@ -18,7 +18,7 @@ overwhelming Mealie.  Failed scrapes are retried with exponential backoff.
 Progress is saved incrementally — the run can be resumed from where it left
 off by passing --resume.
 
-Use DRY_RUN=true (the default) to preview without modifying anything.
+Previews unless --apply is given. DRY_RUN=true keeps it a preview even with --apply.
 """
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ from typing import Any
 
 from . import kept_recipes
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
 from .db_client import resolve_db_client
 from .mealie_placeholders import without_placeholders
@@ -326,9 +327,7 @@ class RecipeReimporter:
 
     def _save_checkpoint(self) -> None:
         self.checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.checkpoint_file.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"completed_slugs": sorted(self._completed_slugs)}), encoding="utf-8")
-        temporary.replace(self.checkpoint_file)
+        atomic_write_text(self.checkpoint_file, json.dumps({"completed_slugs": sorted(self._completed_slugs)}))
 
     def _save_progress(
         self, total: int, candidates: list, action_log: list,
@@ -348,7 +347,7 @@ class RecipeReimporter:
             "actions": action_log,
         }
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
 
     def run(self) -> dict[str, Any]:
         print("[start] Fetching all recipes from API ...", flush=True)
@@ -624,7 +623,7 @@ class RecipeReimporter:
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
         output_file = self.report_file.with_suffix(".preview.json") if self.dry_run else self.report_file
-        output_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(output_file, json.dumps(report, indent=2, ensure_ascii=False))
 
         print(
             f"[done] {len(candidates)} candidate(s) — {reimported} reimported, "
@@ -656,7 +655,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
 

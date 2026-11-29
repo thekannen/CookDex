@@ -19,7 +19,8 @@ Canonical URL normalization:
 Write mode: DELETE calls via Mealie HTTP API (or the database, with --use-db,
 for recipes the API can't delete). Before each delete a copy of the duplicate
 is kept in Recently deleted (see cookdex.deleted_recipes); without a copy, the
-duplicate stays. Use DRY_RUN=true (the default) to preview without deleting.
+duplicate stays. Previews unless --apply is given; DRY_RUN=true keeps it a
+preview even with --apply.
 """
 from __future__ import annotations
 
@@ -34,7 +35,8 @@ from typing import Any
 
 from . import kept_recipes
 from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
+from .atomic_write import atomic_write_text
+from .config import env_or_config, resolve_repo_path, to_bool
 from .db_client import resolve_db_client, wants_db
 from .deleted_recipes import CopyError, RecipeArchive
 from .recipe_dredger.url_utils import canonicalize_url
@@ -387,7 +389,7 @@ class RecipeDeduplicator:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         print(
             f"[done] {total_dupes} duplicate(s) across {len(groups)} group(s) — "
@@ -438,17 +440,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
     deduplicator = RecipeDeduplicator(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         dry_run=dry_run,
         apply=bool(args.apply),
         use_db=wants_db(args.use_db),

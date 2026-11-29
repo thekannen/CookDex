@@ -8,12 +8,12 @@ kept here per slug and reused until the recipe's updatedAt changes.
 from __future__ import annotations
 
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_repo_path
 from .reporting import Progress
 
@@ -23,11 +23,13 @@ DEFAULT_WORKERS = 8
 
 
 def default_cache_path() -> Path:
-    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / CACHE_NAME
 
 
-def stamp(recipe: dict[str, Any]) -> str:
+def stamp(recipe: Mapping[str, Any]) -> str:
+    """When Mealie last changed a recipe, as it reports it. The kept list stores
+    this value, so changing what it returns un-keeps recipes."""
     return str(recipe.get("updatedAt") or recipe.get("dateUpdated") or "")
 
 
@@ -71,9 +73,7 @@ def write_versioned_cache(
     next run some time, so a failure is a ``[warn]`` line, not an error."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"version": version, "recipes": recipes}), encoding="utf-8")
-        os.replace(tmp, path)
+        atomic_write_text(path, json.dumps({"version": version, "recipes": recipes}))
     except OSError as exc:
         print(f"[warn] Couldn't save the {name} ({exc}); {consequence}.", flush=True)
 

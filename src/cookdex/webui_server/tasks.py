@@ -362,13 +362,10 @@ def _build_tag_categorize(options: dict[str, Any]) -> TaskExecution:
             cmd.append("--skip-rules")
     elif method == "rules":
         cmd = _py_module("cookdex.rule_tagger", "--from-taxonomy")
-        dry_run = _bool_option(options, "dry_run", True)
         use_db = _bool_option(options, "use_db", False)
         missing_targets = (_str_option(options, "missing_targets", "skip") or "skip").strip().lower()
         if missing_targets not in {"skip", "create"}:
             raise ValueError("Option 'missing_targets' must be 'skip' or 'create'.")
-        if not dry_run:
-            cmd.append("--apply")
         if use_db:
             cmd.append("--use-db")
         cmd.extend(["--missing-targets", missing_targets])
@@ -381,6 +378,8 @@ def _build_tag_categorize(options: dict[str, Any]) -> TaskExecution:
             cmd.append("--recat")
         cmd.extend(ai_limit)
 
+    if dangerous:
+        cmd.append("--apply")
     return _maybe_add_backup(TaskExecution(cmd, env, dangerous_requested=dangerous), options)
 
 
@@ -480,6 +479,8 @@ def _build_ingredient_parse(options: dict[str, Any]) -> TaskExecution:
     default_unit = _str_option(options, "default_unit", "")
     if default_unit:
         cmd.extend(["--default-unit", default_unit])
+    if dangerous:
+        cmd.append("--apply")
 
     return _maybe_add_backup(TaskExecution(cmd, env, dangerous_requested=dangerous), options)
 
@@ -489,7 +490,7 @@ def _ingredient_parse_writes(_options: dict[str, Any], env: dict[str, str]) -> f
     # and tags recipes it isn't sure about with one review tag.
     from ..config import env_or_config
 
-    review_tag = env.get("PARSER_REVIEW_TAG") or env_or_config("PARSER_REVIEW_TAG", "parser.review_tag_name", "Parser: Needs Review")
+    review_tag = env.get("PARSER_REVIEW_TAG") or env_or_config("PARSER_REVIEW_TAG", "Parser: Needs Review")
     return lanes.scope("recipes", "foods", "units", lanes.item("tags", review_tag))
 
 
@@ -852,8 +853,7 @@ def _build_recipe_dredger(options: dict[str, Any]) -> TaskExecution:
     env, dangerous = _common_env(options)
     cmd = _py_module("cookdex.recipe_dredger")
     dry_run = _bool_option(options, "dry_run", True)
-    if dry_run:
-        cmd.append("--dry-run")
+    cmd.append("--dry-run" if dry_run else "--apply")
     limit = _int_option(options, "limit", 50)
     if limit is not None and limit != 50:
         cmd.extend(["--limit", str(limit)])

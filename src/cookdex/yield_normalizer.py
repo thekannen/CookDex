@@ -45,7 +45,8 @@ from pathlib import Path
 from typing import Any
 
 from .api_client import MealieApiClient
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
+from .atomic_write import atomic_write_text
+from .config import env_or_config, resolve_repo_path, to_bool
 from .db_client import resolve_db_client, wants_db
 from .reporting import emit_summary, safe_print
 
@@ -476,7 +477,7 @@ class YieldNormalizer:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         safe_print(
             f"[done] {len(actions)} yield gap(s) found in {total} recipes -- "
@@ -521,17 +522,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         safe_print("[start] runtime.dry_run=true (writes disabled; planning only).")
     manager = YieldNormalizer(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         dry_run=dry_run,
         apply=bool(args.apply),
         report_file=resolve_repo_path(DEFAULT_REPORT),

@@ -12,12 +12,12 @@ from .categorizer_core import MealieCategorizer, ProviderUnavailableError
 from .config import (
     env_or_config,
     normalize_ollama_url,
+    preview_only,
     require_float,
     require_int,
     resolve_mealie_api_key,
     resolve_mealie_url,
     secret,
-    to_bool,
 )
 from .url_security import validate_service_url
 
@@ -35,16 +35,16 @@ OLLAMA_DEFAULT_NUM_CTX = 2048
 OLLAMA_DEFAULT_NUM_PREDICT = 512
 OLLAMA_DEFAULT_NUM_THREAD = 4
 
-MAX_WORKERS: int = require_int(env_or_config("MAX_WORKERS", "categorizer.max_workers", 1, int), "categorizer.max_workers")
+MAX_WORKERS: int = require_int(env_or_config("MAX_WORKERS", 1, int), "categorizer.max_workers")
 INTER_REQUEST_DELAY: float = require_float(
-    env_or_config("INTER_REQUEST_DELAY", "categorizer.inter_request_delay", 3.0, float),
+    env_or_config("INTER_REQUEST_DELAY", 3.0, float),
     "categorizer.inter_request_delay",
 )
 TAG_MAX_NAME_LENGTH: int = require_int(
-    env_or_config("TAG_MAX_NAME_LENGTH", "categorizer.tag_max_name_length", 24, int),
+    env_or_config("TAG_MAX_NAME_LENGTH", 24, int),
     "categorizer.tag_max_name_length",
 )
-TAG_MIN_USAGE: int = require_int(env_or_config("TAG_MIN_USAGE", "categorizer.tag_min_usage", 0, int), "categorizer.tag_min_usage")
+TAG_MIN_USAGE: int = require_int(env_or_config("TAG_MIN_USAGE", 0, int), "categorizer.tag_min_usage")
 
 
 def parse_args(forced_provider: str | None = None) -> argparse.Namespace:
@@ -55,6 +55,7 @@ def parse_args(forced_provider: str | None = None) -> argparse.Namespace:
             choices=["ollama", "chatgpt", "anthropic"],
             help="Override provider from .env/environment for this run.",
         )
+    parser.add_argument("--apply", action="store_true", help="Write changes (the default is a preview). DRY_RUN=true keeps it a preview.")
     parser.add_argument("--recat", action="store_true", help="Re-categorize all recipes.")
     parser.add_argument("--missing-tags", action="store_true", help="Only process recipes missing tags.")
     parser.add_argument(
@@ -91,7 +92,7 @@ def derive_target_mode(args: argparse.Namespace) -> str:
 
 
 def resolve_provider(cli_provider: str | None = None, forced_provider: str | None = None) -> str:
-    provider = forced_provider or cli_provider or env_or_config("CATEGORIZER_PROVIDER", "categorizer.provider", "chatgpt")
+    provider = forced_provider or cli_provider or env_or_config("CATEGORIZER_PROVIDER", "chatgpt")
     provider = require_str(provider, "categorizer.provider").strip().lower()
     if provider not in {"ollama", "chatgpt", "anthropic"}:
         raise ValueError(
@@ -103,22 +104,22 @@ def resolve_provider(cli_provider: str | None = None, forced_provider: str | Non
 
 def cache_file_for_provider(provider: str) -> str:
     return require_str(
-        env_or_config("CACHE_FILE", f"categorizer.cache_files.{provider}", f"cache/results_{provider}.json"),
+        env_or_config("CACHE_FILE", f"cache/results_{provider}.json"),
         f"categorizer.cache_files.{provider}",
     )
 
 
 def batch_size_for_provider(provider: str) -> int:
     if provider == "ollama":
-        ollama_batch_size = env_or_config("OLLAMA_BATCH_SIZE", "providers.ollama.batch_size", None, int)
+        ollama_batch_size = env_or_config("OLLAMA_BATCH_SIZE", None, int)
         if ollama_batch_size is not None:
             return require_int(ollama_batch_size, "providers.ollama.batch_size")
         return require_int(
-            env_or_config("BATCH_SIZE", "categorizer.batch_size", OLLAMA_DEFAULT_BATCH_SIZE, int),
+            env_or_config("BATCH_SIZE", OLLAMA_DEFAULT_BATCH_SIZE, int),
             "categorizer.batch_size",
         )
     return require_int(
-        env_or_config("BATCH_SIZE", "categorizer.batch_size", DEFAULT_BATCH_SIZE, int),
+        env_or_config("BATCH_SIZE", DEFAULT_BATCH_SIZE, int),
         "categorizer.batch_size",
     )
 
@@ -276,22 +277,24 @@ _CHATGPT_FORMATS = ("json_object", "json_schema", "none")
 # refused one only once.
 _chatgpt_format_index: dict[tuple[str, str], int] = {}
 
+# One recipe's suggestions, in the schemas sent to OpenAI-compatible APIs and Ollama.
+_SUGGESTION_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "slug": {"type": "string"},
+        "categories": {"type": "array", "items": {"type": "string"}},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "tools": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["slug", "categories", "tags", "tools"],
+}
+
 _CATEGORIZE_RESULTS_SCHEMA: dict = {
     "type": "object",
     "properties": {
         "results": {
             "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "slug": {"type": "string"},
-                    "categories": {"type": "array", "items": {"type": "string"}},
-                    "tags": {"type": "array", "items": {"type": "string"}},
-                    "tools": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["slug", "categories", "tags", "tools"],
-                "additionalProperties": False,
-            },
+            "items": {**_SUGGESTION_SCHEMA, "additionalProperties": False},
         }
     },
     "required": ["results"],
@@ -395,19 +398,7 @@ def query_chatgpt(
     )
 
 
-OLLAMA_ARRAY_SCHEMA: dict = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "properties": {
-            "slug": {"type": "string"},
-            "categories": {"type": "array", "items": {"type": "string"}},
-            "tags": {"type": "array", "items": {"type": "string"}},
-            "tools": {"type": "array", "items": {"type": "string"}},
-        },
-        "required": ["slug", "categories", "tags", "tools"],
-    },
-}
+OLLAMA_ARRAY_SCHEMA: dict = {"type": "array", "items": _SUGGESTION_SCHEMA}
 
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -535,29 +526,29 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
     if provider == "anthropic":
         api_key = secret("ANTHROPIC_API_KEY", required=True)
         base_url = require_str(
-            env_or_config("ANTHROPIC_BASE_URL", "providers.anthropic.base_url", "https://api.anthropic.com/v1"),
+            env_or_config("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
             "providers.anthropic.base_url",
         )
         base_url = _checked_url(base_url, "ANTHROPIC_BASE_URL")
         model = require_str(
-            env_or_config("ANTHROPIC_MODEL", "providers.anthropic.model", ""),
+            env_or_config("ANTHROPIC_MODEL", ""),
             "providers.anthropic.model",
         ).strip()
         if not model:
             raise ValueError("providers.anthropic.model is required when provider is anthropic.")
         request_timeout = require_int(
-            env_or_config("ANTHROPIC_REQUEST_TIMEOUT", "providers.anthropic.request_timeout", 120, int),
+            env_or_config("ANTHROPIC_REQUEST_TIMEOUT", 120, int),
             "providers.anthropic.request_timeout",
         )
         http_retries = max(
             1,
             require_int(
-                env_or_config("ANTHROPIC_HTTP_RETRIES", "providers.anthropic.http_retries", 3, int),
+                env_or_config("ANTHROPIC_HTTP_RETRIES", 3, int),
                 "providers.anthropic.http_retries",
             ),
         )
         max_tokens = require_int(
-            env_or_config("ANTHROPIC_MAX_TOKENS", "providers.anthropic.max_tokens", 8192, int),
+            env_or_config("ANTHROPIC_MAX_TOKENS", 8192, int),
             "providers.anthropic.max_tokens",
         )
 
@@ -569,22 +560,22 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
     if provider == "chatgpt":
         api_key = secret("OPENAI_API_KEY", required=True)
         base_url = require_str(
-            env_or_config("OPENAI_BASE_URL", "providers.chatgpt.base_url", "https://api.openai.com/v1"),
+            env_or_config("OPENAI_BASE_URL", "https://api.openai.com/v1"),
             "providers.chatgpt.base_url",
         )
         base_url = _checked_url(base_url, "OPENAI_BASE_URL")
         model = require_str(
-            env_or_config("OPENAI_MODEL", "providers.chatgpt.model", "gpt-4o-mini"),
+            env_or_config("OPENAI_MODEL", "gpt-4o-mini"),
             "providers.chatgpt.model",
         )
         request_timeout = require_int(
-            env_or_config("OPENAI_REQUEST_TIMEOUT", "providers.chatgpt.request_timeout", 120, int),
+            env_or_config("OPENAI_REQUEST_TIMEOUT", 120, int),
             "providers.chatgpt.request_timeout",
         )
         http_retries = max(
             1,
             require_int(
-                env_or_config("OPENAI_HTTP_RETRIES", "providers.chatgpt.http_retries", 3, int),
+                env_or_config("OPENAI_HTTP_RETRIES", 3, int),
                 "providers.chatgpt.http_retries",
             ),
         )
@@ -595,7 +586,7 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
         return _query_chatgpt, f"ChatGPT ({model})"
 
     model = require_str(
-        env_or_config("OLLAMA_MODEL", "providers.ollama.model", ""),
+        env_or_config("OLLAMA_MODEL", ""),
         "providers.ollama.model",
     )
     if not model:
@@ -604,40 +595,40 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
             "config file, or the Settings UI."
         )
     url = require_str(
-        env_or_config("OLLAMA_URL", "providers.ollama.url", "http://localhost:11434/api"),
+        env_or_config("OLLAMA_URL", "http://localhost:11434/api"),
         "providers.ollama.url",
     )
     url = _checked_url(normalize_ollama_url(url), "OLLAMA_URL")
     request_timeout = require_int(
-        env_or_config("OLLAMA_REQUEST_TIMEOUT", "providers.ollama.request_timeout", OLLAMA_DEFAULT_REQUEST_TIMEOUT, int),
+        env_or_config("OLLAMA_REQUEST_TIMEOUT", OLLAMA_DEFAULT_REQUEST_TIMEOUT, int),
         "providers.ollama.request_timeout",
     )
     http_retries = max(
         1,
         require_int(
-            env_or_config("OLLAMA_HTTP_RETRIES", "providers.ollama.http_retries", 3, int),
+            env_or_config("OLLAMA_HTTP_RETRIES", 3, int),
             "providers.ollama.http_retries",
         ),
     )
     options = {
         "num_ctx": require_int(
-            env_or_config("OLLAMA_NUM_CTX", "providers.ollama.options.num_ctx", OLLAMA_DEFAULT_NUM_CTX, int),
+            env_or_config("OLLAMA_NUM_CTX", OLLAMA_DEFAULT_NUM_CTX, int),
             "providers.ollama.options.num_ctx",
         ),
         "temperature": require_float(
-            env_or_config("OLLAMA_TEMPERATURE", "providers.ollama.options.temperature", 0.0, float),
+            env_or_config("OLLAMA_TEMPERATURE", 0.0, float),
             "providers.ollama.options.temperature",
         ),
         "num_predict": require_int(
-            env_or_config("OLLAMA_NUM_PREDICT", "providers.ollama.options.num_predict", OLLAMA_DEFAULT_NUM_PREDICT, int),
+            env_or_config("OLLAMA_NUM_PREDICT", OLLAMA_DEFAULT_NUM_PREDICT, int),
             "providers.ollama.options.num_predict",
         ),
         "top_p": require_float(
-            env_or_config("OLLAMA_TOP_P", "providers.ollama.options.top_p", 0.8, float),
+            env_or_config("OLLAMA_TOP_P", 0.8, float),
             "providers.ollama.options.top_p",
         ),
         "num_thread": require_int(
-            env_or_config("OLLAMA_NUM_THREAD", "providers.ollama.options.num_thread", OLLAMA_DEFAULT_NUM_THREAD, int),
+            env_or_config("OLLAMA_NUM_THREAD", OLLAMA_DEFAULT_NUM_THREAD, int),
             "providers.ollama.options.num_thread",
         ),
     }
@@ -651,7 +642,7 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
 def main(forced_provider: str | None = None) -> None:
     args = parse_args(forced_provider=forced_provider)
 
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = preview_only(args.apply)
     mealie_url = resolve_mealie_url()
     mealie_api_key = resolve_mealie_api_key(required=True)
 

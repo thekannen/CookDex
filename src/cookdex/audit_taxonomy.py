@@ -3,7 +3,7 @@ import json
 import re
 
 from .api_client import MealieApiClient
-
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path
 from .reporting import emit_summary
 
@@ -13,7 +13,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Audit Mealie category/tag quality and usage.")
     parser.add_argument(
         "--output",
-        default=env_or_config("TAXONOMY_AUDIT_OUTPUT", "taxonomy.audit_report", "reports/taxonomy_audit_report.json"),
+        default=env_or_config("TAXONOMY_AUDIT_OUTPUT", "reports/taxonomy_audit_report.json"),
         help="Output file path for audit report JSON.",
     )
     parser.add_argument("--long-tag-threshold", type=int, default=24)
@@ -133,7 +133,7 @@ def main():
 
     output_path = resolve_repo_path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    atomic_write_text(output_path, json.dumps(report, indent=2))
 
     print(
         f"[done] {report['summary']['recipes']} recipes, {report['summary']['tags']} tags, "

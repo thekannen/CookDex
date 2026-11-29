@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from ..config import REPO_ROOT
+from ..config import REPO_ROOT, env_bool, env_int
 from ..config import state_db_path as resolve_state_db_path
 
 DEFAULT_BASE_PATH = "/cookdex"
@@ -133,10 +133,7 @@ def _load_master_key(state_db_path: Path) -> tuple[str, bool]:
 
 
 def _int_env(name: str, default: int, *, min_val: int | None = None, max_val: int | None = None) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    value = int(raw)
+    value = env_int(name, default, strict=True)
     if min_val is not None and value < min_val:
         print(f"[webui] WARNING: {name}={value} is below minimum {min_val}, using {min_val}", flush=True)
         return min_val
@@ -144,13 +141,6 @@ def _int_env(name: str, default: int, *, min_val: int | None = None, max_val: in
         print(f"[webui] WARNING: {name}={value} is above maximum {max_val}, using {max_val}", flush=True)
         return max_val
     return value
-
-
-def _bool_env(name: str, default: bool) -> bool:
-    raw = os.environ.get(name, "").strip().lower()
-    if not raw:
-        return default
-    return raw not in {"0", "false", "no", "off"}
 
 
 def _ensure_ssl_cert(state_db_path: Path) -> tuple[Path, Path]:
@@ -238,7 +228,7 @@ def load_webui_settings() -> WebUISettings:
     fernet_key, weak_master_key = _load_master_key(state_db_path)
 
     # --- SSL / TLS ---
-    ssl_enabled = _bool_env("WEB_SSL", True)
+    ssl_enabled = env_bool("WEB_SSL", True, on_unknown=True)
     ssl_certfile: Path | None = None
     ssl_keyfile: Path | None = None
 
@@ -258,11 +248,7 @@ def load_webui_settings() -> WebUISettings:
             ssl_certfile, ssl_keyfile = _ensure_ssl_cert(state_db_path)
 
     # Default cookie_secure to match SSL state unless explicitly overridden
-    cookie_secure_raw = os.environ.get("WEB_COOKIE_SECURE", "").strip().lower()
-    if cookie_secure_raw:
-        cookie_secure = cookie_secure_raw not in {"0", "false", "no", "off"}
-    else:
-        cookie_secure = ssl_enabled
+    cookie_secure = env_bool("WEB_COOKIE_SECURE", ssl_enabled, on_unknown=True)
 
     return WebUISettings(
         bind_host=bind_host,

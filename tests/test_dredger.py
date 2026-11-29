@@ -162,7 +162,7 @@ class TestDredgerStoreSites:
 
     def test_update(self, store):
         site_id = store.add_site("https://example.com")
-        assert store.update_site(site_id, enabled=False)
+        assert store.set_site_enabled(site_id, False)
         sites = store.get_all_sites()
         assert sites[0]["enabled"] == 0
 
@@ -174,7 +174,7 @@ class TestDredgerStoreSites:
     def test_get_enabled_sites(self, store):
         store.add_site("https://enabled.example.com")
         disabled_id = store.add_site("https://disabled.example.com")
-        store.update_site(disabled_id, enabled=False)
+        store.set_site_enabled(disabled_id, False)
         enabled = store.get_enabled_sites()
         assert len(enabled) == 1
         assert enabled[0] == "https://enabled.example.com"
@@ -193,13 +193,6 @@ class TestDredgerStoreSites:
         inserted = store.seed_defaults([{"url": "https://new.com"}])
         assert inserted == 0
         assert store.sites_count() == 1
-
-    def test_seed_force_replaces(self, store):
-        store.add_site("https://existing.example.com")
-        inserted = store.seed_defaults([{"url": "https://new.example.com"}], force=True)
-        assert inserted == 1
-        sites = store.get_enabled_sites()
-        assert sites == ["https://new.example.com"]
 
 
 # ---------------------------------------------------------------------------
@@ -380,6 +373,23 @@ def test_rate_limiter_accepts_decimal_robotparser_crawl_delay(monkeypatch):
     assert limiter._get_crawl_delay("example.com") == 2.5
 
 
+def test_rate_limiter_shares_one_delay_between_www_and_bare_host(monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    asked: list[str] = []
+    slept: list[float] = []
+    limiter = RateLimiter(default_delay=5.0)
+    monkeypatch.setattr(
+        "cookdex.recipe_dredger.rate_limiter.read_robots_txt", lambda _session, url: asked.append(url)
+    )
+    monkeypatch.setattr("cookdex.recipe_dredger.rate_limiter.time.sleep", slept.append)
+
+    limiter.wait_if_needed("https://www.example.com/a")
+    limiter.wait_if_needed("https://example.com/b")
+
+    assert asked == ["https://www.example.com/robots.txt"]
+    assert len(slept) == 1
+
+
 def test_crawler_filters_private_urls_from_sitemaps(store, monkeypatch):
     monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
     xml = """
@@ -390,7 +400,7 @@ def test_crawler_filters_private_urls_from_sitemaps(store, monkeypatch):
     """
     crawler = SitemapCrawler(_FakeSession(_FakeResponse(200, xml)), store)
 
-    urls = crawler.fetch_sitemap_urls("https://example.com/sitemap.xml")
+    urls = crawler._collect_sitemap_urls("https://example.com/sitemap.xml", 0, [])
 
     assert urls == ["https://example.com/recipe"]
 
@@ -606,6 +616,22 @@ def test_dredger_dry_run_does_not_persist_rejects(store, monkeypatch):
 
     assert store.rejected_count() == 0
     assert not store.is_known("https://example.com/recipe")
+
+
+def test_dredger_bad_number_settings_fall_back_to_defaults_with_a_warning(store, monkeypatch, capsys):
+    store.add_site("https://example.com")
+    _patch_dredger_runtime(monkeypatch, store, _RecipeVerifier)
+    monkeypatch.setenv("DREDGER_CRAWL_DELAY", "slow")
+    monkeypatch.setenv("DREDGER_CACHE_EXPIRY_DAYS", "1.5")
+    delays: list[float] = []
+    monkeypatch.setattr(dredger_main, "RateLimiter", lambda default_delay: delays.append(default_delay) or _NoopRateLimiter())
+
+    assert dredger_main.run(_dredger_args(dry_run=True)) == 0
+
+    out = capsys.readouterr().out
+    assert delays == [2.0]
+    assert "[warn] DREDGER_CRAWL_DELAY='slow' isn't a valid number; using 2.0." in out
+    assert "[warn] DREDGER_CACHE_EXPIRY_DAYS='1.5' isn't a valid number; using 7." in out
 
 
 # ---------------------------------------------------------------------------
@@ -1211,7 +1237,7 @@ def test_gzip_sitemap_is_read(store, monkeypatch):
     url = "https://example.com/sitemap.xml.gz"
     crawler = SitemapCrawler(_FakeSession(_BytesResponse(200, gzip.compress(xml), url=url)), store)
 
-    assert crawler.fetch_sitemap_urls(url) == ["https://example.com/soup"]
+    assert crawler._collect_sitemap_urls(url, 0, []) == ["https://example.com/soup"]
 
 
 def test_oversized_gzip_sitemap_is_refused(store, monkeypatch):
@@ -1225,7 +1251,7 @@ def test_oversized_gzip_sitemap_is_refused(store, monkeypatch):
     url = "https://example.com/sitemap.xml.gz"
     crawler = SitemapCrawler(_FakeSession(_BytesResponse(200, gzip.compress(xml), url=url)), store)
 
-    assert crawler.fetch_sitemap_urls(url) == []
+    assert crawler._collect_sitemap_urls(url, 0, []) == []
 
 
 def test_per_site_limit_of_zero_means_no_limit(store, monkeypatch):

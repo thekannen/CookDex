@@ -276,8 +276,10 @@ def test_automations_converted_wrongly_before_are_repaired(tmp_path: Path):
     items = store.load(state)["items"]
     repaired = items[wrong["id"]]
     assert repaired["steps"][0]["options"] == {"apply_cleanups": False}
-    assert not store.is_approved(state, repaired)
+    # It does less than before, so it stays approved, for what it does now.
+    assert store.is_approved(state, repaired)
     assert not store.is_approved(state, wrong)
+    assert repaired["notices"] == [store.NOTICE_NO_CLEANUPS]
     # A backup that previews would skip the backup, so it applies now.
     assert items[backup["id"]]["mode"] == "apply"
     assert store.is_approved(state, items[backup["id"]])

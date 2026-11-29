@@ -1,0 +1,160 @@
+"""Upgrading from 2026.11.4 needs nothing from the owner: automations CookDex
+changes itself keep running (and say what changed)."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from cookdex.webui_server import automations as store
+from cookdex.webui_server.tasks import WORKFLOW_TASK, policy_key
+from tests.test_heal_w1_automations import START, FakeScheduler, _state
+from tests.webapp import CSRF, OWNER, login_as, make_app
+
+API = "/cookdex/api/v1"
+
+
+def _maintenance(doc, name="Old maintenance", **extra):
+    """A Data Maintenance schedule as earlier releases adopted it: apply_cleanups dropped."""
+    record = store.new_record(
+        {"name": name}, mode="apply", description=store.ADOPTED, enabled=True,
+        trigger={"type": "interval", "seconds": 3600, "start_at": START},
+        steps=[{"task_id": "data-maintenance", "options": {}}], **extra,
+    )
+    doc["items"][record["id"]] = record
+    doc["order"].append(record["id"])
+    return record
+
+
+def _from_2026_11_4(tmp_path: Path, *, approved=True):
+    state, registry = _state(tmp_path)
+    store.migrate(state, FakeScheduler(state), registry)
+    doc = store.load(state)
+    for flag in ("adopted_repaired", store.REPAIR_APPROVALS_FLAG, store.BACKUP_APPROVALS_FLAG):
+        doc.pop(flag, None)
+    record = _maintenance(doc)
+    store.save(state, doc)
+    if approved:
+        state.set_task_policy(f"workflow:{record['id']}", True)  # 2026.11.4 approved by id
+    return state, registry, record["id"]
+
+
+def test_an_upgrade_from_2026_11_4_keeps_the_repaired_automation_approved(tmp_path: Path):
+    state, registry, rid = _from_2026_11_4(tmp_path)
+    store.migrate(state, FakeScheduler(state), registry)
+    record = store.load(state)["items"][rid]
+    assert record["steps"][0]["options"] == {"apply_cleanups": False}
+    assert record["enabled"] is True
+    assert store.is_approved(state, record)
+    assert record["notices"] == [store.NOTICE_NO_CLEANUPS]
+
+    store.migrate(state, FakeScheduler(state), registry)
+    assert store.load(state)["items"][rid] == record
+
+
+def test_an_unapproved_automation_isnt_approved_by_the_repair(tmp_path: Path):
+    state, registry, rid = _from_2026_11_4(tmp_path, approved=False)
+    store.migrate(state, FakeScheduler(state), registry)
+    record = store.load(state)["items"][rid]
+    assert not store.is_approved(state, record)
+    assert record["notices"] == [store.NOTICE_NO_CLEANUPS]
+
+
+def _as_the_betas_left_it(tmp_path: Path, *, name="Old maintenance"):
+    """What 2026.12.1-beta.1/beta.2 did: repaired the steps, withdrew the
+    approval and remade the schedule in the same step, with no note."""
+    state, registry, rid = _from_2026_11_4(tmp_path)
+    doc = store.load(state)
+    record = doc["items"][rid]
+    state.set_task_policy(f"workflow:{rid}", False)
+    record["steps"][0]["options"] = {"apply_cleanups": False}
+    state.create_schedule(
+        schedule_id="beta-remade", name=name, task_id=WORKFLOW_TASK, schedule_kind="interval",
+        schedule_data={"seconds": 3600, "start_at": START}, options=store.workflow_options(record),
+        enabled=True, validation_error=None,
+    )
+    record["schedule_id"] = "beta-remade"
+    doc["adopted_repaired"] = True
+    doc[store.BACKUP_APPROVALS_FLAG] = True
+    store.save(state, doc)
+    return state, registry, rid
+
+
+def test_an_approval_the_betas_withdrew_is_given_back_once(tmp_path: Path):
+    state, registry, rid = _as_the_betas_left_it(tmp_path)
+    assert not store.is_approved(state, store.load(state)["items"][rid])
+
+    store.migrate(state, FakeScheduler(state), registry)
+    record = store.load(state)["items"][rid]
+    assert store.is_approved(state, record)
+    assert record["notices"] == [store.NOTICE_NO_CLEANUPS]
+
+    # Once only: an owner who withdraws it later is listened to.
+    store.set_approved(state, record, False)
+    store.migrate(state, FakeScheduler(state), registry)
+    assert not store.is_approved(state, store.load(state)["items"][rid])
+
+
+def _set_policy_time(tmp_path: Path, key: str, when: str) -> None:
+    with sqlite3.connect(tmp_path / "state.db") as conn:
+        conn.execute("UPDATE task_policies SET updated_at = ? WHERE task_id = ?", (when, key))
+
+
+def test_an_owners_own_withdrawal_is_left_alone(tmp_path: Path):
+    """Withdrawn long before the schedule was remade: not the repair's doing."""
+    state, registry, rid = _as_the_betas_left_it(tmp_path)
+    _set_policy_time(tmp_path, f"workflow:{rid}", "2026-11-01T10:00:00Z")
+    doc = store.load(state)
+    doc["items"][rid]["updated_at"] = "2026-10-01T10:00:00Z"
+    store.save(state, doc)
+    store.migrate(state, FakeScheduler(state), registry)
+    record = store.load(state)["items"][rid]
+    assert not store.is_approved(state, record)
+    assert "notices" not in record
+
+
+def test_an_automation_saved_since_is_left_alone(tmp_path: Path):
+    state, registry, rid = _as_the_betas_left_it(tmp_path)
+    doc = store.load(state)
+    doc["items"][rid]["updated_at"] = "2099-01-01T00:00:00Z"
+    store.save(state, doc)
+    store.migrate(state, FakeScheduler(state), registry)
+    assert not store.is_approved(state, store.load(state)["items"][rid])
+
+
+def test_a_decision_about_the_repaired_steps_is_left_alone(tmp_path: Path):
+    state, registry, rid = _as_the_betas_left_it(tmp_path)
+    record = store.load(state)["items"][rid]
+    state.set_task_policy(policy_key(WORKFLOW_TASK, store.workflow_options(record)), False)
+    store.migrate(state, FakeScheduler(state), registry)
+    assert not store.is_approved(state, store.load(state)["items"][rid])
+
+
+def test_the_note_shows_until_an_owner_dismisses_it(tmp_path: Path, monkeypatch):
+    app = make_app(tmp_path, monkeypatch)[0]
+    with TestClient(app) as client:
+        login_as(client, *OWNER)
+        state = app.state.services.state
+        doc = store.load(state)
+        record = _maintenance(doc, notices=[store.NOTICE_NO_CLEANUPS])
+        store.save(state, doc)
+        listed = next(i for i in client.get(f"{API}/automations").json()["items"] if i["id"] == record["id"])
+        assert listed["notices"] == [store.NOTICE_NO_CLEANUPS]
+        dismissed = client.post(f"{API}/automations/{record['id']}/notices/dismiss", headers=CSRF)
+        assert dismissed.status_code == 200
+        assert next(i for i in dismissed.json()["items"] if i["id"] == record["id"])["notices"] == []
+
+
+def test_an_owners_edit_clears_the_note(tmp_path: Path, monkeypatch):
+    app = make_app(tmp_path, monkeypatch)[0]
+    with TestClient(app) as client:
+        login_as(client, *OWNER)
+        state = app.state.services.state
+        doc = store.load(state)
+        record = _maintenance(doc, notices=[store.NOTICE_NO_CLEANUPS], enabled=False)
+        store.save(state, doc)
+        body = {key: record[key] for key in ("name", "description", "enabled", "trigger", "mode", "backup_first", "stop_on_error", "steps")}
+        saved = client.put(f"{API}/automations/{record['id']}", json=body, headers=CSRF)
+        assert saved.status_code == 200, saved.text
+        assert next(i for i in saved.json()["items"] if i["id"] == record["id"])["notices"] == []

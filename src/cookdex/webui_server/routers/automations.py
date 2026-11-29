@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import automations as store
-from ..deps import ROLE_OWNER, Services, enforce_safety, require_editor_session, require_services
+from ..deps import ROLE_OWNER, Services, enforce_safety, require_editor_session, require_owner_session, require_services
 from ..responsible_use import blocked_reason
 from ..state import utc_now_iso
 from ..tasks import WORKFLOW_TASK
@@ -108,6 +108,7 @@ def _describe(
         # Switching on needs the approval, so an automation that is on and
         # lacks one had it withdrawn: its scheduled runs are skipped.
         "approval_withdrawn": bool(record.get("enabled")) and changes and not approved,
+        "notices": list(record.get("notices") or []),
         "problem": problem or (schedule or {}).get("validation_error") or "",
         "next_run_at": (schedule or {}).get("next_run_at"),
         "last_run": _last_run(services, record),
@@ -210,7 +211,24 @@ def update_automation(
         if not _is_owner(session) and any(current.get(key) != record.get(key) for key in what_it_does):
             # What was approved isn't what will run any more.
             store.set_approved(services.state, record, False)
+        if _is_owner(session):
+            # An owner has looked at it, so CookDex's notes about its own changes go.
+            record["notices"] = []
         _save(services, doc, record)
+    return _listing(services)
+
+
+@router.post("/automations/{automation_id}/notices/dismiss")
+def dismiss_notices(
+    automation_id: str,
+    _session: dict[str, Any] = Depends(require_owner_session),
+    services: Services = Depends(require_services),
+) -> dict[str, Any]:
+    """Hide the notes about changes CookDex made to this automation itself."""
+    with store.LOCK:
+        doc = store.load(services.state)
+        _get(doc, automation_id)["notices"] = []
+        store.save(services.state, doc)
     return _listing(services)
 
 

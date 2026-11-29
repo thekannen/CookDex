@@ -7,7 +7,7 @@ import { fieldFromOption } from "../../utils.jsx";
 import { buildTaskOptionSeed } from "../../pages/tasks/taskLogUtils.jsx";
 import { WEEKDAYS } from "../automations/schedule.mjs";
 import { triggerFromChoice } from "../automations/workflow.mjs";
-import { jobInfo, runOptions, splitOptions } from "./catalog.mjs";
+import { jobInfo, needsOwnerApproval, runOptions, splitOptions } from "./catalog.mjs";
 
 // One job: what it does, the choices that matter, and three ways to run it:
 // preview (changes nothing), apply, or on a schedule.
@@ -25,6 +25,10 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
   const changes = info.kind === "changes";
   // A backup that also deletes older backups asks first, like any live change.
   const prunes = info.kind === "action" && Boolean(values.keep);
+  // A backup writes to Mealie's server, so an editor needs an owner's approval
+  // for it too; without one the server answers 403.
+  const needsApproval = needsOwnerApproval(info.kind, canApply);
+  const approvalTitle = needsApproval ? "An owner has to approve changes from this job." : "";
 
   // The footer's buttons replace each other between steps; keep focus on the
   // new step's main button instead of losing it to the page.
@@ -113,7 +117,8 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
                     type="button"
                     className="primary"
                     onClick={() => (prunes ? setStep("confirm-apply") : start(true))}
-                    disabled={unavailable || busy || (prunes && !canApply)}
+                    disabled={unavailable || busy || needsApproval}
+                    title={approvalTitle}
                   >
                     <Icon name={info.kind === "check" ? "shield" : "play"} /> {info.kind === "check" ? "Run check" : prunes ? "Run now…" : "Run now"}
                   </button>
@@ -132,7 +137,14 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
           {step === "schedule" ? (
             <>
               <button type="button" className="ghost" onClick={() => setStep("choose")}>Back</button>
-              <button ref={primaryRef} type="button" className="primary" onClick={schedule} disabled={busy || (changes && when.apply && !isOwner)}>
+              <button
+                ref={primaryRef}
+                type="button"
+                className="primary"
+                onClick={schedule}
+                disabled={busy || (changes && when.apply && !isOwner) || needsApproval}
+                title={approvalTitle}
+              >
                 <Icon name="calendar" /> Save automation
               </button>
             </>

@@ -59,9 +59,9 @@ def plan(spec: dict[str, Any], registry=None) -> list[dict[str, Any]]:
             raise ValueError(f"Step {index}: unknown job '{task_id}'.")
         options = step_options(task, step.get("options") or {}, apply=apply)
         execution = registry.build_execution(task_id, options)
-        # A job with no preview of its own (a backup, a restore) would run for
-        # real, so a preview leaves it out.
-        skip = not apply and "dry_run" not in options
+        # A job that writes even in a preview (a backup, a restore) has no
+        # preview of its own, so a preview leaves it out. Read-only jobs run.
+        skip = not apply and execution.dangerous_requested
         steps.append({
             "index": index, "task_id": task_id, "title": task.title, "execution": execution, "options": options,
             "skip": skip, "changes_library": task.changes_library,

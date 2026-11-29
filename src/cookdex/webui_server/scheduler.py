@@ -122,6 +122,12 @@ def _iso(value: datetime | None) -> str | None:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _next_run_iso(job) -> str | None:
+    # Jobs added before the scheduler starts (at startup, while automations
+    # are migrated) have no next run time yet.
+    return _iso(getattr(job, "next_run_time", None)) if job else None
+
+
 @dataclass(frozen=True)
 class SchedulePayload:
     name: str
@@ -217,7 +223,7 @@ class SchedulerService:
         schedules = self.state.list_schedules()
         for item in schedules:
             job = self.scheduler.get_job(item["schedule_id"])
-            item["next_run_at"] = _iso(job.next_run_time) if job else None
+            item["next_run_at"] = _next_run_iso(job)
         return schedules
 
     def create_schedule(self, payload: SchedulePayload) -> dict[str, Any]:
@@ -355,7 +361,7 @@ class SchedulerService:
     def _with_next_run(self, record: dict[str, Any]) -> dict[str, Any]:
         job = self.scheduler.get_job(str(record["schedule_id"]))
         payload = dict(record)
-        payload["next_run_at"] = _iso(job.next_run_time) if job else None
+        payload["next_run_at"] = _next_run_iso(job)
         return payload
 
     def _sync_schedule_job(self, record: dict[str, Any]) -> None:

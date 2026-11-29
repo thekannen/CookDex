@@ -264,6 +264,67 @@ def test_a_preview_skips_jobs_with_no_preview(monkeypatch, capsys):
     assert '[step] {"index": 2' in out
 
 
+def test_a_preview_runs_read_only_jobs_and_skips_only_the_backup(monkeypatch):
+    spec = {"name": "Weekly", "mode": "preview", "steps": [
+        {"task_id": "health-check", "options": {}},
+        {"task_id": "clean-recipes", "options": {}},
+        {"task_id": "mealie-backup", "options": {}},
+    ]}
+    calls, code = _run_main(monkeypatch, spec)
+    assert code == 0
+    assert len(calls) == 2 and all(env["DRY_RUN"] == "true" for _, env in calls)
+    assert [step["skip"] for step in workflow_runner.plan(spec, TaskRegistry())] == [False, False, True]
+
+
+def test_previews_skip_only_jobs_that_write_anyway():
+    from tests.test_task_pipeline_dry_run import MINIMAL_OPTIONS
+
+    registry = TaskRegistry()
+    skipped = set()
+    for task_id in registry.task_ids:
+        if task_id == WORKFLOW_TASK:
+            continue
+        [step] = workflow_runner.plan({"mode": "preview", "steps": [{"task_id": task_id, "options": MINIMAL_OPTIONS.get(task_id, {})}]}, registry)
+        if step["skip"]:
+            skipped.add(task_id)
+    assert skipped == {"mealie-backup", "recipe-restore"}
+
+
+def test_no_read_only_step_of_a_standard_automation_is_skipped():
+    registry = TaskRegistry()
+    for template in store.BUILTINS:
+        record = store.new_record(template)
+        for mode in ("preview", record["mode"]):
+            for step in workflow_runner.plan(store.workflow_options(record, mode=mode)["workflow"], registry):
+                assert step["skip"] == (mode == "preview" and step["task_id"] == "mealie-backup"), (template["builtin"], step["task_id"])
+
+
+def test_an_approved_nightly_backup_keeps_running_after_upgrade(tmp_path: Path):
+    from unittest.mock import MagicMock
+
+    from cookdex.webui_server.scheduler import SchedulerService
+
+    state, registry = _state(tmp_path)
+    runner = MagicMock()
+    service = SchedulerService(state=state, runner=runner, registry=registry, sqlite_path=str(tmp_path / "state.db"))
+    store.migrate(state, service, registry)
+    # As an earlier release left it: switched on, its schedule made, approved by id alone.
+    doc = store.load(state)
+    backup = next(r for r in doc["items"].values() if r["builtin"] == "nightly-backup")
+    backup["enabled"] = True
+    store.sync_schedule(service, backup)
+    doc.pop("adopted_repaired")
+    store.save(state, doc)
+    state.set_task_policy(f"workflow:{backup['id']}", True)
+
+    store.migrate(state, service, registry)
+    after = store.load(state)["items"][backup["id"]]
+    assert after["schedule_id"] == backup["schedule_id"] and store.is_approved(state, after)
+    service._fire_schedule(backup["schedule_id"])
+    runner.record_skipped.assert_not_called()
+    assert runner.enqueue.call_args.kwargs["task_id"] == WORKFLOW_TASK
+
+
 # ── One save at a time; leftover schedules go ──────────────────────────────
 
 

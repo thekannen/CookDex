@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from .base import Capability, Collection, Food, ImportOutcome, Label, ProviderError, ProviderInfo, RecipeProvider, Term, Unit, UnsupportedCapability
+from .base import Capability, Collection, Food, ImportOutcome, Label, ProviderError, ProviderInfo, RecipeProvider, Term, Unit
 from .mealie import MealieProvider
 
 # Factories take the environment plus optional client settings
@@ -47,5 +47,5 @@ def get_provider(env: dict[str, str], **client_options) -> RecipeProvider:
 
 __all__ = [
     "BACKENDS", "Capability", "Collection", "Food", "ImportOutcome", "Label", "MealieProvider", "ProviderError", "ProviderInfo", "RecipeProvider",
-    "Term", "Unit", "UnsupportedCapability", "backend_kind", "describe_backend", "get_provider",
+    "Term", "Unit", "backend_kind", "describe_backend", "get_provider",
 ]

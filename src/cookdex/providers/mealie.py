@@ -9,7 +9,7 @@ from typing import Any
 import requests
 
 from ..api_client import MealieApiClient
-from .base import Capability, Collection, Food, ImportOutcome, Label, ProviderError, ProviderInfo, Term, Unit, UnsupportedCapability
+from .base import Capability, Collection, Food, ImportOutcome, Label, ProviderError, ProviderInfo, Term, Unit
 
 logger = logging.getLogger(__name__)
 
@@ -237,18 +237,6 @@ class MealieProvider:
             self.client.delete_organizer_item(kind, term_id)
         except requests.RequestException as exc:
             raise _problem(exc, f"deleting a {kind[:-1]}") from exc
-
-    def count_recipes(self) -> int:
-        try:
-            return self.client.count_paginated("/recipes")
-        except requests.RequestException as exc:
-            raise _problem(exc, "counting recipes") from exc
-
-    def import_url(self, url: str) -> str:
-        try:
-            return self.client.scrape_recipe_url(url)
-        except requests.RequestException as exc:
-            raise _problem(exc, "importing a recipe") from exc
 
     def import_recipe_url(self, url: str) -> ImportOutcome:
         paths = list(IMPORT_ENDPOINTS)
@@ -568,7 +556,3 @@ class MealieProvider:
         except requests.RequestException as exc:
             raise _problem(exc, f"counting recipes that use a {field_name}") from exc
         return int(data.get("total") or 0) if isinstance(data, dict) else 0
-
-    def require(self, capability: Capability) -> None:
-        if capability not in CAPABILITIES:
-            raise UnsupportedCapability(capability, self.display_name)

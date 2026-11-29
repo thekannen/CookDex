@@ -282,6 +282,12 @@ def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, 
             _repair_adopted(state, scheduler, existing)
             existing["adopted_repaired"] = True
         _upgrade_approvals(state, existing)
+        # Its own flag: installs on the first 2026.12.1 beta had already
+        # done the repair above when this was added.
+        backups_carried = not existing.get(BACKUP_APPROVALS_FLAG)
+        if backups_carried:
+            _carry_backup_approvals(state, registry, existing)
+            existing[BACKUP_APPROVALS_FLAG] = True
         have = {record.get("builtin") for record in existing["items"].values()}
         added = [template for template in BUILTINS if template["builtin"] not in have]
         for template in added:
@@ -290,13 +296,13 @@ def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, 
             existing["order"].append(record["id"])
         adopted = adopt_schedules(state, scheduler, registry, existing)
         converted = _calendar_triggers(scheduler, existing)
-        if first_start or added or adopted or converted:
+        if first_start or backups_carried or added or adopted or converted:
             save(state, existing)
         _drop_orphan_schedules(state, scheduler, existing)
         return None
 
     # Made with this release's rules, so it has nothing to repair.
-    doc: dict[str, Any] = {"items": {}, "order": [], "adopted_repaired": True}
+    doc: dict[str, Any] = {"items": {}, "order": [], "adopted_repaired": True, BACKUP_APPROVALS_FLAG: True}
     legacy = state.get_document(LEGACY_DOCUMENT_KEY)
     legacy = legacy if isinstance(legacy, dict) else {}
     policies = state.list_task_policies()
@@ -331,9 +337,38 @@ def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, 
             sync_schedule(scheduler, record)
         except ValueError:
             record["enabled"] = False
+    _carry_backup_approvals(state, registry, doc)
     save(state, doc)
     _drop_orphan_schedules(state, scheduler, doc)
     return {"converted": converted}
+
+
+BACKUP_APPROVALS_FLAG = "backup_approvals_carried"
+
+
+def _carry_backup_approvals(state: StateStore, registry: TaskRegistry, doc: dict[str, Any]) -> None:
+    """Approve enabled automations whose only approval-gated steps leave the library alone.
+
+    Until 2026.12.1 a backup without a number to keep didn't need approval,
+    so an automation or schedule that only backed up never got one. Since a
+    backup counts as a change, such an automation is skipped at every run
+    without it. Nothing that changes recipes, tags or other library data is
+    approved here; an owner still approves those. Safe to run again: an
+    approved record is left as it is.
+    """
+    from ..workflow_runner import plan
+
+    policies = state.list_task_policies()
+    for record in doc["items"].values():
+        if not record.get("enabled") or record.get("mode") != "apply" or is_approved(state, record, policies):
+            continue
+        try:
+            steps = plan(workflow_options(record)["workflow"], registry)
+        except (ValueError, KeyError):
+            continue
+        gated = [step for step in steps if step["execution"].dangerous_requested]
+        if gated and not any(step["changes_library"] for step in gated):
+            set_approved(state, record, True)
 
 
 def _drop_orphan_schedules(state: StateStore, scheduler, doc: dict[str, Any]) -> None:

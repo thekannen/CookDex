@@ -23,7 +23,7 @@ def reset_mealie_slots():
 
 @pytest.fixture(autouse=True)
 def reset_module_state():
-    """Start every test with no Discover signing key and no counted sign-in attempts."""
+    """Start every test with no Discover signing key, no counted sign-ins and no learned AI request formats."""
     # Only modules already imported can hold state, so nothing is imported just to reset it.
     responsible_use = sys.modules.get("cookdex.webui_server.responsible_use")
     if responsible_use:
@@ -32,6 +32,10 @@ def reset_module_state():
     auth = sys.modules.get("cookdex.webui_server.routers.auth")
     if auth:
         auth._limiter._attempts.clear()
+    categorizer = sys.modules.get("cookdex.recipe_categorizer")
+    if categorizer:
+        categorizer._chatgpt_format_index.clear()
+        categorizer._chatgpt_no_temperature.clear()
 
 
 @pytest.fixture(autouse=True)

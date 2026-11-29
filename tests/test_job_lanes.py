@@ -337,7 +337,7 @@ def test_cap_holds_across_processes(tmp_path):
         "fds = [s._try(i) for i in s.candidates]\n"
         f"Path({str(ready)!r}).write_text(str(sum(fd is not None for fd in fds)))\n"
         "time.sleep(120)\n",
-    ], env={**__import__("os").environ, "PYTHONPATH": str(Path(organize_apply.__file__).parents[1])})
+    ], env={**os.environ, "PYTHONPATH": str(Path(organize_apply.__file__).parents[1])})
     try:
         # The file shows up before its text does, so wait for the text.
         assert _wait_for(lambda: ready.exists() and ready.read_text() != "")
@@ -419,7 +419,9 @@ def test_web_ui_tries_the_kept_slots_first(tmp_path):
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
-def test_a_page_never_waits_long_behind_jobs(tmp_path):
+def test_a_page_never_waits_long_behind_jobs(tmp_path, monkeypatch):
+    # Waiting the default instead of this slot's own max_wait would break the bound below.
+    monkeypatch.setattr(mealie_slots, "UI_MAX_WAIT_SECONDS", 60.0)
     ui = mealie_slots.RequestSlots(tmp_path, 4, mealie_slots.UI, max_wait=0.3)
     with _holding_all(tmp_path, 4) as held:
         assert len(held) == 4

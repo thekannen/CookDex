@@ -154,16 +154,10 @@ def test_unhandled_errors_answer_without_internals(tmp_path, monkeypatch):
 @pytest.mark.parametrize("address", ["http://ollama.test:11434", "http://ollama.test:11434/api", "http://ollama.test:11434/api/tags/"])
 def test_ollama_connection_checks_the_api_jobs_use(monkeypatch, address):
     called = []
-
-    class Reply:
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return {"models": [{"name": "qwen3:latest"}]}
+    reply = FakeResponse(200, {"models": [{"name": "qwen3:latest"}]})
 
     monkeypatch.setattr(settings_api, "_validate_service_url", lambda url, *, allow_private=False: url)
-    monkeypatch.setattr(settings_api.requests, "get", lambda url, **kwargs: called.append(url) or Reply())
+    monkeypatch.setattr(settings_api.requests, "get", lambda url, **kwargs: called.append(url) or reply)
 
     ok, _ = settings_api._test_ollama_connection(address, "qwen3")
 

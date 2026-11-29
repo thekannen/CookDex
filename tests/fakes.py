@@ -7,11 +7,11 @@ import requests
 class FakeResponse:
     """The parts of ``requests.Response`` the code reads. With no payload, ``.json()`` raises."""
 
-    def __init__(self, status_code: int = 200, payload=None, text: str = "", headers=None, url: str = "") -> None:
+    def __init__(self, status_code: int = 200, payload=None, text: str = "", headers=None) -> None:
         self.status_code = status_code
         self.text = text
         self.headers = headers or {}
-        self.url = url
+        self.url = ""
         self._payload = payload
 
     def json(self):

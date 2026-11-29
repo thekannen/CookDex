@@ -117,7 +117,6 @@ def test_applied_renames_never_reuse_a_taken_slug() -> None:
     from cookdex.recipe_name_normalizer import NameAction
 
     client = FakeMealie()
-    patched = client.patched
     normalizer = RecipeNameNormalizer(client, dry_run=False, apply=True, workers=1)
     actions = [
         NameAction("plum-jam-recipe-no-peel", "Plum Jam Recipe (No Peel!)", "Plum Jam"),
@@ -125,7 +124,7 @@ def test_applied_renames_never_reuse_a_taken_slug() -> None:
     ]
     _log, applied, failed = normalizer._apply_concurrent(actions, {"plum-jam", "plum-jam-recipe-no-peel", "plum-jam-2019"})
     assert (applied, failed) == (2, 0)
-    assert sorted(d["slug"] for d in patched.values()) == ["plum-jam-2", "plum-jam-3"]
+    assert sorted(d["slug"] for d in client.patched.values()) == ["plum-jam-2", "plum-jam-3"]
 
 
 def test_live_run_skips_names_another_recipe_already_has(tmp_path: Path) -> None:
@@ -135,7 +134,6 @@ def test_live_run_skips_names_another_recipe_already_has(tmp_path: Path) -> None
         {"slug": "onion-rings-recipe-crispy", "name": "Onion Rings Recipe | Crispy Onion Rings"},
         {"slug": "onion-rings-recipe-stuffed", "name": "Onion Rings Recipe | Stuffed Onion Rings"},
     ])
-    patched = client.patched
     normalizer = RecipeNameNormalizer(
         client, dry_run=False, apply=True, workers=1, report_file=tmp_path / "names.json"
     )
@@ -144,7 +142,7 @@ def test_live_run_skips_names_another_recipe_already_has(tmp_path: Path) -> None
     # Mealie answers "Recipe already exists" for a name another recipe has, so
     # those are skipped, not failed; the first of two same-name renames goes ahead.
     assert report["summary"]["failed"] == 0
-    assert list(patched) == ["onion-rings-recipe-crispy"]
+    assert list(client.patched) == ["onion-rings-recipe-crispy"]
     by_slug = {a["slug"]: a for a in report["actions"]}
     assert by_slug["plum-jam-recipe-no-peel"]["status"] == "skipped"
     assert "already called \"Plum Jam\"" in by_slug["plum-jam-recipe-no-peel"]["error"]

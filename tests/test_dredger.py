@@ -838,6 +838,7 @@ def test_dredger_state_moves_out_of_state_db_once(tmp_path):
 import requests  # noqa: E402
 
 from cookdex.recipe_dredger.importer import ImportManager, build_import_provider  # noqa: E402
+from tests.fakes import FakeResponse  # noqa: E402
 
 
 def _importer(monkeypatch, store, handler, *, precheck=False, url="http://mealie:9000"):
@@ -854,14 +855,14 @@ def _importer(monkeypatch, store, handler, *, precheck=False, url="http://mealie
 
 
 def test_import_uses_the_api_path_once(monkeypatch, store):
-    manager, calls = _importer(monkeypatch, store, lambda m, u, **k: _Resp(201, "slug"), url="http://mealie:9000/api/")
+    manager, calls = _importer(monkeypatch, store, lambda m, u, **k: FakeResponse(201, "slug"), url="http://mealie:9000/api/")
     assert manager.import_recipe("https://example.com/soup") == (True, None, False)
     assert calls == [("POST", "http://mealie:9000/api/recipes/create/url")]
 
 
 def test_import_falls_back_to_the_older_endpoint(monkeypatch, store):
     def handler(method, url, **kwargs):
-        return _Resp(404) if url.endswith("/create/url") else _Resp(201, "slug")
+        return FakeResponse(404) if url.endswith("/create/url") else FakeResponse(201, "slug")
 
     manager, calls = _importer(monkeypatch, store, handler)
     assert manager.import_recipe("https://example.com/soup")[0] is True
@@ -871,7 +872,7 @@ def test_import_falls_back_to_the_older_endpoint(monkeypatch, store):
 
 
 def test_import_reports_conflict_as_duplicate(monkeypatch, store):
-    manager, _ = _importer(monkeypatch, store, lambda m, u, **k: _Resp(409))
+    manager, _ = _importer(monkeypatch, store, lambda m, u, **k: FakeResponse(409))
     assert manager.import_recipe("https://example.com/soup") == (False, "duplicate", False)
 
 
@@ -886,7 +887,7 @@ def test_import_timeout_is_transient(monkeypatch, store):
 
 
 def test_import_permanent_mealie_500_is_not_retried(monkeypatch, store):
-    manager, _ = _importer(monkeypatch, store, lambda m, u, **k: _Resp(500, text="Unknown Error"))
+    manager, _ = _importer(monkeypatch, store, lambda m, u, **k: FakeResponse(500, text="Unknown Error"))
     ok, error, transient = manager.import_recipe("https://example.com/soup")
     assert (ok, transient) == (False, False)
     assert "Unknown Error" in error
@@ -895,8 +896,8 @@ def test_import_permanent_mealie_500_is_not_retried(monkeypatch, store):
 def test_import_skips_sources_already_in_mealie(monkeypatch, store):
     def handler(method, url, **kwargs):
         if method == "GET":
-            return _Resp(200, {"items": [{"orgURL": "https://www.example.com/soup/"}], "next": None})
-        return _Resp(201, "slug")
+            return FakeResponse(200, {"items": [{"orgURL": "https://www.example.com/soup/"}], "next": None})
+        return FakeResponse(201, "slug")
 
     manager, calls = _importer(monkeypatch, store, handler, precheck=True)
     assert manager.import_recipe("https://example.com/soup") == (False, "duplicate", False)
@@ -1255,7 +1256,6 @@ def test_unreadable_source_is_not_a_successful_empty_run(store, monkeypatch):
 from bs4 import BeautifulSoup
 
 from cookdex.recipe_dredger.verifier import TAG_FILTER_PREFIX, normalize_tag
-from tests.fakes import FakeResponse as _Resp
 
 
 def _recipe_page(**fields) -> str:

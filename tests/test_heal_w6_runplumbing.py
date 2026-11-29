@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 from unittest.mock import Mock
 
-
 from cookdex.webui_server import state as state_module
 from cookdex.webui_server.runner import RunQueueManager
 from cookdex.webui_server.state import StateStore

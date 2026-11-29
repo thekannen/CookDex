@@ -172,9 +172,7 @@ def test_ollama_reply_drops_an_inline_think_block(monkeypatch):
 
 
 def test_ollama_retries_without_think_when_the_server_rejects_it(monkeypatch):
-    rejected = FakeResponse(200, {"error": "invalid option: think"})
-    rejected.status_code = 400
-    rejected.text = '{"error": "invalid option: think"}'
+    rejected = FakeResponse(400, {"error": "invalid option: think"}, text='{"error": "invalid option: think"}')
     answer, sent = _ollama(monkeypatch, [rejected, FakeResponse(200, {"response": "[]"})])
     assert answer == "[]"
     assert "think" in sent[0] and "think" not in sent[1]
@@ -197,9 +195,7 @@ def test_ollama_posts_to_the_api_whatever_address_form_was_entered(monkeypatch, 
 
 
 def _not_found(body):
-    response = FakeResponse(200, body)
-    response.status_code = 404
-    return response
+    return FakeResponse(404, body)
 
 
 def test_ollama_404_for_a_missing_route_points_at_the_address(monkeypatch):
@@ -234,16 +230,11 @@ _INFOMANIAK = (
 _ANSWER = {"choices": [{"message": {"content": '{"results": []}'}}]}
 
 
-@pytest.fixture
-def fresh_formats(monkeypatch):
-    monkeypatch.setattr(recipe_categorizer, "_chatgpt_format_index", {})
-
-
 def _ask(base_url="https://ai.test/v1"):
     return query_chatgpt("{}", "qwen", base_url, "k", request_timeout=1, http_retries=2)
 
 
-def test_chatgpt_falls_back_to_structured_output_when_json_object_is_refused(monkeypatch, fresh_formats):
+def test_chatgpt_falls_back_to_structured_output_when_json_object_is_refused(monkeypatch):
     sent = []
 
     def fake_post(url, headers, json, timeout, **_kwargs):
@@ -268,7 +259,7 @@ def test_chatgpt_falls_back_to_structured_output_when_json_object_is_refused(mon
     assert sent[3]["type"] == "json_object"
 
 
-def test_chatgpt_drops_response_format_when_no_format_is_accepted(monkeypatch, fresh_formats):
+def test_chatgpt_drops_response_format_when_no_format_is_accepted(monkeypatch):
     sent = []
 
     def fake_post(url, headers, json, timeout, **_kwargs):
@@ -283,7 +274,7 @@ def test_chatgpt_drops_response_format_when_no_format_is_accepted(monkeypatch, f
     assert [f and f["type"] for f in sent] == ["json_object", "json_schema", None]
 
 
-def test_chatgpt_other_bad_requests_still_fail_fast(monkeypatch, fresh_formats):
+def test_chatgpt_other_bad_requests_still_fail_fast(monkeypatch):
     calls = []
 
     def fake_post(url, headers, json, timeout, **_kwargs):

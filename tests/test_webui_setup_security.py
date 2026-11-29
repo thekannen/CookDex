@@ -13,7 +13,7 @@ from cookdex.webui_server import deps
 from cookdex.webui_server.setup_code import ALPHABET, SetupCode
 from cookdex.webui_server.state import StateStore
 from tests.webapp import CSRF as _CSRF
-from tests.webapp import make_app
+from tests.webapp import OWNER, login, make_app
 
 _ENV_KEYS = ("MEALIE_URL", "MEALIE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "MEALIE_PG_HOST", "MEALIE_PG_PASS")
 
@@ -155,13 +155,10 @@ def test_openai_default_address_counts_as_an_address() -> None:
 
 
 def _owner_client(tmp_path: Path, monkeypatch) -> tuple[TestClient, object]:
-    app = _app(tmp_path, monkeypatch, bootstrap_password="Secret-pass1")
+    app = _app(tmp_path, monkeypatch, bootstrap_password=OWNER[1])
     client = TestClient(app)
     client.__enter__()
-    login = client.post(
-        "/cookdex/api/v1/auth/login", json={"username": "admin", "password": "Secret-pass1"}, headers=_CSRF
-    )
-    assert login.status_code == 200
+    login(client)
     return client, app
 
 

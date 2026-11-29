@@ -9,12 +9,12 @@ All notable changes to CookDex are documented here.
 - **The Automations page says when an automation's approval was withdrawn,** so its scheduled runs are skipped, and how to approve it again.
 - **A parser preview capped to a few recipes counts only those** in "Parsed", and a parsed line keeps its original text as written ("1 ½ cups milk" stayed "1 ½", not "1 1/2").
 - **A Discover preview leaves out recipes Mealie already has,** as a live run does. When it can't read Mealie's list it says the preview may include some.
-- **The recipe list is read from Mealie in a stable order,** so no recipe is missed between pages.
+- **The recipe list is read from Mealie in a stable order** (by web address, so roughly by name), so no recipe is missed between pages. A run capped to a few recipes (the parser's, the AI tagger's or re-import's "at most") now takes them in that order rather than the order Mealie picked, which was often newest first. Later capped runs still reach the rest: recipes a run finished drop out of the next one.
 - **Discarding staged changes on Organize asks first.**
 - The Discover "At most" choice has its own name for screen readers, and Recently deleted now says a restored recipe gets its attached files back too.
 
 ### Added
-- **A note when Mealie is older or newer than the tested range** (3.21 to 3.31), in the connection test and at the top of each page for owners.
+- **A note when Mealie is older or newer than the tested range** (3.21 to 3.31), in the connection test and at the top of each page for owners until they dismiss it. It comes back once for each new Mealie version.
 - **A hint when `MEALIE_BASE_URL` or `MEALIE_API_TOKEN` is still set** — at startup and in the Mealie connection test, saying to use `MEALIE_URL` and `MEALIE_API_KEY`. They are still not read.
 
 ### Changed

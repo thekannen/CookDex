@@ -46,17 +46,21 @@ class TestBuildTrigger:
 
     def test_once_full_iso_returns_date_trigger(self, tmp_path):
         svc = _make_service(tmp_path)
-        run_at = (datetime.now() + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")
+        # No offset in the text: the server reads it as UTC.
+        run_at = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")
         trigger = svc._build_trigger("once", {"run_at": run_at})
         assert isinstance(trigger, DateTrigger)
+        assert trigger.run_date > datetime.now(timezone.utc)
 
     def test_once_short_format_normalized(self, tmp_path):
         """datetime-local inputs produce "YYYY-MM-DDTHH:MM" without seconds."""
         svc = _make_service(tmp_path)
-        run_at = (datetime.now() + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
+        # No offset in the text: the server reads it as UTC.
+        run_at = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
         assert len(run_at) == 16  # confirm short format
         trigger = svc._build_trigger("once", {"run_at": run_at})
         assert isinstance(trigger, DateTrigger)
+        assert trigger.run_date > datetime.now(timezone.utc)
 
     def test_once_missing_run_at_raises(self, tmp_path):
         svc = _make_service(tmp_path)

@@ -4,11 +4,16 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..deps import Services, enforce_safety, require_editor_session, require_services, require_task_available
-from ..scheduler import SchedulePayload
+from ..deps import Services, enforce_safety, refuse_workflow, require_editor_session, require_services, require_task_available
+from ..scheduler import MIN_INTERVAL_SECONDS, SchedulePayload
 from ..schemas import ScheduleCreateRequest, ScheduleUpdateRequest
 
 router = APIRouter(tags=["schedules"])
+
+
+def _check_seconds(seconds: int) -> None:
+    if seconds < MIN_INTERVAL_SECONDS:
+        raise HTTPException(status_code=422, detail="Run at most every 5 minutes.")
 
 
 def _schedule_payload_from_create(request: ScheduleCreateRequest) -> SchedulePayload:
@@ -16,8 +21,7 @@ def _schedule_payload_from_create(request: ScheduleCreateRequest) -> SchedulePay
     run_if_missed = bool(request.run_if_missed)
     if kind == "interval":
         seconds = int(request.seconds or 0)
-        if seconds <= 0:
-            raise HTTPException(status_code=422, detail="Interval schedules require positive 'seconds'.")
+        _check_seconds(seconds)
         data: dict[str, Any] = {"seconds": seconds, "run_if_missed": run_if_missed}
         if request.start_at:
             data["start_at"] = request.start_at.strip()
@@ -47,8 +51,7 @@ def _schedule_payload_from_update(existing: dict[str, Any], request: ScheduleUpd
     if kind == "interval":
         existing_seconds = int(existing_data.get("seconds", 0))
         seconds = request.seconds if request.seconds is not None else existing_seconds
-        if int(seconds) <= 0:
-            raise HTTPException(status_code=422, detail="Interval schedules require positive 'seconds'.")
+        _check_seconds(int(seconds))
         data: dict[str, Any] = {"seconds": int(seconds), "run_if_missed": run_if_missed}
         start_at = request.start_at if request.start_at is not None else existing_data.get("start_at")
         end_at = request.end_at if request.end_at is not None else existing_data.get("end_at")
@@ -88,6 +91,7 @@ def create_schedule(
 ) -> dict[str, Any]:
     if payload.task_id.strip() not in services.registry.task_ids:
         raise HTTPException(status_code=404, detail=f"Unknown task '{payload.task_id}'.")
+    refuse_workflow(payload.task_id.strip())
     require_task_available(services, payload.task_id.strip())
     enforce_safety(services, payload.task_id.strip(), dict(payload.options))
     schedule_payload = _schedule_payload_from_create(payload)
@@ -107,9 +111,11 @@ def update_schedule(
     existing = services.state.get_schedule(schedule_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Schedule not found.")
+    refuse_workflow(str(existing["task_id"]))
     schedule_payload = _schedule_payload_from_update(existing, payload)
     if schedule_payload.task_id not in services.registry.task_ids:
         raise HTTPException(status_code=404, detail=f"Unknown task '{schedule_payload.task_id}'.")
+    refuse_workflow(schedule_payload.task_id)
     enforce_safety(services, schedule_payload.task_id, dict(schedule_payload.options))
     try:
         updated = services.scheduler.update_schedule(schedule_id, schedule_payload)

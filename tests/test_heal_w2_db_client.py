@@ -5,7 +5,6 @@ import sqlite3
 import sys
 import types
 
-import paramiko
 import pytest
 
 from cookdex import db_client
@@ -71,6 +70,8 @@ def test_dry_run_ids_write_nothing(db_path) -> None:
 
 @pytest.fixture
 def known_hosts(tmp_path, monkeypatch):
+    """The host-key check reads known_hosts with paramiko, from the optional ``db`` extra."""
+    pytest.importorskip("paramiko")
     path = tmp_path / "known_hosts"
     monkeypatch.setattr(db_client, "_known_hosts_path", lambda: str(path))
     return path
@@ -114,6 +115,8 @@ def test_tunnel_refuses_a_host_with_no_saved_key(known_hosts, fake_tunnel) -> No
 
 
 def test_tunnel_checks_the_saved_host_key(known_hosts, fake_tunnel) -> None:
+    import paramiko
+
     built, key = fake_tunnel
     saved = paramiko.RSAKey.generate(1024)
     host_keys = paramiko.HostKeys()

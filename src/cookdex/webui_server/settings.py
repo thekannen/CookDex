@@ -81,7 +81,8 @@ def _normalize_fernet_key(raw: str) -> str:
 def _write_private_file(path: Path, data: bytes) -> None:
     """Write a key file readable only by its owner from the moment it exists
     (writing first and chmod-ing after leaves a window where others can read it)."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_BINARY: without it Windows writes the key in text mode, turning \n into \r\n.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
     try:

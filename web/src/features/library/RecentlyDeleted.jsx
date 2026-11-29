@@ -119,7 +119,7 @@ export default function RecentlyDeleted({ canChange, taskTitle, onConfirm, onNot
       ) : (
         <>
           <p className="muted tiny deleted-note">
-            A restored recipe comes back with its ingredients, steps, photo, tags and categories. Its web address and id may change.
+            A restored recipe comes back with its ingredients, steps, photo, tags, categories and attached files. Its web address and id may change.
           </p>
           {shown.length === 0 ? <p className="muted library-quiet">No deleted recipe matches “{search}”.</p> : null}
           <ul className="finding-list deleted-list">

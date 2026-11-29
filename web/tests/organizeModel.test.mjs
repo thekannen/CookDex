@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { describeChange, groupChanges, stagedSummary } from "../src/features/organize/model.mjs";
+import { describeChange, discardQuestion, groupChanges, stagedSummary } from "../src/features/organize/model.mjs";
 
 const changes = [
   { op: "delete", kind: "tags", id: "t4", name: "Parser: Needs Review" },
@@ -173,4 +173,13 @@ test("Merge all suggested never merges into something staged or merged in the sa
 test("Bulk actions only see the rows they're given", () => {
   assert.deepEqual(bulkUnusedDeletes([], {}, "tags"), []);
   assert.deepEqual(bulkSuggestedMerges(undefined, {}, "tags"), []);
+});
+
+
+test("discarding staged changes asks first, naming how many", () => {
+  const question = discardQuestion(changes);
+  assert.equal(question.title, "Discard 4 staged changes?");
+  assert.match(question.message, /Nothing has been sent to Mealie yet/);
+  assert.equal(question.confirmLabel, "Discard");
+  assert.equal(discardQuestion([changes[0]]).title, "Discard 1 staged change?");
 });

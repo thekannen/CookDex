@@ -169,7 +169,7 @@ export default function DiscoverPage({ canImport, onConfirm, onNotice, onError }
         </div>
         <div className="discover-run-controls">
           <label htmlFor="discover-amount" className="muted tiny">At most</label>
-          <select id="discover-amount" value={amount} onChange={(e) => setAmount(Number(e.target.value))}>
+          <select id="discover-amount" aria-label="At most this many new recipes" value={amount} onChange={(e) => setAmount(Number(e.target.value))}>
             {AMOUNTS.map((n) => <option key={n} value={n}>{n} new recipes</option>)}
           </select>
           <span className="discover-tags-group">

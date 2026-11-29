@@ -327,7 +327,9 @@ export function fieldFromOption(option, value, onChange, allValues = {}) {
       const add = (v) => { if (v) onChange(option.key, [...selected, v]); };
       const remaining = option.choices.filter((c) => !selected.includes(c.value));
       return (
-        <div key={option.key} className="chip-select tag-selector">
+        // The group and the picker carry the label's text, so a screen reader
+        // names both (the same option can show twice, so no shared id).
+        <div key={option.key} className="chip-select tag-selector" role="group" aria-label={option.label}>
           <span className={labelClass} style={{ fontSize: "0.82rem", fontWeight: 600 }}>{option.label}</span>
           <div className="tag-selector-body">
             {selected.map((v) => {
@@ -340,7 +342,7 @@ export function fieldFromOption(option, value, onChange, allValues = {}) {
               );
             })}
             {remaining.length > 0 && (
-              <select className="tag-add" value="" onChange={(e) => add(e.target.value)}>
+              <select className="tag-add" aria-label={`Add to ${option.label}`} value="" onChange={(e) => add(e.target.value)}>
                 <option value="">{selected.length === 0 ? "Pick to narrow it down…" : "Add another…"}</option>
                 {remaining.map((c) => (
                   <option key={c.value} value={c.value}>{c.label}</option>

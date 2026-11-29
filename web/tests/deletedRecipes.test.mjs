@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  contentsText, daysLeft, deletedBy, expiryText, formatBytes, matchesSearch, restoreNotice, restoreOutcome,
+  contentsText, daysLeft, deletedBy, expiryText, formatBytes, matchesSearch, notRestored, restoreNotice, restoreOutcome,
+  restoreQuestion,
 } from "../src/features/library/deleted.mjs";
 
 const NOW = Date.parse("2026-10-21T12:00:00Z");
@@ -58,4 +59,17 @@ test("A missing or unreadable deletion date reads as nothing, not a crash", () =
   assert.equal(deletedAtText({}), "");
   assert.equal(deletedAtText({ deleted_at: "not a date" }), "");
   assert.match(deletedAtText({ deleted_at: "2026-11-03T12:00:00Z" }), /^Deleted Nov 3, 2026/);
+});
+
+test("the restore question says what won't come back", () => {
+  const item = { id: "x", name: "Soup", not_restored: ["Comments", " ", "Ratings and favourites"] };
+  assert.deepEqual(notRestored(item), ["Comments", "Ratings and favourites"]);
+  const question = restoreQuestion(item);
+  assert.equal(question.title, "Restore “Soup”?");
+  assert.match(question.message, /Won't come back:$/);
+  assert.deepEqual(question.details, ["Comments", "Ratings and favourites"]);
+  // A copy from a server that doesn't list it asks without the list.
+  const plain = restoreQuestion({ id: "y", name: "Stew" });
+  assert.deepEqual(plain.details, []);
+  assert.doesNotMatch(plain.message, /Won't come back/);
 });

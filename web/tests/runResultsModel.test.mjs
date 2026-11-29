@@ -287,3 +287,12 @@ test("An applied automation run never reads as a preview", () => {
   ]);
   assert.equal(describeResult(collected, { preview: runWasPreview(applied) }), "Applied: removed 1 recipe.");
 });
+
+test("a re-categorize preview says what it takes off, beside what it adds", async () => {
+  const { describeRemoved } = await import("../src/features/run-results/model.mjs");
+  const item = { status: "planned", replace: true, tags: ["Quick"], removed: { categories: [], tags: ["Old", "Stale"], tools: ["Wok"] } };
+  assert.equal(describeRemoved(item), "Removes Tags: Old, Stale · Tool: Wok");
+  assert.equal(describeRemoved({ ...item, status: "applied" }), "Removed Tags: Old, Stale · Tool: Wok");
+  assert.equal(describeRemoved({ status: "planned", tags: ["Quick"] }), "");
+  assert.equal(describeRemoved({ status: "planned", removed: { categories: [], tags: [], tools: [] } }), "");
+});

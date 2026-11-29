@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "../../components/Icon";
 import RunResultPanel from "../../features/run-results/RunResultPanel";
 import {
   api,
   buildDefaultOptionValues,
+  copyText,
   fieldFromOption,
   formatDateTime,
   formatDateTimeShort,
@@ -32,6 +33,9 @@ import {
   summarizeExecutionEvents,
 } from "./taskLogUtils.jsx";
 import StructuredLog from "../../features/activity/StructuredLog";
+import StopRunButton from "../../features/activity/StopRunButton";
+import { classicSchedules, intervalSeconds, logEmptyText, readLogFrom, runModeLabel, scheduleIntervalError } from "./classicRuns.mjs";
+import { plural } from "../../plural.mjs";
 
 const TASK_GROUP_ORDER = ["Data Pipeline", "Actions", "Organizers", "Audits"];
 
@@ -92,6 +96,9 @@ const TASK_SUMMARIES = {
   "health-check": () => "Run diagnostic audits on your recipe library",
 };
 
+// The server's answer when a live job has no approval for unattended runs.
+const NEEDS_APPROVAL = /owner has to approve/i;
+
 export default function TasksPage({
   tasks, runs, schedules, session, taskHandoff,
   onNotice, onError, onConfirm, refreshRuns, refreshSchedules, refreshTasks, clearTaskHandoff, navigateTo,
@@ -104,6 +111,7 @@ export default function TasksPage({
   const [runSearch, setRunSearch] = useState("");
   const [runTypeFilter, setRunTypeFilter] = useState("all");
   const [logBuffer, setLogBuffer] = useState("");
+  const [logState, setLogState] = useState({ status: "loading", error: "" });
   const [logMaximized, setLogMaximized] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState("");
 
@@ -125,10 +133,9 @@ export default function TasksPage({
   const canManagePolicies = isOwnerRole(session?.role);
 
   // ─── Refs ───────────────────────────────────────────────────────────────────
-  const logOffsetRef = useRef(0);
-  const logPollRef = useRef(null);
   const logOutputRef = useRef(null);
-  const selectedRunStatusRef = useRef(null);
+  // Where the selected run's log has been read up to.
+  const logOffsetRef = useRef(0);
 
   // ─── Memos ──────────────────────────────────────────────────────────────────
   const selectedTaskDef = useMemo(
@@ -229,10 +236,10 @@ export default function TasksPage({
     });
   }, [runs, runSearch, runTypeFilter, taskTitleById]);
 
-  const selectedRunStatus = useMemo(() => {
-    const run = runs.find(r => r.run_id === selectedRunId);
-    return run ? run.status : null;
-  }, [runs, selectedRunId]);
+  const selectedRun = runs.find((item) => item.run_id === selectedRunId) || null;
+  const selectedRunLive = selectedRun?.status === "running" || selectedRun?.status === "queued";
+
+  const shownSchedules = useMemo(() => classicSchedules(schedules), [schedules]);
 
   // ─── Effects ────────────────────────────────────────────────────────────────
 
@@ -263,73 +270,59 @@ export default function TasksPage({
   // Sync schedule edit form with schedules list
   useEffect(() => {
     if (!editingScheduleId) return;
-    const stillExists = schedules.some((item) => String(item.schedule_id) === String(editingScheduleId));
+    const stillExists = shownSchedules.some((item) => String(item.schedule_id) === String(editingScheduleId));
     if (!stillExists) {
       setEditingScheduleId("");
       setScheduleEditForm(null);
       setShowAdvancedScheduleOptions(false);
     }
-  }, [editingScheduleId, schedules]);
+  }, [editingScheduleId, shownSchedules]);
 
-  // Live runs polling
-  const liveRunsTimer = React.useRef(null);
-
+  // Fetch fresh task definitions (including dynamic options like provider
+  // choices) every time the page opens. The app keeps the run list current.
   useEffect(() => {
-    if (!session) {
-      clearInterval(liveRunsTimer.current);
-      return;
-    }
-    // Fetch fresh task definitions (including dynamic options like provider choices)
-    // every time the user opens the Tasks page, so cached data never goes stale.
-    refreshTasks();
-    // Poll at 5s when there are active/queued runs, 30s when all idle.
-    function scheduleNext() {
-      const hasActive = runs.some(r => r.status === "running" || r.status === "queued");
-      const interval = hasActive ? 5000 : 30000;
-      liveRunsTimer.current = setTimeout(async () => {
-        await refreshRuns();
-        if (session) scheduleNext();
-      }, interval);
-    }
-    scheduleNext();
-    return () => clearTimeout(liveRunsTimer.current);
-  }, [session, runs.some(r => r.status === "running" || r.status === "queued")]);
+    if (session) refreshTasks();
+  }, [session]);
 
-  // Keep ref in sync for any remaining external readers.
-  useEffect(() => { selectedRunStatusRef.current = selectedRunStatus; }, [selectedRunStatus]);
-
-  // Log fetch + live tail polling.
+  // A different run starts its log from the top.
   useEffect(() => {
-    if (logPollRef.current) { clearInterval(logPollRef.current); logPollRef.current = null; }
-
-    if (!selectedRunId) {
-      setLogBuffer("");
-      logOffsetRef.current = 0;
-      return;
-    }
-
     setLogBuffer("");
+    setLogState({ status: "loading", error: "" });
     logOffsetRef.current = 0;
+  }, [selectedRunId]);
 
-    async function doTail(append) {
+  // Log fetch, and a live tail while the run is going. When a run ends it is
+  // read once more from where it got to, so the log shown is whole.
+  useEffect(() => {
+    if (!selectedRunId) return undefined;
+
+    const runId = selectedRunId;
+    let cancelled = false;
+    let inFlight = false;
+
+    async function tick() {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const data = await api(`/runs/${selectedRunId}/log/tail?offset=${logOffsetRef.current}`);
-        if (data.content) setLogBuffer(prev => append ? prev + data.content : data.content);
-        logOffsetRef.current = data.size;
-      } catch (e) {
-        console.warn("API request failed:", e);
+        const read = await readLogFrom((from) => api(`/runs/${runId}/log/tail?offset=${from}`), logOffsetRef.current);
+        if (cancelled) return;
+        logOffsetRef.current = read.offset;
+        if (read.content) setLogBuffer((prev) => prev + read.content);
+        setLogState({ status: "ready", error: "" });
+      } catch (exc) {
+        if (!cancelled) setLogState({ status: "error", error: normalizeErrorMessage(exc?.message || exc) });
+      } finally {
+        inFlight = false;
       }
     }
 
-    doTail(false);
-
-    const isLive = selectedRunStatus === "running" || selectedRunStatus === "queued";
-    if (isLive) {
-      logPollRef.current = setInterval(() => { doTail(true); }, 3000);
-    }
-
-    return () => { if (logPollRef.current) { clearInterval(logPollRef.current); logPollRef.current = null; } };
-  }, [selectedRunId, selectedRunStatus]);
+    tick();
+    const timer = selectedRunLive ? setInterval(tick, 3000) : null;
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [selectedRunId, selectedRunLive]);
 
   // ─── Handlers ───────────────────────────────────────────────────────────────
 
@@ -392,6 +385,10 @@ export default function TasksPage({
       proceed();
       return;
     }
+    askUnattendedConsent(taskDef, proceed);
+  }
+
+  function askUnattendedConsent(taskDef, proceed) {
     if (!canManagePolicies) {
       onError({ message: `An owner has to allow unattended live runs of ${taskDef.title} before this schedule can apply changes.` });
       return;
@@ -402,20 +399,9 @@ export default function TasksPage({
       details: ["You can revoke this later from the task's panel on this page."],
       confirmLabel: "Allow and save",
       action: async () => {
-        await togglePolicy(taskDef.task_id, true);
-        await proceed();
+        if (await togglePolicy(taskDef.task_id, true)) await proceed();
       },
     });
-  }
-
-  async function cancelRun(runId) {
-    try {
-      await api(`/runs/${runId}/cancel`, { method: "POST" });
-      await refreshRuns();
-      onNotice("Run canceled.");
-    } catch (exc) {
-      onError(exc);
-    }
   }
 
   function selectRunForLogs(runId) {
@@ -426,10 +412,11 @@ export default function TasksPage({
     });
   }
 
+  // Resolves true when the policy was saved.
   async function togglePolicy(taskId, value) {
     if (!canManagePolicies) {
       onError({ message: "Only owners can change task safety policies." });
-      return;
+      return false;
     }
     try {
       await api("/policies", {
@@ -438,8 +425,10 @@ export default function TasksPage({
       });
       await refreshTasks();
       onNotice("Task policy updated.");
+      return true;
     } catch (exc) {
       onError(exc);
+      return false;
     }
   }
 
@@ -460,21 +449,38 @@ export default function TasksPage({
       onError({ message: "Please choose a start date for this schedule." });
       return;
     }
+    const newIntervalError = scheduleIntervalError(scheduleForm, SCHEDULE_UNIT_SECONDS);
+    if (newIntervalError) {
+      onError({ message: newIntervalError });
+      return;
+    }
 
-    const options = normalizeTaskOptions(selectedTaskDef, taskValues);
-    withUnattendedLiveConsent(selectedTaskDef, options, () => saveNewSchedule(options));
+    const taskDef = selectedTaskDef;
+    const options = normalizeTaskOptions(taskDef, taskValues);
+    withUnattendedLiveConsent(taskDef, options, () => saveNewSchedule(taskDef, options));
   }
 
-  async function saveNewSchedule(options) {
+  // Some jobs always change Mealie (backups, for one) without a preview
+  // option, so only the server knows a schedule needs approval. When it says
+  // so, an owner is asked once and the save tried again.
+  function retryAfterApproval(exc, taskDef, retry, retried) {
+    if (!retried && NEEDS_APPROVAL.test(String(exc?.message || "")) && canManagePolicies) {
+      askUnattendedConsent(taskDef, retry);
+      return;
+    }
+    onError(exc);
+  }
+
+  async function saveNewSchedule(taskDef, options, retried = false) {
     try {
-      const intervalSeconds = Number(scheduleForm.intervalValue) * (SCHEDULE_UNIT_SECONDS[scheduleForm.intervalUnit] || 1);
+      const seconds = intervalSeconds(scheduleForm, SCHEDULE_UNIT_SECONDS);
       await api("/schedules", {
         method: "POST",
         body: {
           name: scheduleForm.name,
           task_id: selectedTask,
           kind: scheduleForm.kind,
-          seconds: scheduleForm.kind === "interval" ? intervalSeconds : undefined,
+          seconds: scheduleForm.kind === "interval" ? seconds : undefined,
           start_at: scheduleForm.kind === "interval" ? localDatetimeToUTC(scheduleForm.start_at) : undefined,
           end_at: (scheduleForm.kind === "interval" && scheduleForm.end_at) ? localDatetimeToUTC(scheduleForm.end_at) : undefined,
           run_at: scheduleForm.kind === "once" ? localDatetimeToUTC(scheduleForm.run_at) : undefined,
@@ -487,7 +493,7 @@ export default function TasksPage({
       setScheduleMode(false);
       onNotice("Schedule saved.");
     } catch (exc) {
-      onError(exc);
+      retryAfterApproval(exc, taskDef, () => saveNewSchedule(taskDef, options, true), retried);
     }
   }
 
@@ -539,26 +545,26 @@ export default function TasksPage({
       onError({ message: "Please choose a start date for this schedule." });
       return;
     }
-    if (scheduleEditForm.kind === "interval" && Number(scheduleEditForm.intervalValue) <= 0) {
-      onError({ message: "Interval schedules require a positive interval value." });
+    const editIntervalError = scheduleIntervalError(scheduleEditForm, SCHEDULE_UNIT_SECONDS);
+    if (editIntervalError) {
+      onError({ message: editIntervalError });
       return;
     }
 
     const options = normalizeTaskOptions(selectedEditTaskDef, scheduleEditForm.optionValues || {});
-    withUnattendedLiveConsent(selectedEditTaskDef, options, () => saveEditedSchedule(scheduleId, options));
+    withUnattendedLiveConsent(selectedEditTaskDef, options, () => saveEditedSchedule(selectedEditTaskDef, scheduleId, options));
   }
 
-  async function saveEditedSchedule(scheduleId, options) {
+  async function saveEditedSchedule(taskDef, scheduleId, options, retried = false) {
     try {
-      const intervalSeconds =
-        Number(scheduleEditForm.intervalValue) * (SCHEDULE_UNIT_SECONDS[scheduleEditForm.intervalUnit] || 1);
+      const seconds = intervalSeconds(scheduleEditForm, SCHEDULE_UNIT_SECONDS);
       await api(`/schedules/${scheduleId}`, {
         method: "PATCH",
         body: {
           name: scheduleEditForm.name,
           task_id: scheduleEditForm.task_id,
           kind: scheduleEditForm.kind,
-          seconds: scheduleEditForm.kind === "interval" ? intervalSeconds : undefined,
+          seconds: scheduleEditForm.kind === "interval" ? seconds : undefined,
           start_at: scheduleEditForm.kind === "interval" ? localDatetimeToUTC(scheduleEditForm.start_at) : undefined,
           end_at:
             scheduleEditForm.kind === "interval" && scheduleEditForm.end_at
@@ -574,18 +580,25 @@ export default function TasksPage({
       cancelScheduleEdit();
       onNotice("Schedule updated.");
     } catch (exc) {
-      onError(exc);
+      retryAfterApproval(exc, taskDef, () => saveEditedSchedule(taskDef, scheduleId, options, true), retried);
     }
   }
 
-  async function deleteSchedule(scheduleId) {
-    try {
-      await api(`/schedules/${scheduleId}`, { method: "DELETE" });
-      await refreshSchedules();
-      onNotice("Schedule removed.");
-    } catch (exc) {
-      onError(exc);
-    }
+  function deleteSchedule(schedule) {
+    onConfirm({
+      title: "Delete this schedule?",
+      message: `“${schedule.name || schedule.schedule_id}” stops running. Runs it already made stay in the list.`,
+      confirmLabel: "Delete schedule",
+      action: async () => {
+        try {
+          await api(`/schedules/${schedule.schedule_id}`, { method: "DELETE" });
+          await refreshSchedules();
+          onNotice("Schedule removed.");
+        } catch (exc) {
+          onError(exc);
+        }
+      },
+    });
   }
 
   async function toggleScheduleEnabled(schedule) {
@@ -602,7 +615,6 @@ export default function TasksPage({
 
   // ─── Render ─────────────────────────────────────────────────────────────────
 
-  const selectedRun = runs.find((item) => item.run_id === selectedRunId) || null;
   const visibleTaskGroups = taskGroups;
   const selectedTaskGroup = selectedTaskDef
     ? taskGroups.find(([, groupTasks]) => groupTasks.some((task) => task.task_id === selectedTaskDef.task_id))?.[0] || ""
@@ -628,6 +640,16 @@ export default function TasksPage({
 
   return (
     <section className="page-grid tasks-grid">
+      <p className="classic-notice" role="note">
+        <Icon name="info" />
+        <span>
+          Scheduled work now lives in Automations. This page still runs jobs by hand and keeps its own schedules, but
+          an automation's schedule is changed only there.{" "}
+          <button type="button" className="link-inline" onClick={() => navigateTo("automations")}>
+            Go to Automations
+          </button>
+        </span>
+      </p>
       <div className="stacked-cards tasks-start-column">
         <article className="card">
           <h3>Start a Run</h3>
@@ -1021,7 +1043,7 @@ export default function TasksPage({
       </div>
 
       <div className="stacked-cards tasks-schedule-column">
-        {schedules.length === 0 ? (
+        {shownSchedules.length === 0 ? (
           <article className="card schedule-empty-state">
             <div className="schedule-empty-icon">
               <Icon name="calendar" />
@@ -1033,9 +1055,9 @@ export default function TasksPage({
         ) : (
           <article className="card">
             <h3>Saved Schedules</h3>
-            <p className="muted">{schedules.length} schedule{schedules.length !== 1 ? "s" : ""} configured.</p>
+            <p className="muted">{plural(shownSchedules.length, "schedule")} configured.</p>
             <ul className="schedule-list">
-              {schedules.map((schedule) => {
+              {shownSchedules.map((schedule) => {
                 const scheduleId = String(schedule.schedule_id || "");
                 const isEditing = scheduleId === String(editingScheduleId || "");
                 const editor = isEditing ? scheduleEditForm : null;
@@ -1101,7 +1123,7 @@ export default function TasksPage({
                         >
                           <Icon name={schedule.enabled !== false ? "check-circle" : "x-circle"} />
                         </button>
-                        <button className="ghost small danger" aria-label="Delete schedule" onClick={() => deleteSchedule(scheduleId)}>
+                        <button className="ghost small danger" aria-label="Delete schedule" onClick={() => deleteSchedule(schedule)}>
                           <Icon name="trash" />
                         </button>
                       </div>
@@ -1424,7 +1446,7 @@ export default function TasksPage({
               ) : (
                 filteredRuns.map((run) => {
                   const cancelable = run.status === "queued" || run.status === "running";
-                  const isDryRun = run.options?.dry_run !== false;
+                  const mode = runModeLabel(run);
                   const taskLabel = taskTitleById.get(run.task_id) || run.task_id;
                   return (
                     <tr
@@ -1442,9 +1464,9 @@ export default function TasksPage({
                           <Icon name={STATUS_ICONS[run.status === "succeeded" && run.warning ? "warning" : run.status]?.icon || "info"} />
                           {STATUS_ICONS[run.status === "succeeded" && run.warning ? "warning" : run.status]?.label || run.status}
                         </span>
-                        <span className={`run-mode-label ${isDryRun ? "mode-safe" : "mode-live"}`}>
-                          {isDryRun ? "Preview" : "Applied"}
-                        </span>
+                        {mode ? (
+                          <span className={`run-mode-label ${mode.live ? "mode-live" : "mode-safe"}`}>{mode.label}</span>
+                        ) : null}
                         {run.status === "running" && (
                           <div className="run-progress-bar">
                             <div className="run-progress-fill" />
@@ -1463,13 +1485,16 @@ export default function TasksPage({
                           <Icon name="list" />
                         </button>
                         {cancelable && (
-                          <button
-                            className="ghost small danger"
-                            aria-label="Cancel run"
-                            onClick={(event) => { event.stopPropagation(); cancelRun(run.run_id); }}
-                          >
-                            <Icon name="x" />
-                          </button>
+                          // Keeps the row's own click and Enter from taking the button's.
+                          <span onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                            <StopRunButton
+                              runIds={[run.run_id]}
+                              what="this run"
+                              queued={run.status === "queued"}
+                              onStopped={() => onNotice("Run stopped.")}
+                              onError={onError}
+                            />
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -1502,9 +1527,9 @@ export default function TasksPage({
                   <button
                     className="ghost small"
                     title="Copy log to clipboard"
-                    onClick={() => {
-                      navigator.clipboard.writeText(logBuffer).catch(() => {});
-                      onNotice("Log copied to clipboard.");
+                    onClick={async () => {
+                      if (await copyText(logBuffer)) onNotice("Log copied to clipboard.");
+                      else onNotice("Couldn't copy here. Select the log text and copy it.", { tone: "info" });
                     }}
                   >
                     <Icon name="copy" />
@@ -1556,14 +1581,13 @@ export default function TasksPage({
           <div className="log-box" role="log" aria-live="polite">
             {!selectedRunId ? (
               <span className="log-empty">Select a run above to inspect its output.</span>
-            ) : !logBuffer ? (
-              <span className="log-empty">
-                {selectedRun?.status === "queued" ? `${selectedRun.waiting?.message || "Waiting to start"}\u2026` : "Loading\u2026"}
-              </span>
-            ) : (
+            ) : !logBuffer ? (() => {
+              const empty = logEmptyText(selectedRun, logState, selectedRunLive);
+              return <span className={`log-empty${empty.danger ? " danger-text" : ""}`}>{empty.text}</span>;
+            })() : (
               <StructuredLog
                 text={logBuffer}
-                isLive={Boolean(selectedRun && (selectedRun.status === "running" || selectedRun.status === "queued"))}
+                isLive={selectedRunLive}
               />
             )}
           </div>

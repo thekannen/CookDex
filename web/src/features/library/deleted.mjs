@@ -93,3 +93,22 @@ export function restoreNotice({ restored, failed }) {
   }
   return { text: `${restored.length} restored, ${failed.length} couldn't be.${reason}`, tone: "warning" };
 }
+
+/** What a restore can't bring back for this copy, as the server listed it. */
+export function notRestored(item) {
+  const list = Array.isArray(item?.not_restored) ? item.not_restored : [];
+  return list.map((line) => String(line || "").trim()).filter(Boolean);
+}
+
+/** The question asked before a restore, saying what won't come back. */
+export function restoreQuestion(item) {
+  const lost = notRestored(item);
+  const name = item?.name || item?.slug || "this recipe";
+  return {
+    title: `Restore “${name}”?`,
+    message: `It goes back into Mealie. Its web address and id may change.${lost.length ? " Won't come back:" : ""}`,
+    details: lost,
+    confirmLabel: "Restore",
+    danger: false,
+  };
+}

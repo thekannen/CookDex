@@ -841,3 +841,36 @@ def test_single_recipe_object_answer_is_classified_without_fallbacks(monkeypatch
 
 def test_parse_json_response_leaves_other_lone_objects_alone():
     assert parse_json_response('{"error": "rate limited"}') == {"error": "rate limited"}
+
+
+def _apply_categorizer(tmp_path):
+    return MealieCategorizer(
+        mealie_url="http://example/api",
+        mealie_api_key="token",
+        batch_size=1,
+        max_workers=1,
+        replace_existing=False,
+        cache_file=tmp_path / "cache.json",
+        query_text=lambda _prompt: "[]",
+        provider_name="test",
+        dry_run=False,
+    )
+
+
+@pytest.mark.parametrize(("fresh_stamp", "patched"), [("2026-11-29T10:00:00", True), ("2026-11-29T10:05:00", False)])
+def test_update_recipe_metadata_leaves_a_recipe_edited_during_the_run(monkeypatch, tmp_path, fresh_stamp, patched):
+    """R5: the tag lists come from the copy read at the start; a recipe edited since is skipped."""
+    sent = []
+    monkeypatch.setattr(
+        "cookdex.categorizer_core.MealieCategorizer._patch_recipe",
+        lambda self, slug, payload: sent.append(slug) or type("R", (), {"status_code": 200, "text": "", "json": lambda s: {}})(),
+    )
+    categorizer = _apply_categorizer(tmp_path)
+    monkeypatch.setattr(categorizer.client, "get_recipe", lambda slug: {"slug": slug, "updatedAt": fresh_stamp, "tags": [{"slug": "new"}]})
+    recipe = {"slug": "soup", "updatedAt": "2026-11-29T10:00:00", "recipeCategory": [], "tags": [], "tools": []}
+    tags_by_name = {"quick": {"id": "2", "name": "Quick", "slug": "quick", "groupId": None}}
+
+    categorizer.update_recipe_metadata(recipe, [], ["Quick"], [], {}, tags_by_name, {})
+
+    assert (sent == ["soup"]) is patched
+    assert categorizer.stats.get("changed_during_run", 0) == (0 if patched else 1)

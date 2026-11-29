@@ -14,6 +14,7 @@ from .api_client import MealieApiClient
 from .atomic_write import atomic_write_text
 from .categorize_preview import PROMPT_VERSION, SuggestionCache, digest, load_preview, save_preview
 from .config import env_or_config, require_float, require_int
+from .recipe_text_cache import stamp
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
 
 RUN_ID_ENV = "COOKDEX_RUN_ID"
@@ -615,6 +616,8 @@ class MealieCategorizer:
             "Duration": f"{(elapsed / 60):.1f} min",
             "Avg Rate": f"{rate:.2f}/s",
         }
+        if stats.get("changed_during_run"):
+            summary["Changed During Run"] = stats["changed_during_run"]
         unclassified = stats["per_recipe_no_classification"]
         if unclassified:
             # The run still finishes, but shows that it didn't do all of it.
@@ -756,6 +759,21 @@ Recipes:
 
     def get_all_tools(self):
         return self.client.list_tools()
+
+    def _changed_since_read(self, recipe):
+        """Whether Mealie changed *recipe* since this run read it (re-read just before saving).
+
+        A recipe that can't be read again, or has no change time, counts as
+        unchanged: the PATCH below then reports what happens.
+        """
+        before = stamp(recipe)
+        if not before:
+            return False
+        try:
+            fresh = self.client.get_recipe(recipe["slug"])
+        except requests.RequestException:
+            return False
+        return isinstance(fresh, dict) and stamp(fresh) != before
 
     def _patch_recipe(self, recipe_slug, payload):
         """PATCH a recipe; returns the raw response so callers can report status.
@@ -1059,6 +1077,15 @@ Recipes:
             self._record_item(recipe, "planned", added, suggested=(category_names or [], tag_names or [], tool_names or []), removed=removed)
             self.advance_progress(1)
             return True
+
+        if not self._reviewing and self._changed_since_read(recipe):
+            # Someone edited it in Mealie while the AI was thinking; the lists
+            # above came from the older copy, so saving them would undo that.
+            self.log(f"[skip] {recipe_slug}: changed in Mealie during the run; left alone.")
+            self.increment_stat("changed_during_run")
+            self._record_item(recipe, "skipped", added, error="Changed in Mealie during the run.", removed=removed)
+            self.advance_progress(1)
+            return False
 
         try:
             response = self._patch_recipe(recipe_slug, payload)

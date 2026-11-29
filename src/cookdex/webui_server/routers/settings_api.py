@@ -213,6 +213,11 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
             if _rejected_param(response) != "max_completion_tokens":
                 break
             body["max_tokens"] = body.pop("max_completion_tokens")
+        if 300 <= response.status_code < 400:
+            # Not followed (the key only goes to the checked address), and
+            # raise_for_status lets a 3xx through, so it isn't a pass.
+            where = _redirect_target(response, base_url)
+            return False, f"This address redirects to {where}. Enter that address instead."
         response.raise_for_status()
         if base_url != OPENAI_DEFAULT_BASE_URL:
             return True, f"{urlsplit(base_url).netloc} answered with model {body['model']}."

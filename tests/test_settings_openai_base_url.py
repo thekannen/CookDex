@@ -133,3 +133,15 @@ def test_a_404_says_the_model_isnt_available(monkeypatch: pytest.MonkeyPatch, ba
     ok, detail = settings_api._test_openai_connection("sk-test", "some-model", base_url)
     assert not ok
     assert detail.startswith(expected)
+
+
+def test_a_redirect_is_not_a_passing_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R5: raise_for_status lets a 3xx through, so a redirecting gateway 'passed'."""
+    monkeypatch.setattr(
+        settings_api.requests, "post",
+        lambda url, **_kw: FakeResponse(301, headers={"location": "https://gateway.example.com/v1/chat/completions"}),
+    )
+    monkeypatch.setattr(settings_api, "_validate_service_url", lambda url, allow_private=False: url)
+    ok, detail = settings_api._test_openai_connection("sk-test", "m", "http://litellm:4000/v1")
+    assert not ok
+    assert detail == "This address redirects to https://gateway.example.com. Enter that address instead."

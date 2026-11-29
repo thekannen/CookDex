@@ -801,11 +801,14 @@ async function main() {
     // On a phone the menu is a dialog: it opens, says it's open, and Escape closes it.
     await page.setViewportSize({ width: 390, height: 800 });
     await page.waitForTimeout(250);
-    const openMenu = page.getByRole("button", { name: "Open menu" });
+    // A CSS locator: while the menu is open, the page behind it is hidden from
+    // the accessibility tree, so the button can't be found by its role.
+    const openMenu = page.locator('button[aria-label="Open menu"]');
     await openMenu.click();
     await expectVisible(page.getByRole("dialog", { name: "Menu" }), "The phone menu didn't open as a dialog.");
-    if ((await openMenu.getAttribute("aria-expanded")) !== "true") throw new Error("Open menu doesn't say it's expanded.");
+    const expanded = await openMenu.getAttribute("aria-expanded");
     await page.keyboard.press("Escape");
+    if (expanded !== "true") throw new Error("Open menu doesn't say it's expanded.");
     await page.getByRole("dialog", { name: "Menu" }).waitFor({ state: "hidden", timeout: 5000 });
     markControl("global", "global:mobile-menu-dialog");
     await page.setViewportSize({ width: 1440, height: 960 });

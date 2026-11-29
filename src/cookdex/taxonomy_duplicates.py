@@ -151,6 +151,14 @@ def choose_canonical(candidates: list[dict[str, Any]], usage: dict[str, int]) ->
     return sorted(candidates, key=rank)[0]
 
 
+def _repointed(query_filter: str, merged_ids: dict[str, str]) -> str:
+    """*query_filter* with every quoted merged-away id replaced by the kept one."""
+    for source_id, target_id in merged_ids.items():
+        pattern = rf"([\"']){re.escape(source_id)}\1"
+        query_filter = re.sub(pattern, rf"\g<1>{target_id}\g<1>", query_filter, flags=re.IGNORECASE)
+    return query_filter
+
+
 class CookbookRepointer:
     """Keeps cookbook filters pointing at what a merge kept.
 
@@ -296,11 +304,7 @@ class CookbookRepointer:
             return result
         for index, cookbook in enumerate(cookbooks):
             original = str(cookbook.get("queryFilterString") or "")
-            updated = original
-            for source_id, target_id in merged_ids.items():
-                pattern = rf"([\"']){re.escape(source_id)}\1"
-                updated = re.sub(pattern, rf"\g<1>{target_id}\g<1>", updated, flags=re.IGNORECASE)
-            if updated == original:
+            if _repointed(original, merged_ids) == original:
                 continue
             name = cookbook.get("name")
             if not executable:
@@ -308,8 +312,16 @@ class CookbookRepointer:
                 result["repointed"] += 1
                 continue
             try:
-                self.client.update_cookbook({**cookbook, "queryFilterString": updated})
-                cookbooks[index] = {**cookbook, "queryFilterString": updated}
+                # The listing is from the start of the run; the PUT sends the
+                # whole cookbook, so it starts from Mealie's copy as it is now.
+                fresh = self.client.get_cookbook(str(cookbook["id"]))
+                current = str(fresh.get("queryFilterString") or "")
+                updated = _repointed(current, merged_ids)
+                if updated == current:
+                    cookbooks[index] = fresh
+                    continue
+                self.client.update_cookbook({**fresh, "queryFilterString": updated})
+                cookbooks[index] = {**fresh, "queryFilterString": updated}
                 result["repointed"] += 1
                 print(f"[ok] Repointed cookbook '{name}' to the kept item", flush=True)
             except requests.RequestException as exc:

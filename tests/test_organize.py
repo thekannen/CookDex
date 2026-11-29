@@ -49,7 +49,7 @@ class FakeMealie:
         self.calls.append(("delete", kind, item_id))
 
     def list_cookbooks(self):
-        return [{"name": "Salads", "queryFilterString": 'tags.id IN ["t2"]'}]
+        return [{"id": "cb-salads", "name": "Salads", "queryFilterString": 'tags.id IN ["t2"]'}]
 
     def request_json(self, method, path, params=None, **kwargs):
         # Recipes per tool, the way the provider counts them (Mealie's own
@@ -72,6 +72,9 @@ class FakeMealie:
             return None
         self.calls.append(("label-merge", source, target))
         return {"id": target}
+
+    def get_cookbook(self, cookbook_id):
+        return dict(next(c for c in self.list_cookbooks() if str(c["id"]) == cookbook_id))
 
     def update_cookbook(self, cookbook):
         self.calls.append(("cookbook", cookbook["queryFilterString"]))

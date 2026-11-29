@@ -21,6 +21,9 @@ class FakeFoodsClient:
     def list_cookbooks(self, per_page=1000):
         return list(self.cookbooks)
 
+    def get_cookbook(self, cookbook_id):
+        return dict(next(c for c in self.list_cookbooks() if str(c["id"]) == cookbook_id))
+
     def update_cookbook(self, cookbook):
         self.cookbooks = [cookbook if c["id"] == cookbook["id"] else c for c in self.cookbooks]
         return cookbook

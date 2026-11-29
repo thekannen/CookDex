@@ -46,6 +46,9 @@ class LiveMealie:
             raise Stopped()
         return [dict(c) for c in self.cookbooks]
 
+    def get_cookbook(self, cookbook_id):
+        return dict(next(c for c in self.list_cookbooks() if str(c["id"]) == cookbook_id))
+
     def update_cookbook(self, cookbook):
         self.cookbooks = [cookbook if c["id"] == cookbook["id"] else c for c in self.cookbooks]
         return cookbook
@@ -197,3 +200,18 @@ def test_organize_label_merge_repoints_food_label_filters(monkeypatch, tmp_path)
 
     assert result["applied"] == 1
     assert ("cookbook", 'recipe_ingredient.food.label_id IN ["l1"]') in client.calls
+
+
+def test_a_repoint_starts_from_the_cookbook_as_it_is_now(tmp_path):
+    """R5: the whole cookbook from the start-of-run listing was PUT, undoing edits made since."""
+    from cookdex.taxonomy_duplicates import CookbookRepointer
+
+    client = LiveMealie(TAGS, COOKBOOKS)
+    repointer = CookbookRepointer(client, pending_file=tmp_path / "pending.json")
+    repointer._load_cookbooks()  # the run's listing
+    client.cookbooks = [{**client.cookbooks[0], "name": "Bakes and pies", "public": True}]  # edited in Mealie since
+
+    assert repointer.repoint_cookbooks({"t2": "t1"}, executable=True)["repointed"] == 1
+    [saved] = client.cookbooks
+    assert saved["name"] == "Bakes and pies" and saved["public"] is True
+    assert saved["queryFilterString"] == 'tags.id IN ["t1","s2"]'

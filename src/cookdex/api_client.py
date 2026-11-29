@@ -721,6 +721,12 @@ class MealieApiClient:
     def list_cookbooks(self, *, per_page: int = 1000) -> list[dict[str, Any]]:
         return self.get_paginated("/households/cookbooks", per_page=per_page, timeout=60)
 
+    def get_cookbook(self, cookbook_id: str) -> dict[str, Any]:
+        data = self.request_json("GET", f"/households/cookbooks/{cookbook_id}", timeout=60)
+        if not isinstance(data, dict):
+            raise requests.HTTPError(f"Mealie sent no cookbook for {cookbook_id}.")
+        return data
+
     def update_cookbook(self, cookbook: dict[str, Any]) -> dict[str, Any]:
         data = self.request_json("PUT", f"/households/cookbooks/{cookbook['id']}", json=cookbook, timeout=60)
         if isinstance(data, dict):

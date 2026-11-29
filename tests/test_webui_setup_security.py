@@ -126,17 +126,23 @@ def test_create_first_owner_only_once_under_a_race(tmp_path: Path) -> None:
     store = StateStore(tmp_path / "state.db")
     store.initialize([])
     results: list[bool] = []
-    barrier = threading.Barrier(8)
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(8, timeout=30)
 
     def attempt(i: int) -> None:
-        barrier.wait()
-        results.append(store.create_first_owner(f"user{i}", "hash"))
+        try:
+            barrier.wait()
+            results.append(store.create_first_owner(f"user{i}", "hash"))
+        except BaseException as exc:  # a thread's exception would otherwise be dropped
+            errors.append(exc)
 
     threads = [threading.Thread(target=attempt, args=(i,)) for i in range(8)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    assert errors == []
+    assert len(results) == 8
     assert results.count(True) == 1
     assert len(store.list_users()) == 1
 

@@ -14,6 +14,7 @@ import {
   collectItems,
   defaultSelection,
   describeCategorize,
+  describeRemoved,
   describeResult,
   sortCategorize,
   hasItems,
@@ -374,6 +375,7 @@ export function ReviewSheet({ open, onOpenChange, run, target: givenTarget, task
             {categorizeItems.map((item) => {
               const key = `categorize:${item.slug}`;
               const detail = describeCategorize(item);
+              const removedText = describeRemoved(item);
               return (
                 <li key={key} className={`review-row${reviewable && !selected.has(key) ? " is-kept" : ""}`}>
                   {reviewable ? (
@@ -393,6 +395,7 @@ export function ReviewSheet({ open, onOpenChange, run, target: givenTarget, task
                       {detail}
                       {item.error ? `${detail ? " · " : ""}${item.error}` : ""}
                     </span>
+                    {removedText ? <span className="tiny danger-text">{removedText}</span> : null}
                   </label>
                 </li>
               );

@@ -1005,13 +1005,25 @@ async function main() {
       }
     }
 
-    // Cancel button for queued/running runs (may not always be visible if all runs completed)
-    const cancelRunBtn = page.locator('button[aria-label="Cancel run"]').first();
+    // Stop for queued/running runs (may not always be visible if all runs
+    // completed). It asks first: "Keep going" once, then "Stop it".
+    const stopSelector = '.run-actions-cell button:has-text("Stop")';
+    const cancelRunBtn = page.locator(stopSelector).first();
     // Runs start sooner now that light jobs have their own lane, so the button
     // can vanish between finding it and clicking it; that run simply ended.
-    const cancelClicked = (await cancelRunBtn.isVisible().catch(() => false))
+    let cancelClicked = (await cancelRunBtn.isVisible().catch(() => false))
       && (await cancelRunBtn.click({ timeout: 5000 }).then(() => true, () => false));
-    if (!cancelClicked && (await page.locator('button[aria-label="Cancel run"]').count()) === 0) {
+    if (cancelClicked) {
+      const keepGoing = page.locator(".run-actions-cell .stop-run-confirm").getByRole("button", { name: "Keep going" }).first();
+      const asked = await keepGoing.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false);
+      if (!asked) throw new Error("Stopping a run on the classic page didn't ask first.");
+      await keepGoing.click();
+      markControl("tasks", "tasks:run-cancel-keep-going");
+      cancelClicked = (await cancelRunBtn.click({ timeout: 5000 }).then(() => true, () => false))
+        && (await page.locator(".run-actions-cell .stop-run-confirm").getByRole("button", { name: "Stop it" }).first()
+          .click({ timeout: 5000 }).then(() => true, () => false));
+    }
+    if (!cancelClicked && (await page.locator(stopSelector).count()) === 0) {
       report.warnings.push("A run finished before its cancel landed.");
     }
     if (cancelClicked) {
@@ -1191,13 +1203,22 @@ async function main() {
       cleanupState.scheduleIds.add(String(editedItem.schedule_id));
     }
 
-    // Delete the last schedule (direct delete, no confirmation modal for schedules)
+    // Delete the last schedule: it asks first; cancel once, then confirm.
     const allScheduleItems = page.locator(".schedule-item");
     const lastSched = allScheduleItems.last();
     const deleteSchedBtn = lastSched.locator(".schedule-item-actions button.ghost.small.danger").first();
     if (await deleteSchedBtn.isVisible().catch(() => false)) {
       const countBefore = await allScheduleItems.count();
       await deleteSchedBtn.click();
+      const deleteDialog = page.getByRole("dialog", { name: /delete this schedule\?/i });
+      await expectVisible(deleteDialog, "Deleting a schedule didn't ask first.");
+      await deleteDialog.getByRole("button", { name: /^cancel$/i }).click();
+      await deleteDialog.waitFor({ state: "hidden", timeout: 5000 });
+      if ((await page.locator(".schedule-item").count()) !== countBefore) throw new Error("Cancel still deleted the schedule.");
+      markControl("tasks", "tasks:schedule-delete-cancel");
+      await deleteSchedBtn.click();
+      await expectVisible(deleteDialog, "Deleting a schedule didn't ask the second time.");
+      await deleteDialog.getByRole("button", { name: /^delete schedule$/i }).click();
       markControl("tasks", "tasks:schedule-delete-direct");
       rememberButtonClick("tasks", "Delete schedule");
       await page.waitForTimeout(500);
@@ -1223,7 +1244,37 @@ async function main() {
       await clickNav("Tasks");
       await expandAllTaskGroups();
       const { items: onceTaskItems } = await getTaskItemMeta();
-      const firstTaskItem = onceTaskItems.first();
+
+      // A backup always changes Mealie, so scheduling one asks an owner to
+      // allow it; Cancel saves nothing.
+      const backupItem = onceTaskItems.filter({ hasText: /mealie backup/i }).first();
+      if ((await backupItem.count()) > 0) {
+        await backupItem.click();
+        await page.waitForTimeout(200);
+        await setScheduleModeEnabled(true);
+        const probeName = `qa-ui-backup-${Date.now().toString().slice(-7)}`;
+        await fillFirstVisible(page.locator('label:has-text("Schedule Name") input'), probeName);
+        await page.locator('label:has-text("Type") select').first().selectOption("once");
+        const probeAt = new Date(Date.now() + 3600000);
+        const p2 = (n) => String(n).padStart(2, "0");
+        await page.locator('label:has-text("Run at") input[type="datetime-local"]').first()
+          .fill(`${probeAt.getFullYear()}-${p2(probeAt.getMonth() + 1)}-${p2(probeAt.getDate())}T${p2(probeAt.getHours())}:${p2(probeAt.getMinutes())}`);
+        await clickButtonByRole("tasks", "Save Schedule");
+        const allow = page.getByRole("dialog", { name: /allow .* on a schedule\?/i });
+        await expectVisible(allow, "Scheduling a backup didn't ask an owner to allow it.");
+        await allow.getByRole("button", { name: /^cancel$/i }).click();
+        await allow.waitFor({ state: "hidden", timeout: 5000 });
+        const afterProbe = await apiRequest("GET", "/schedules", null, [200]);
+        if ((afterProbe.payload?.items || []).some((item) => item.name === probeName)) {
+          throw new Error("Cancelling the approval still saved the backup schedule.");
+        }
+        markControl("tasks", "tasks:schedule-approval-cancel");
+        await setScheduleModeEnabled(false);
+      }
+
+      // The once schedule itself uses a job with a preview, like the interval ones.
+      const yieldOnceItem = onceTaskItems.filter({ hasText: /yield normalizer/i }).first();
+      const firstTaskItem = (await yieldOnceItem.count()) > 0 ? yieldOnceItem : onceTaskItems.first();
       await expectVisible(firstTaskItem, "No task items found for once-schedule creation.");
       await firstTaskItem.click();
       await page.waitForTimeout(200);
@@ -1463,12 +1514,20 @@ async function main() {
       throw new Error(`The new person doesn't show the Editor role: '${rowText}'`);
     }
 
-    // New password: same hand-off card.
+    // New password: asks first (it ends their current one), then the same hand-off card.
     await userRow.getByRole("button", { name: /new password/i }).first().click();
+    const resetDialog = page.getByRole("dialog", { name: /make a new password for/i });
+    await expectVisible(resetDialog, "New password didn't ask first.");
+    await resetDialog.getByRole("button", { name: /^make new password$/i }).click();
+    markControl("users", "users:reset-password-confirm");
     await page.waitForTimeout(800);
     await ensureNoErrorBanner("Making a new password failed");
     await expectVisible(page.locator(".handoff", { hasText: "New password for" }).first(), "New password details weren't shown.");
     markControl("users", "users:reset-password");
+    // While the password is on screen, nothing can replace it unseen.
+    if (!(await page.getByRole("button", { name: /add a person/i }).first().isDisabled())) {
+      throw new Error("Add a person stayed enabled while a new password was still shown.");
+    }
     await page.locator(".handoff").getByRole("button", { name: "Done" }).click();
 
     // Remove, cancelling once first.

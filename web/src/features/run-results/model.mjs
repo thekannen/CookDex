@@ -153,16 +153,30 @@ export function defaultSelection(collected) {
 
 // What one categorize item adds, e.g. "Adds Category: Dinner · Tags: Quick, Weeknight".
 // Applied items say what was added; planned ones what would be.
-export function describeCategorize(item) {
+// "Category: Dinner · Tags: Quick, Weeknight" from { categories, tags, tools }.
+function taxonomyParts(lists) {
   const parts = [];
   for (const [field, one, many] of [["categories", "Category", "Categories"], ["tags", "Tag", "Tags"], ["tools", "Tool", "Tools"]]) {
-    const names = Array.isArray(item?.[field]) ? item[field] : [];
+    const names = (Array.isArray(lists?.[field]) ? lists[field] : []).filter(Boolean);
     if (names.length) parts.push(`${names.length === 1 ? one : many}: ${names.join(", ")}`);
   }
-  if (!parts.length) return "";
+  return parts.join(" · ");
+}
+
+export function describeCategorize(item) {
+  const parts = taxonomyParts(item);
+  if (!parts) return "";
   const done = item.status === "applied";
   const verb = item.replace ? (done ? "Set" : "Sets") : done ? "Added" : "Adds";
-  return `${verb} ${parts.join(" · ")}`;
+  return `${verb} ${parts}`;
+}
+
+// What "Re-categorize All" takes off a recipe, e.g. "Removes Tags: Old, Stale".
+// The categorizer lists it in `removed` as { categories, tags, tools }.
+export function describeRemoved(item) {
+  const parts = taxonomyParts(item?.removed);
+  if (!parts) return "";
+  return `${item.status === "applied" ? "Removed" : "Removes"} ${parts}`;
 }
 
 // Applied runs list what needs a look first: failures, then skips, then the rest.

@@ -40,6 +40,11 @@ const DEPLOYMENT_SETTINGS = [
 const TECHNICAL_NAMES_KEY = "cookdex_settings_technical";
 const MOVED_NOTE_KEY = "cookdex_settings_moved_note_seen";
 
+// The id that ties a setting's label to its input.
+function fieldId(key) {
+  return `setting-${key}`;
+}
+
 function fieldRank(key) {
   const index = FIELD_ORDER.indexOf(key);
   return index === -1 ? FIELD_ORDER.length : index;
@@ -89,6 +94,8 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
   const [movedNoteSeen, setMovedNoteSeen] = useState(() => readFlag(MOVED_NOTE_KEY));
   const [connectionChecks, setConnectionChecks] = useState({});
   const [availableModels, setAvailableModels] = useState({ openai: [], ollama: [], anthropic: [] });
+  // Why the last "Load models" for a service didn't give a list, shown in its row.
+  const [modelLoadErrors, setModelLoadErrors] = useState({});
   const [expandedAdvanced, setExpandedAdvanced] = useState(new Set());
   // The AI service picked; until someone picks one, it's read from the saved address.
   const [aiServiceChoice, setAiServiceChoice] = useState(null);
@@ -170,26 +177,20 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       anthropic_api_key: secretDraft("ANTHROPIC_API_KEY"),
       ollama_url: draftOverrideValue("OLLAMA_URL"),
     };
+    const setLoadError = (message) => setModelLoadErrors((prev) => ({ ...prev, [kind]: message }));
     try {
       const result = await api(`/settings/models/${kind}`, { method: "POST", body });
-      if (Array.isArray(result.models)) {
-        setAvailableModels((prev) => ({ ...prev, [kind]: result.models }));
-
-        // Keep the draft in step with the list so the <select> never shows
-        // one model while the draft holds a stale one.
-        const modelKey = { openai: "OPENAI_MODEL", anthropic: "ANTHROPIC_MODEL", ollama: "OLLAMA_MODEL" }[kind];
-        if (modelKey && result.models.length > 0) {
-          setEnvDraft((prev) => {
-            const current = String(prev[modelKey] ?? "").trim();
-            if (!current || !result.models.includes(current)) {
-              return { ...prev, [modelKey]: result.models[0] };
-            }
-            return prev;
-          });
-        }
+      const models = Array.isArray(result?.models) ? result.models : [];
+      setAvailableModels((prev) => ({ ...prev, [kind]: models }));
+      setLoadError(models.length ? "" : "The service didn't list any models. Type the model's name instead.");
+      // An empty model picks the first one listed; a typed one is kept, even
+      // when the list doesn't have it (the list shows it as its own entry).
+      const modelKey = { openai: "OPENAI_MODEL", anthropic: "ANTHROPIC_MODEL", ollama: "OLLAMA_MODEL" }[kind];
+      if (modelKey && models.length > 0) {
+        setEnvDraft((prev) => (String(prev[modelKey] ?? "").trim() ? prev : { ...prev, [modelKey]: models[0] }));
       }
     } catch (exc) {
-      console.warn(`Failed to fetch ${kind} models:`, exc?.message || exc);
+      setLoadError(`Couldn't load models: ${normalizeErrorMessage(exc?.message || exc)}`);
     }
   }
 
@@ -258,10 +259,12 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     for (const item of Object.values(envSpecs || {})) {
       if (item.hidden) continue;
       const key = String(item.key);
-      const nextValue = String(envDraft[key] ?? "");
+      // Saved trimmed, as the connection tests send it: a key pasted with a
+      // trailing space would otherwise test fine and be saved broken.
+      const nextValue = String(envDraft[key] ?? "").trim();
       if (item.secret) {
         if (envClear[key] === true) env[key] = null;
-        else if (nextValue.trim() !== "") env[key] = nextValue;
+        else if (nextValue !== "") env[key] = nextValue;
         continue;
       }
       if (nextValue !== String(item.value ?? "")) env[key] = nextValue;
@@ -376,6 +379,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
 
   function renderInput(item) {
     const key = String(item.key);
+    const id = fieldId(key);
     const hasValue = Boolean(item.has_value);
     const draftValue = envDraft[key] ?? "";
     const onChangeDraft = (next) => {
@@ -387,7 +391,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
 
     if (key === "CATEGORIZER_PROVIDER") {
       return (
-        <select value={provider} onChange={(e) => onChangeDraft(e.target.value)}>
+        <select id={id} value={provider} onChange={(e) => onChangeDraft(e.target.value)}>
           <option value="none">Off (rules only)</option>
           <option value="chatgpt">OpenAI or compatible (Gemini, OpenRouter…)</option>
           <option value="anthropic">Anthropic</option>
@@ -401,7 +405,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       return (
         <div className="ai-service">
           <select
-            aria-label="Service"
+            id={id}
             value={service.id}
             onChange={(e) => {
               const next = AI_SERVICES.find((s) => s.id === e.target.value);
@@ -410,6 +414,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
               if (next.id !== service.id) {
                 setEnvDraft((prev) => ({ ...prev, OPENAI_MODEL: "" }));
                 setAvailableModels((prev) => ({ ...prev, openai: [] }));
+                setModelLoadErrors((prev) => ({ ...prev, openai: "" }));
               }
               onChangeDraft(next.baseUrl === null ? "" : next.baseUrl);
             }}
@@ -437,17 +442,21 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     const modelKind = { OPENAI_MODEL: "openai", ANTHROPIC_MODEL: "anthropic", OLLAMA_MODEL: "ollama" }[key];
     if (modelKind) {
       const modelList = availableModels[modelKind] || [];
+      const loadError = modelLoadErrors[modelKind];
+      const typedOffList = draftValue && !modelList.includes(draftValue);
       return (
         <>
           {modelList.length > 0 ? (
-            <select value={draftValue} onChange={(e) => onChangeDraft(e.target.value)}>
+            <select id={id} value={draftValue} onChange={(e) => onChangeDraft(e.target.value)}>
               {!draftValue && <option value="">Select a model…</option>}
+              {typedOffList && <option value={draftValue}>{draftValue} (not in the list)</option>}
               {modelList.map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
             </select>
           ) : (
             <input
+              id={id}
               type="text"
               value={draftValue}
               placeholder={
@@ -461,6 +470,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
           <button type="button" className="ghost small" onClick={() => fetchAvailableModels(modelKind)}>
             <Icon name="refresh" /> {modelList.length > 0 ? "Refresh list" : "Load models"}
           </button>
+          {loadError ? <p className="tiny danger-text" role="status">{loadError}</p> : null}
         </>
       );
     }
@@ -468,7 +478,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     const choices = Array.isArray(item.choices) ? item.choices : [];
     if (choices.length === 2 && choices.includes("true") && choices.includes("false")) {
       return (
-        <select value={draftValue || item.default} onChange={(e) => onChangeDraft(e.target.value)}>
+        <select id={id} value={draftValue || item.default} onChange={(e) => onChangeDraft(e.target.value)}>
           <option value="true">On</option>
           <option value="false">Off</option>
         </select>
@@ -479,7 +489,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       // Languages read best in alphabetical order of their names.
       if (isLanguageKey(key)) options.sort((a, b) => a.label.localeCompare(b.label));
       return (
-        <select value={draftValue} onChange={(e) => onChangeDraft(e.target.value)}>
+        <select id={id} value={draftValue} onChange={(e) => onChangeDraft(e.target.value)}>
           {options.map((option) => (
             <option key={option.value} value={option.value}>{option.label}</option>
           ))}
@@ -496,7 +506,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
         onChangeDraft(String(clampNumber(hours * 60 + minutes, 1, MAX_RUN_DURATION_MINUTES) * 60));
       };
       return (
-        <div className="duration-control">
+        <div className="duration-control" role="group" aria-labelledby={`${id}-label`}>
           <label className="duration-part">
             <span>Hours</span>
             <input type="number" min="0" max="12" step="1" inputMode="numeric" value={parts.hours}
@@ -514,6 +524,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     return (
       <>
         <input
+          id={id}
           type={item.secret ? "password" : "text"}
           autoComplete={item.secret ? "off" : undefined}
           value={draftValue}
@@ -577,11 +588,13 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
             const advancedOpen = expandedAdvanced.has(section.id);
             return (
               <section key={section.id} className={`settings-group ${isCollapsed ? "collapsed" : ""}`}>
-                <button type="button" className="settings-group-toggle" onClick={() => toggleSection(section.id)} aria-expanded={!isCollapsed}>
-                  <h4><Icon name={section.icon} /> {section.title}</h4>
-                  {status.text ? <span className={`status-pill ${status.tone === "ok" ? "success" : status.tone === "warn" ? "warning" : "neutral"}`}>{status.text}</span> : null}
-                  <Icon name="chevron" />
-                </button>
+                <h4>
+                  <button type="button" className="settings-group-toggle" onClick={() => toggleSection(section.id)} aria-expanded={!isCollapsed}>
+                    <Icon name={section.icon} /> {section.title}
+                    {status.text ? <span className={`status-pill ${status.tone === "ok" ? "success" : status.tone === "warn" ? "warning" : "neutral"}`}>{status.text}</span> : null}
+                    <Icon name="chevron" />
+                  </button>
+                </h4>
                 {!isCollapsed ? (
                   <div className="settings-rows">
                     <p className="settings-section-blurb">{section.blurb}</p>
@@ -592,7 +605,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
                       return (
                         <div key={key} className="settings-row">
                           <div className="settings-labels">
-                            <label>{item.label || key}</label>
+                            <label id={`${fieldId(key)}-label`} htmlFor={fieldId(key)}>{item.label || key}</label>
                             <p>{item.description}</p>
                             {showTechnical || note ? (
                               <div className="meta-line">

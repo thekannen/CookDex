@@ -7,6 +7,7 @@ import RunSheet from "../activity/RunSheet";
 import { api } from "../../utils.jsx";
 import {
   contentsText, deletedAtText, deletedBy, expiryText, formatBytes, matchesSearch, restoreNotice, restoreOutcome,
+  restoreQuestion,
 } from "./deleted.mjs";
 
 // Recipes the junk filter or the duplicate finder deleted, kept for a while so
@@ -61,6 +62,11 @@ export default function RecentlyDeleted({ canChange, taskTitle, onConfirm, onNot
   });
 
   const shown = useMemo(() => items.filter((item) => matchesSearch(item, search)), [items, search]);
+
+  // Asks first, and says what won't come back with it.
+  function askRestore(item) {
+    onConfirm?.({ ...restoreQuestion(item), action: () => restore.mutate([item.id]) });
+  }
 
   function askClear(item) {
     onConfirm?.({
@@ -150,7 +156,7 @@ export default function RecentlyDeleted({ canChange, taskTitle, onConfirm, onNot
                         <button
                           type="button"
                           className="ghost"
-                          onClick={() => restore.mutate([item.id])}
+                          onClick={() => askRestore(item)}
                           disabled={restore.isPending}
                         >
                           <Icon name="refresh" /> Restore

@@ -103,3 +103,27 @@ def test_api_save_builds_the_tag_list_from_the_fresh_copy(monkeypatch, tmp_path)
     client = _FakeMealie([summary], terms={"tags": [BREAKFAST]}, full={"r1": {"tags": [quick]}})
     _api_run(monkeypatch, tmp_path, client, {"text_tags": [{"tag": "Breakfast", "pattern": "breakfast"}]})
     assert client.patched["r1"] == {"tags": [quick, BREAKFAST]}
+
+
+def test_a_timed_out_save_that_mealie_applied_counts_as_saved(monkeypatch, tmp_path, capsys) -> None:
+    """R5: the retry saw its own new updatedAt and reported 'changed in Mealie'."""
+    import requests
+
+    summary = {"slug": "r1", "name": "Breakfast Hash", "description": "", "tags": [], "updatedAt": "t0"}
+    client = _FakeMealie([summary], terms={"tags": [BREAKFAST]})
+    first = {"done": False}
+    real_patch = client.patch_recipe
+
+    def patch_then_time_out(slug, payload):
+        if not first["done"]:
+            first["done"] = True
+            real_patch(slug, payload)
+            client.full[slug] = {"tags": payload["tags"], "updatedAt": "t1"}  # Mealie saved it
+            raise requests.ReadTimeout("read timed out")
+        return real_patch(slug, payload)
+
+    client.patch_recipe = patch_then_time_out
+    _tagger, stats = _api_run(monkeypatch, tmp_path, client, {"text_tags": [{"tag": "Breakfast", "pattern": "breakfast"}]})
+    out = capsys.readouterr().out
+    assert "changed in Mealie during the run" not in out
+    assert stats["failed"] == 0

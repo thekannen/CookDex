@@ -372,15 +372,19 @@ class RecipeRuleTagger:
         def ref(item: dict[str, Any]) -> dict[str, Any]:
             return {"id": item.get("id"), "name": item.get("name"), "slug": item.get("slug", "")}
 
-        def save(slug: str) -> tuple[str, str, Any]:
+        def save(slug: str, retry: bool = False) -> tuple[str, str, Any]:
             """("saved", slug, updated recipe or None), ("changed", slug, None) or ("error", slug, message)."""
             try:
                 recipe = client.get_recipe(slug)
             except _requests.RequestException as exc:
                 return "error", slug, str(exc)
+            have = {field: {item.get("id") for item in recipe.get(field) or []} for field in additions[slug]}
+            if retry and all(item.get("id") in have[field] for field, items in additions[slug].items() for item in items):
+                # The first PATCH timed out but Mealie applied it; its new
+                # updatedAt is CookDex's own, not someone else's edit.
+                return "saved", slug, recipe
             if stamp(recipe) != stamp(by_slug[slug]):
                 return "changed", slug, None
-            have = {field: {item.get("id") for item in recipe.get(field) or []} for field in additions[slug]}
             body = {
                 field: [ref(item) for item in recipe.get(field) or []]
                 + [ref(item) for item in items if item.get("id") not in have[field]]
@@ -403,7 +407,7 @@ class RecipeRuleTagger:
                 results.append(result)
         # Mealie occasionally rejects one of many parallel saves (a duplicate-key
         # error on a link that isn't there yet). Try those again one at a time.
-        results = [save(slug) if status == "error" else (status, slug, detail) for status, slug, detail in results]
+        results = [save(slug, retry=True) if status == "error" else (status, slug, detail) for status, slug, detail in results]
 
         saved = failed = changed = 0
         fulls: list[dict[str, Any]] = []

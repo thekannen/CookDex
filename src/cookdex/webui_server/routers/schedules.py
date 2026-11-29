@@ -132,6 +132,11 @@ def delete_schedule(
     _session: dict[str, Any] = Depends(require_editor_session),
     services: Services = Depends(require_services),
 ) -> dict[str, bool]:
+    existing = services.state.get_schedule(schedule_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Schedule not found.")
+    # An automation's schedule goes with the automation (switch it off or delete it there).
+    refuse_workflow(str(existing["task_id"]))
     if not services.scheduler.delete_schedule(schedule_id):
         raise HTTPException(status_code=404, detail="Schedule not found.")
     return {"ok": True}

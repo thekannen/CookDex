@@ -104,6 +104,41 @@ def test_only_the_automations_routes_can_queue_an_automation(tmp_path: Path, mon
         assert queued[0]["options"]["workflow"]["steps"] == backup["steps"]
 
 
+def test_an_automations_schedule_is_changed_only_from_the_automations_routes(tmp_path: Path, monkeypatch):
+    app, _ = _make_app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        _login(client)
+        check = next(i for i in client.get(f"{API}/automations").json()["items"] if i["builtin"] == "weekly-check")
+        client.post(f"{API}/automations/{check['id']}/enabled", json={"enabled": True}, headers=_CSRF)
+        _add_editor(client)
+        _login_as(client, *EDITOR)
+        [owned] = client.get(f"{API}/schedules").json()["items"]
+        sid = owned["schedule_id"]
+        assert client.patch(f"{API}/schedules/{sid}", json={"enabled": False}, headers=_CSRF).status_code == 403
+        assert client.patch(f"{API}/schedules/{sid}", json={"name": "renamed"}, headers=_CSRF).status_code == 403
+        assert client.delete(f"{API}/schedules/{sid}", headers=_CSRF).status_code == 403
+        [kept] = client.get(f"{API}/schedules").json()["items"]
+        assert kept["schedule_id"] == sid and kept["enabled"] and kept["name"] == owned["name"]
+
+        # The Automations routes still switch it off, on, and remove it with the automation.
+        off = client.post(f"{API}/automations/{check['id']}/enabled", json={"enabled": False}, headers=_CSRF)
+        assert off.status_code == 200 and client.get(f"{API}/schedules").json()["items"] == []
+        on = client.post(f"{API}/automations/{check['id']}/enabled", json={"enabled": True}, headers=_CSRF)
+        assert on.status_code == 200 and len(client.get(f"{API}/schedules").json()["items"]) == 1
+        assert client.delete(f"{API}/automations/{check['id']}", headers=_CSRF).status_code == 200
+        assert client.get(f"{API}/schedules").json()["items"] == []
+
+
+def test_plain_schedules_can_still_be_deleted(tmp_path: Path, monkeypatch):
+    app, _ = _make_app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        _login(client)
+        made = client.post(f"{API}/schedules", json={"name": "h", "task_id": "health-check", "kind": "interval",
+                                                      "seconds": 3600, "options": {}}, headers=_CSRF)
+        assert client.delete(f"{API}/schedules/{made.json()['schedule_id']}", headers=_CSRF).status_code == 200
+        assert client.delete(f"{API}/schedules/missing", headers=_CSRF).status_code == 404
+
+
 def test_an_approval_covers_the_steps_it_was_given(tmp_path: Path):
     state, _ = _state(tmp_path)
     record = store.new_record(store.BUILTINS[0])

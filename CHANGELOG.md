@@ -4,7 +4,9 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
-Fixes from a whole-repo review of security, data safety, correctness, tests and upkeep.
+## [2026.12.1-beta.1] - 2026-11-28
+
+The first 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.1` only; `latest` stays on 2026.11.4. It brings the fixes from a whole-repo review of security, data safety, correctness, tests and upkeep. It hasn't been tested against a real Mealie library yet; that is what this beta is for.
 
 **Before you upgrade:**
 - `MEALIE_BASE_URL` and `MEALIE_API_TOKEN` are no longer read. Use `MEALIE_URL` and `MEALIE_API_KEY`, or the Settings page.

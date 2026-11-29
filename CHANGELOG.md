@@ -4,6 +4,23 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- **Settings refuse values jobs can't use** — A language or yes/no value outside its list, a number setting that isn't a number or is out of range (like Requests to Mealie at once), and an address that isn't http or https with a host name are refused when saved. Values saved earlier keep working. Pasted keys are trimmed when saved through the API too, not only on the Settings page.
+- **The Automations page says when an automation's approval was withdrawn,** so its scheduled runs are skipped, and how to approve it again.
+- **A parser preview capped to a few recipes counts only those** in "Parsed", and a parsed line keeps its original text as written ("1 ½ cups milk" stayed "1 ½", not "1 1/2").
+- **A Discover preview leaves out recipes Mealie already has,** as a live run does. When it can't read Mealie's list it says the preview may include some.
+- **The recipe list is read from Mealie in a stable order,** so no recipe is missed between pages.
+- **Discarding staged changes on Organize asks first.**
+- The Discover "At most" choice has its own name for screen readers, and Recently deleted now says a restored recipe gets its attached files back too.
+
+### Added
+- **A note when Mealie is older or newer than the tested range** (3.21 to 3.31), in the connection test and at the top of each page for owners.
+- **A hint when `MEALIE_BASE_URL` or `MEALIE_API_TOKEN` is still set** — at startup and in the Mealie connection test, saying to use `MEALIE_URL` and `MEALIE_API_KEY`. They are still not read.
+
+### Changed
+- The Docker image installs exact Python package versions from `constraints.txt`, so rebuilding a release gets the same packages.
+- The unused `configs/taxonomy` files moved to `docs/archive/taxonomy`.
+
 ## [2026.12.1-beta.1] - 2026-11-28
 
 The first 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.1` only; `latest` stays on 2026.11.4. It brings the fixes from a whole-repo review of security, data safety, correctness, tests and upkeep. It hasn't been tested against a real Mealie library yet; that is what this beta is for.

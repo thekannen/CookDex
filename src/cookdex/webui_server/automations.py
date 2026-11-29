@@ -30,6 +30,8 @@ from ..workflow_runner import step_options
 
 DOCUMENT_KEY = "automations_v2"
 LEGACY_DOCUMENT_KEY = "automations"
+# Set once the one-time approval carry-over for backup-only automations ran.
+BACKUP_APPROVALS_FLAG = "backup_approvals_carried"
 DAY = 86_400
 WEEK = 7 * DAY
 # Options the automation sets for every step. apply_cleanups stays with the
@@ -341,9 +343,6 @@ def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, 
     save(state, doc)
     _drop_orphan_schedules(state, scheduler, doc)
     return {"converted": converted}
-
-
-BACKUP_APPROVALS_FLAG = "backup_approvals_carried"
 
 
 def _carry_backup_approvals(state: StateStore, registry: TaskRegistry, doc: dict[str, Any]) -> None:

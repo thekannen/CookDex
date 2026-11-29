@@ -149,6 +149,10 @@ class SSHSettingError(ValueError):
     """The SSH host, user or key file in Settings can't be used, before anything is dialled."""
 
 
+class SSHKeyPathError(SSHSettingError):
+    """The SSH key file isn't where CookDex may read it from."""
+
+
 def _validated_ssh_host(value: str) -> str:
     """Validate an SSH hostname/IP to prevent argument injection."""
     clean = str(value or "").strip()
@@ -192,13 +196,13 @@ def _validated_ssh_key_path(raw_path: str) -> str:
     """
     candidate = str(raw_path or "").strip()
     if not candidate:
-        raise SSHSettingError("Invalid SSH key path.")
+        raise SSHKeyPathError("Invalid SSH key path.")
 
     # Extract just the filename; ignore any directory components the
     # caller may have supplied so the result is always inside an allowed dir.
     target_name = os.path.basename(os.path.expanduser(candidate))
     if not target_name or target_name.startswith("."):
-        raise SSHSettingError("Invalid SSH key filename.")
+        raise SSHKeyPathError("Invalid SSH key filename.")
 
     # Search allowed directories for the key file.
     allowed_dirs = [os.path.realpath(os.path.expanduser("~/.ssh")), *SSH_KEY_DIRS]
@@ -232,7 +236,7 @@ def _validated_ssh_key_path(raw_path: str) -> str:
 
         return safe_path
 
-    raise SSHSettingError("SSH key not found.")
+    raise SSHKeyPathError("SSH key not found.")
 
 
 
@@ -594,15 +598,15 @@ def _detect_db_credentials(
     # Strategy 1: find mealie container via docker ps
     try:
         out, _err, code = _ssh_exec(ssh_host, ssh_user, ssh_key, "docker ps --format '{{.Names}}'")
-    except SSHSettingError as exc:
-        if "key" not in str(exc).lower():
-            return False, f"{exc} Check the SSH fields above.", {}
+    except SSHKeyPathError:
         return (
             False,
             "Auto-detect uses SSH only: key not found or path not allowed. "
             "Set MEALIE_DB_SSH_KEY to a valid key filename/path, or skip auto-detect and use Test DB with manual credentials.",
             {},
         )
+    except SSHSettingError as exc:
+        return False, f"{exc} Check the SSH fields above.", {}
     except HostKeyChangedError:
         raise  # the route explains it
     except Exception as exc:

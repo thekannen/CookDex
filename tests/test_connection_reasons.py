@@ -124,12 +124,17 @@ def _fake_paramiko_failing(monkeypatch: pytest.MonkeyPatch, error: BaseException
     monkeypatch.setitem(sys.modules, "paramiko", fake)
 
 
+def _set_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    """expanduser reads HOME on POSIX and USERPROFILE on Windows."""
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+
 def _key_on_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     (home / ".ssh" / "cookdex_mealie").write_text("PRIVATE KEY")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
+    _set_home(monkeypatch, home)
 
 
 @pytest.mark.parametrize("fallback", ["no-ssh-binary", "ssh-exit-255"])
@@ -150,8 +155,7 @@ def test_detect_keeps_paramikos_reason_when_the_ssh_binary_cant_help(tmp_path, m
 
 
 def test_detect_still_says_when_the_key_isnt_there(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path / "nobody"))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path / "nobody"))
+    _set_home(monkeypatch, tmp_path / "nobody")
     monkeypatch.setattr(db_detect, "SSH_KEY_DIRS", ())
     ok, detail, _found = db_detect._detect_db_credentials("mealie.lan", "cookdex", "cookdex_mealie")
     assert not ok and "key not found or path not allowed" in detail

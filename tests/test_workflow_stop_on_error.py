@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from cookdex import workflow_runner
 
 
@@ -33,9 +31,8 @@ def test_a_failed_step_stops_the_run_by_default(monkeypatch, capsys):
     assert "Stopped here; 1 later step(s) didn't run." in out
 
 
-@pytest.mark.parametrize("stop_on_error", [False])
-def test_with_stop_on_error_off_the_next_step_still_runs(monkeypatch, capsys, stop_on_error):
-    code, ran, out = _run(monkeypatch, capsys, stop_on_error=stop_on_error)
+def test_with_stop_on_error_off_the_next_step_still_runs(monkeypatch, capsys):
+    code, ran, out = _run(monkeypatch, capsys, stop_on_error=False)
     assert code == 1  # the run still reports the failed step
     assert len(ran) == 2
     assert "Stopped here" not in out

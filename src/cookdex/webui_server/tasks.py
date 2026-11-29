@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sys
@@ -42,8 +41,9 @@ def workflow_digest(spec: dict[str, Any]) -> str:
         "stop_on_error": bool(spec.get("stop_on_error", True)),
         "steps": spec.get("steps") or [],
     }
-    encoded = json.dumps(body, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
+    from ..categorize_preview import digest
+
+    return digest(body)[:16]
 
 
 def policy_key(task_id: str, options: dict[str, Any] | None = None) -> str:
@@ -108,6 +108,12 @@ class TaskDefinition:
     lane: str = lanes.HEAVY
     # What the task writes in Mealie when it isn't a preview.
     writes: frozenset[str] | WritesFn = frozenset({lanes.EVERYTHING})
+    # False for a job that only adds a restore point: it needs approval from
+    # editors, but an owner needn't confirm it and nothing is backed up first.
+    changes_library: bool = True
+
+    def has_option(self, key: str) -> bool:
+        return any(option.key == key for option in self.options)
 
 
 def _py_module(module: str, *args: str) -> list[str]:
@@ -1171,6 +1177,7 @@ class TaskRegistry:
                 ],
                 build=_build_mealie_backup,
                 writes=lanes.scope("backups"),
+                changes_library=False,
             )
         )
 

@@ -89,7 +89,9 @@ def _problem_text(exc: Exception) -> str:
     return str(exc.args[0] if exc.args else exc)
 
 
-def _describe(services: Services, record: dict[str, Any], schedules: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _describe(
+    services: Services, record: dict[str, Any], schedules: dict[str, dict[str, Any]], policies: dict[str, Any]
+) -> dict[str, Any]:
     problem = ""
     try:
         changes = store.writes(services.registry, record)
@@ -97,7 +99,7 @@ def _describe(services: Services, record: dict[str, Any], schedules: dict[str, d
         changes = record.get("mode") == "apply"
         problem = _problem_text(exc)
     schedule = schedules.get(record.get("schedule_id") or "")
-    approved = store.is_approved(services.state, record)
+    approved = store.is_approved(services.state, record, policies)
     return {
         **record,
         "writes": changes,
@@ -116,7 +118,8 @@ def _listing(services: Services) -> dict[str, Any]:
             store.save(services.state, doc)
     schedules = {s["schedule_id"]: s for s in services.scheduler.list_schedules()}
     items = [doc["items"][rid] for rid in doc["order"] if rid in doc["items"]]
-    return {"items": [_describe(services, record, schedules) for record in items]}
+    policies = services.state.list_task_policies()
+    return {"items": [_describe(services, record, schedules, policies) for record in items]}
 
 
 def _get(doc: dict[str, Any], automation_id: str) -> dict[str, Any]:
@@ -182,7 +185,7 @@ def create_automation(
         if record["enabled"] and changes:
             _approve_or_refuse(services, session, record, payload.allow_changes)
         _save(services, doc, record)
-        return _listing(services)
+    return _listing(services)
 
 
 @router.put("/automations/{automation_id}")
@@ -205,7 +208,7 @@ def update_automation(
             # What was approved isn't what will run any more.
             store.set_approved(services.state, record, False)
         _save(services, doc, record)
-        return _listing(services)
+    return _listing(services)
 
 
 @router.post("/automations/{automation_id}/enabled")
@@ -229,7 +232,7 @@ def set_enabled(
         if payload.enabled and _check_steps(services, record):
             _approve_or_refuse(services, session, record, payload.allow_changes)
         _save(services, doc, record)
-        return _listing(services)
+    return _listing(services)
 
 
 @router.delete("/automations/{automation_id}")

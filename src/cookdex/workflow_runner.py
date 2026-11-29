@@ -61,8 +61,11 @@ def plan(spec: dict[str, Any], registry=None) -> list[dict[str, Any]]:
         execution = registry.build_execution(task_id, options)
         # A job with no preview of its own (a backup, a restore) would run for
         # real, so a preview leaves it out.
-        skip = not apply and not any(option.key == "dry_run" for option in task.options)
-        steps.append({"index": index, "task_id": task_id, "title": task.title, "execution": execution, "options": options, "skip": skip})
+        skip = not apply and "dry_run" not in options
+        steps.append({
+            "index": index, "task_id": task_id, "title": task.title, "execution": execution, "options": options,
+            "skip": skip, "changes_library": task.changes_library,
+        })
     if not steps:
         raise ValueError("This automation has no steps.")
     return steps
@@ -96,7 +99,7 @@ def main() -> int:
 
     # A backup step is a backup already; it doesn't need another one first.
     if apply and spec.get("backup_first", True) and any(
-        step["execution"].dangerous_requested and step["task_id"] != "mealie-backup" for step in steps
+        step["execution"].dangerous_requested and step["changes_library"] for step in steps
     ):
         print("[info] Backing up Mealie before the first step.", flush=True)
         code = _run([sys.executable, "-m", "cookdex.mealie_backup", "--kind", "pre-change"], {**base_env, "DRY_RUN": "false"})

@@ -99,7 +99,7 @@ def create_run(
     is_owner = str(session.get("role") or "").strip().lower() == ROLE_OWNER
     # A backup changes nothing in the library, so an owner needn't confirm one;
     # editors need the owner's approval, as for any other change.
-    confirmed = payload.confirmed or task_id == "mealie-backup"
+    confirmed = payload.confirmed or not services.registry.get(task_id).changes_library
     enforce_safety(services, task_id, options, confirmed_by_owner=bool(confirmed and is_owner))
     return services.runner.enqueue(task_id=task_id, options=options, triggered_by=str(session["username"]))
 
@@ -173,14 +173,14 @@ def get_run_log_tail(
 ) -> dict[str, Any]:
     """Return up to 200 KB of log from `offset` onwards.
 
-    `size` (and `next_offset`) is where the next request should start;
-    `total` is the file's current size.
+    `size` is where the next request should start; `total` is the file's
+    current size.
     """
     record = services.state.get_run(run_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Run not found.")
     log_path = record.get("log_path")
-    empty = {"content": "", "size": offset, "next_offset": offset, "total": 0}
+    empty = {"content": "", "size": offset, "total": 0}
     if not log_path:
         return empty
     path = Path(str(log_path))
@@ -194,8 +194,7 @@ def get_run_log_tail(
             fh.seek(start)
             chunk = fh.read(200_000)
         # The classic log view asks next from `size`, so it is the next offset.
-        next_offset = start + len(chunk)
-        return {"content": chunk.decode("utf-8", errors="replace"), "size": next_offset, "next_offset": next_offset, "total": total}
+        return {"content": chunk.decode("utf-8", errors="replace"), "size": start + len(chunk), "total": total}
     except OSError:
         return empty
 

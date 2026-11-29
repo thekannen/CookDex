@@ -28,6 +28,8 @@ _HOUSEKEEPING_INTERVAL_SECONDS = 15 * 60
 _DEFAULT_MISFIRE_GRACE_SECONDS = 60
 _MISSED_INTERVAL_GRACE_SECONDS = 7 * 24 * 60 * 60
 _MISSED_ONCE_GRACE_SECONDS = 30 * 24 * 60 * 60
+# The shortest interval a schedule or automation may repeat at.
+MIN_INTERVAL_SECONDS = 300
 
 
 def _dispatcher_id_for_path(sqlite_path: str) -> str:

@@ -97,7 +97,7 @@ def test_depth_counts_only_urls_not_seen_before(store, monkeypatch):  # noqa: F8
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
-        def load_source_index(self):
+        def load_source_index(self, **_kwargs):
             pass
 
         def import_recipe(self, url):
@@ -150,4 +150,5 @@ def test_a_preview_still_runs_when_mealie_cant_be_read(store, monkeypatch, capsy
     provider = _Provider(TimeoutError("slow"), TimeoutError("still slow"))
     assert _preview_found(store, monkeypatch, provider) == ["https://example.com/recipe"]
     assert "may list recipes that are already in Mealie" in capsys.readouterr().out
+    assert provider.timeouts == [20]  # a preview doesn't wait out the slow retry
     assert provider.imported == []

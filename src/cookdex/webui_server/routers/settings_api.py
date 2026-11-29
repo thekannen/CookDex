@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urljoin, urlsplit
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...api_client import MealieApiClient
-from ...config import normalize_mealie_url, normalize_ollama_url, retired_mealie_env_hint
+from ...config import normalize_mealie_url, normalize_ollama_url, with_retired_mealie_hint
 from ...db_client import build_db_url, legacy_db_fields, parse_db_url
 from ...deleted_recipes import MAX_KEEP_DAYS
 from ...mealie_backup import MAX_BACKUP_TIMEOUT_MINUTES
@@ -315,30 +315,39 @@ def _require_catalog_spec(key_name: str) -> EnvVarSpec:
     return ENV_SPEC_BY_KEY[key_name]
 
 
-# Number settings and the range a save accepts: (whole number, smallest,
-# largest or None). Jobs read stored values leniently (out-of-range values
-# are clamped, unreadable ones fall back to the default), so only new saves
-# are checked and nothing already stored needs migrating.
-_NUMBER_RANGES: dict[str, tuple[bool, float, float | None]] = {
-    "MAX_RUN_DURATION_SECONDS": (True, 1, MAX_RUN_DURATION_SECONDS_CAP),
-    "MEALIE_MAX_PARALLEL_REQUESTS": (True, 1, MAX_PARALLEL_REQUESTS),
-    "DELETED_RECIPES_KEEP_DAYS": (True, 1, MAX_KEEP_DAYS),
-    "MEALIE_BACKUP_TIMEOUT_MINUTES": (True, 1, MAX_BACKUP_TIMEOUT_MINUTES),
-    "OLLAMA_NUM_CTX": (True, 1, None),
-    "OLLAMA_NUM_PREDICT": (True, 1, None),
-    "OLLAMA_BATCH_SIZE": (True, 1, None),
-    "OLLAMA_NUM_THREAD": (True, 1, None),
-    "OLLAMA_REQUEST_TIMEOUT": (True, 1, None),
-    "AI_BATCH_HEARTBEAT_SECONDS": (True, 0, None),
-    "DREDGER_CACHE_EXPIRY_DAYS": (True, 0, None),
-    "DREDGER_CRAWL_DELAY": (False, 0, None),
+class _Range(NamedTuple):
+    smallest: float
+    largest: float | None = None
+    whole: bool = True
+
+
+# Number settings and the range a save accepts. Jobs read stored values
+# leniently (out-of-range values are clamped, unreadable ones fall back to
+# the default), so only new saves are checked and nothing already stored
+# needs migrating.
+_NUMBER_RANGES: dict[str, _Range] = {
+    "MAX_RUN_DURATION_SECONDS": _Range(1, MAX_RUN_DURATION_SECONDS_CAP),
+    "MEALIE_MAX_PARALLEL_REQUESTS": _Range(1, MAX_PARALLEL_REQUESTS),
+    "DELETED_RECIPES_KEEP_DAYS": _Range(1, MAX_KEEP_DAYS),
+    "MEALIE_BACKUP_TIMEOUT_MINUTES": _Range(1, MAX_BACKUP_TIMEOUT_MINUTES),
+    "OLLAMA_NUM_CTX": _Range(1),
+    "OLLAMA_NUM_PREDICT": _Range(1),
+    "OLLAMA_BATCH_SIZE": _Range(1),
+    "OLLAMA_NUM_THREAD": _Range(1),
+    "OLLAMA_REQUEST_TIMEOUT": _Range(1),
+    "AI_BATCH_HEARTBEAT_SECONDS": _Range(0),
+    "DREDGER_CACHE_EXPIRY_DAYS": _Range(0),
+    "DREDGER_CRAWL_DELAY": _Range(0, whole=False),
 }
-# Address settings, with how jobs normalise them before use.
-_URL_KEYS = {
-    "MEALIE_URL": normalize_mealie_url,
-    "OLLAMA_URL": normalize_ollama_url,
-    "OPENAI_BASE_URL": lambda url: url.rstrip("/"),
-}
+# Other address settings: stored as entered, checked for their shape.
+_URL_KEYS = {"OLLAMA_URL", "OPENAI_BASE_URL"}
+
+
+def _check_url(key_name: str, url: str) -> None:
+    try:
+        check_url_shape(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{_label(key_name)}: {exc}") from exc
 
 
 def _label(key_name: str) -> str:
@@ -347,7 +356,7 @@ def _label(key_name: str) -> str:
 
 
 def _number_value(key_name: str, value: str) -> str:
-    whole, smallest, largest = _NUMBER_RANGES[key_name]
+    smallest, largest, whole = _NUMBER_RANGES[key_name]
     kind = "a whole number" if whole else "a number"
     bounds = f"from {smallest:g} to {largest:g}" if largest is not None else f"of {smallest:g} or more"
     message = f"{_label(key_name)} must be {kind} {bounds}."
@@ -374,13 +383,13 @@ def _validate_env_value(key_name: str, value: str) -> str:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return value
+    if key_name == "MEALIE_URL":
+        normalized = normalize_mealie_url(value)
+        _check_url(key_name, normalized)
+        return normalized
     if key_name in _URL_KEYS:
-        normalized = _URL_KEYS[key_name](value)
-        try:
-            check_url_shape(normalized)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=f"{_label(key_name)}: {exc}") from exc
-        return normalized if key_name == "MEALIE_URL" else value
+        _check_url(key_name, value)
+        return value
     if key_name in _NUMBER_RANGES:
         return _number_value(key_name, value)
     if spec is not None and spec.choices:
@@ -638,13 +647,8 @@ def test_mealie_settings(
     if not mealie_url or not mealie_api_key:
         return {
             "ok": False,
-            "detail": " ".join(
-                part
-                for part in (
-                    "Mealie URL and API key are required. To test a different URL, enter its API key too.",
-                    retired_mealie_env_hint(),
-                )
-                if part
+            "detail": with_retired_mealie_hint(
+                "Mealie URL and API key are required. To test a different URL, enter its API key too."
             ),
         }
     ok, detail, capabilities = _test_mealie_connection(mealie_url, mealie_api_key)

@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from ..api_client import RECIPE_ORDER, MealieApiClient
+from ..api_client import MealieApiClient
 from .base import Capability, Collection, Food, ImportOutcome, Label, ProviderError, ProviderInfo, Term, Unit
 
 logger = logging.getLogger(__name__)
@@ -148,7 +148,8 @@ class MealieProvider:
         except requests.RequestException:
             pass
         return ProviderInfo(kind=self.kind, name=self.display_name, version=version,
-                            user=str(user.get("username") or user.get("email") or ""))
+                            user=str(user.get("username") or user.get("email") or ""),
+                            version_note=untested_version_note(version))
 
     def term_kinds(self) -> list[str]:
         return list(TERM_KINDS)
@@ -302,9 +303,7 @@ class MealieProvider:
 
     def recipe_source_urls(self) -> list[str]:
         try:
-            recipes = self.client.get_paginated(
-                "/recipes", per_page=1000, timeout=self.client.timeout_seconds, order_by=RECIPE_ORDER
-            )
+            recipes = self.client.get_paginated("/recipes", per_page=1000, timeout=self.client.timeout_seconds)
         except requests.RequestException as exc:
             raise _problem(exc, "reading recipe sources") from exc
         urls = []

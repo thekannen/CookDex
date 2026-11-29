@@ -325,11 +325,13 @@ class MealieApiClient:
     ) -> list[dict[str, Any]]:
         """Every item of a Mealie collection, page by page.
 
-        *order_by* names a unique field to sort on. Without one Mealie leaves
-        the order to the database, which can move rows between pages while
-        they are read.
+        *order_by* names a unique field to sort on; recipe lists default to
+        the slug. Without one Mealie leaves the order to the database, which
+        can move rows between pages while they are read.
         """
         next_url = self._make_url(path_or_url)
+        if order_by is None and urlsplit(next_url).path.rstrip("/").endswith("/recipes"):
+            order_by = RECIPE_ORDER
 
         if "perPage=" not in next_url and "per_page=" not in next_url:
             join_char = "&" if "?" in next_url else "?"
@@ -369,7 +371,7 @@ class MealieApiClient:
             if progress is not None:
                 progress.advance(collected - progress.done)
 
-        return self.get_paginated("/recipes", per_page=per_page, timeout=60, on_page=on_page, order_by=RECIPE_ORDER)
+        return self.get_paginated("/recipes", per_page=per_page, timeout=60, on_page=on_page)
 
     def get_recipe(self, slug: str) -> dict[str, Any]:
         data = self.request_json("GET", f"/recipes/{slug}", timeout=60)

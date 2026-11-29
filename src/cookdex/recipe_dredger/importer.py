@@ -56,11 +56,12 @@ class ImportManager:
         finally:
             client.timeout_seconds = before
 
-    def load_source_index(self) -> None:
+    def load_source_index(self, *, retry_slowly: bool = True) -> None:
         """Read the source URL of every recipe in the library, once.
 
-        Tried a second time with a longer wait; raises DuplicateCheckUnavailable
-        when that fails too, since importing without it can make duplicates.
+        Tried a second time with a longer wait (unless *retry_slowly* is
+        False, as for a preview); raises DuplicateCheckUnavailable when that
+        fails too, since importing without it can make duplicates.
         """
         if not self.precheck_duplicates:
             return
@@ -70,6 +71,10 @@ class ImportManager:
             try:
                 sources = self.provider.recipe_source_urls()
             except Exception as exc:
+                if not retry_slowly:
+                    raise DuplicateCheckUnavailable(
+                        f"Couldn't read Mealie's recipe list to check for duplicates: {exc}"
+                    ) from exc
                 logger.warning(f"Couldn't read the recipe list to check for duplicates ({exc}); trying once more")
                 try:
                     sources = self._read_sources_slowly()
@@ -101,20 +106,12 @@ class ImportManager:
 
         Returns (success, error_message, is_transient_error).
         """
-        if self.dry_run:
-            # The run read the source list before starting, or turned the
-            # check off when it couldn't; a preview never stops over it.
-            try:
-                if self._is_duplicate_source(url):
-                    return False, "duplicate", False
-            except DuplicateCheckUnavailable:
-                pass
-            logger.debug(f"[DRY RUN] Would import: {url}")
-            return True, None, False
-
         try:
             if self._is_duplicate_source(url):
                 return False, "duplicate", False
+            if self.dry_run:
+                logger.debug(f"[DRY RUN] Would import: {url}")
+                return True, None, False
             outcome = self.provider.import_recipe_url(url)
         except DuplicateCheckUnavailable as exc:
             return False, str(exc), True  # never imported unchecked; tried again later

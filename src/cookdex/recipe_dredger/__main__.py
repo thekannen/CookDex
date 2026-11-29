@@ -292,7 +292,7 @@ def run(args: argparse.Namespace) -> int:
         # A preview imports nothing, but it shouldn't list recipes Mealie
         # already has either: a live run would skip them.
         try:
-            importer.load_source_index()
+            importer.load_source_index(retry_slowly=False)
         except DuplicateCheckUnavailable as exc:
             _log("warn", f"{exc}. This preview may list recipes that are already in Mealie.")
             importer.precheck_duplicates = False

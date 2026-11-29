@@ -60,7 +60,8 @@ def test_the_status_check_carries_the_note(tmp_path: Path, monkeypatch: pytest.M
 
     class _Provider:
         def health(self):
-            return ProviderInfo(kind="mealie", name="Mealie", version="3.40.0", user="cook")
+            return ProviderInfo(kind="mealie", name="Mealie", version="3.40.0", user="cook",
+                                version_note=mealie_provider.untested_version_note("3.40.0"))
 
     monkeypatch.setattr(provider_router, "get_provider", lambda _env: _Provider())
     monkeypatch.setitem(provider_router._status_cache, "value", None)
@@ -70,3 +71,16 @@ def test_the_status_check_carries_the_note(tmp_path: Path, monkeypatch: pytest.M
         status = client.get(f"{BASE}/provider/status").json()
     assert status["ok"] is True
     assert "tested with Mealie 3.21 to 3.31" in status["version_note"]
+
+
+def test_health_reports_the_note() -> None:
+    class _Client:
+        def request_json(self, method, path, **_kw):
+            return {"id": "u", "username": "cook"}
+
+        def get_about(self):
+            return {"version": "v3.40.0"}
+
+    info = mealie_provider.MealieProvider(_Client()).health()
+    assert info.version == "v3.40.0"
+    assert "tested with Mealie 3.21 to 3.31" in info.version_note

@@ -280,7 +280,8 @@ def retired_mealie_env_hint(env=None):
     return f"{names} {verb} set but no longer read. Use {replacements} instead, or enter them in Settings."
 
 
-def _with_retired_hint(message):
+def with_retired_mealie_hint(message):
+    """*message*, followed by the retired-variable hint when there is one."""
     hint = retired_mealie_env_hint()
     return f"{message} {hint}" if hint else message
 
@@ -290,11 +291,11 @@ def resolve_mealie_url():
     try:
         return require_mealie_url(primary if primary.strip() else MEALIE_URL_PLACEHOLDER)
     except RuntimeError as exc:
-        raise RuntimeError(_with_retired_hint(str(exc))) from None
+        raise RuntimeError(with_retired_mealie_hint(str(exc))) from None
 
 
 def resolve_mealie_api_key(required=True):
     key = os.environ.get("MEALIE_API_KEY", "").strip()
     if not key and required:
-        raise RuntimeError(_with_retired_hint("MEALIE_API_KEY is empty. Set MEALIE_API_KEY."))
+        raise RuntimeError(with_retired_mealie_hint("MEALIE_API_KEY is empty. Set MEALIE_API_KEY."))
     return key

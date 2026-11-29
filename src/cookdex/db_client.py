@@ -171,16 +171,66 @@ def wants_db(requested: bool) -> bool:
 # ---------------------------------------------------------------------------
 
 def _known_hosts_path() -> str:
-    """The known_hosts file the SSH detect step saves host keys to."""
-    # Same lookup as webui_server/db_detect.py: ~/.ssh may not exist when
-    # running as the app user (HOME=/nonexistent).
-    kh_dir = os.path.realpath(os.path.expanduser("~/.ssh"))
-    if not os.path.isdir(kh_dir):
-        for alt in ["/tmp/.ssh-app", "/tmp"]:  # nosec B108
-            if os.path.isdir(alt) and os.access(alt, os.W_OK):
-                kh_dir = alt
-                break
-    return os.path.join(kh_dir, "known_hosts")
+    """Where CookDex keeps the SSH host keys it trusts.
+
+    Next to state.db (``/app/cache/webui`` in the image), the folder that
+    survives a container being recreated. The app user has no home folder
+    there, and a file in /tmp was forgotten on every recreate, so the next
+    Detect trusted whatever key the host showed. Outside a container this is
+    the same folder: CookDex never writes to your own ~/.ssh/known_hosts,
+    though it does honour keys you already trust there (see
+    _trusted_host_keys).
+    """
+    from .config import state_db_path
+
+    return str(state_db_path().parent / "known_hosts")
+
+
+def _personal_known_hosts() -> str:
+    """The user's own known_hosts, read only, or "" when there is none."""
+    path = os.path.realpath(os.path.expanduser("~/.ssh/known_hosts"))
+    return path if os.path.isfile(path) else ""
+
+
+def _trusted_host_keys(ssh_host: str) -> dict[str, Any]:
+    """The keys trusted for *ssh_host*, by key type: CookDex's own first, then ~/.ssh's."""
+    import paramiko  # type: ignore[import]  # installed with sshtunnel
+
+    found: dict[str, Any] = {}
+    for path in (_known_hosts_path(), _personal_known_hosts()):
+        if not path or not os.path.isfile(path):
+            continue
+        host_keys = paramiko.HostKeys()
+        host_keys.load(path)
+        for key_type, key in (host_keys.lookup(ssh_host) or {}).items():
+            found.setdefault(key_type, key)
+    return found
+
+
+def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
+    """Trust on first use: True when *key* was already trusted, False when it is saved now.
+
+    Raises ValueError when a different key of the same type was trusted
+    before, which is what a changed host (or someone in between) looks like.
+    """
+    import paramiko  # type: ignore[import]
+
+    stored = _trusted_host_keys(ssh_host).get(key.get_name())
+    if stored is not None:
+        if stored == key:
+            return True
+        raise ValueError(f"Host key for '{ssh_host}' has changed.")
+    path = _known_hosts_path()
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    host_keys = paramiko.HostKeys()
+    if os.path.isfile(path):
+        host_keys.load(path)
+    host_keys.add(ssh_host, key.get_name(), key)
+    # Owner-only from the start; paramiko's save keeps an existing file's mode.
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+    os.chmod(path, 0o600)
+    host_keys.save(path)
+    return False
 
 
 def saved_ssh_host_key(ssh_host: str) -> Any:
@@ -189,13 +239,7 @@ def saved_ssh_host_key(ssh_host: str) -> Any:
     The tunnel only connects to a host whose key was trusted before, the
     first time Detect in Settings reached it.
     """
-    import paramiko  # type: ignore[import]  # installed with sshtunnel
-
-    path = _known_hosts_path()
-    host_keys = paramiko.HostKeys()
-    if os.path.isfile(path):
-        host_keys.load(path)
-    entry = host_keys.lookup(ssh_host)
+    entry = _trusted_host_keys(ssh_host)
     if not entry:
         raise RuntimeError(
             f"CookDex hasn't seen {ssh_host}'s SSH host key yet, so it won't send the database login there. "

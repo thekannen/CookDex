@@ -18,6 +18,8 @@ from urllib.parse import unquote, urlparse
 import yaml
 from dotenv import dotenv_values
 
+from ..db_client import _known_hosts_path, check_or_trust_host_key
+
 
 _MEALIE_ENV_MAP: dict[str, str] = {
     "POSTGRES_USER": "MEALIE_PG_USER",
@@ -248,6 +250,8 @@ def _subprocess_ssh(
         cfg.write(f"  BatchMode yes\n")
         cfg.write(f"  ConnectTimeout {max(3, timeout)}\n")
         cfg.write(f"  StrictHostKeyChecking accept-new\n")
+        # The same persisted file the paramiko path uses (see db_client).
+        cfg.write(f'  UserKnownHostsFile "{_known_hosts_path()}"\n')
         cfg.write(f"  PasswordAuthentication no\n")
         config_path = cfg.name
 
@@ -290,18 +294,8 @@ def _ssh_exec(
     if paramiko is None:
         return _subprocess_ssh(host, user, resolved_key, command, timeout)
 
-    # Find a writable directory for known_hosts — ~/.ssh/ may not exist
-    # when running as the app user (HOME=/nonexistent).
-    _kh_dir = os.path.realpath(os.path.expanduser("~/.ssh"))
-    if not os.path.isdir(_kh_dir):
-        for _alt in ["/tmp/.ssh-app", "/tmp"]:
-            if os.path.isdir(_alt) and os.access(_alt, os.W_OK):
-                _kh_dir = _alt
-                break
-    known_hosts = os.path.join(_kh_dir, "known_hosts")
-
     class _TofuPolicy(paramiko.MissingHostKeyPolicy):
-        """Trust-on-first-use: persist new host keys, reject changes."""
+        """Trust-on-first-use: save new host keys where they persist, reject changes."""
 
         def missing_host_key(
             self,
@@ -309,21 +303,10 @@ def _ssh_exec(
             hostname: str,
             key: paramiko.PKey,
         ) -> None:
-            host_keys = paramiko.HostKeys()
-            if os.path.isfile(known_hosts):
-                host_keys.load(known_hosts)
-            entry = host_keys.lookup(hostname)
-            if entry is not None:
-                stored = entry.get(key.get_name())
-                if stored is not None:
-                    if stored == key:
-                        return
-                    raise _HostKeyChangedError(
-                        f"Host key for '{hostname}' has changed."
-                    )
-            host_keys.add(hostname, key.get_name(), key)
-            os.makedirs(os.path.dirname(known_hosts), exist_ok=True)
-            host_keys.save(known_hosts)
+            try:
+                check_or_trust_host_key(hostname, key)
+            except ValueError as exc:
+                raise _HostKeyChangedError(str(exc)) from exc
 
     client = paramiko.SSHClient()  # type: ignore[union-attr]
     client.set_missing_host_key_policy(_TofuPolicy())  # type: ignore[union-attr]

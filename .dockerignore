@@ -47,6 +47,5 @@ ca_profile.xml
 compose.ghcr.yml
 docker-compose.build.yml
 CHANGELOG.md
-web/design
 web/scripts
 web/tests

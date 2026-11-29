@@ -28,12 +28,8 @@ def test_registry_marks_dry_run_false_as_dangerous():
 
 def test_registry_rejects_unknown_options():
     registry = TaskRegistry()
-    try:
+    with pytest.raises(ValueError, match="Unsupported options"):
         registry.build_execution("tag-categorize", {"unknown": "value"})
-    except ValueError as exc:
-        assert "Unsupported options" in str(exc)
-    else:
-        assert False, "Expected ValueError for unsupported options."
 
 
 @pytest.mark.parametrize("task_id", _WRITERS_WITH_BACKUP)
@@ -80,11 +76,8 @@ def test_clean_recipes_passes_reviewed_plan_to_modules():
 def test_clean_recipes_rejects_malformed_plan():
     registry = TaskRegistry()
     for bad in ({"junk": {"delete": "all"}}, {"everything": {}}, {"names": {"rename": {"a": "b"}}}):
-        try:
+        with pytest.raises(ValueError):
             registry.build_execution("clean-recipes", {"dry_run": False, "plan": bad})
-        except ValueError:
-            continue
-        assert False, f"Expected ValueError for {bad}"
 
 
 def test_url_and_servings_repairs_back_up_before_live_changes():

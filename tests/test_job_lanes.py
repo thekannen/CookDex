@@ -254,15 +254,21 @@ def test_log_rotation_keeps_logs_of_runs_in_use(tmp_path):
 # ── Shared cap on Mealie requests ────────────────────────────────────────
 
 
-def _count_concurrency(slot_sets, threads_each=6, hold_seconds=0.05):
+def _count_concurrency(slot_sets, cap, threads_each=6, hold_seconds=0.05):
+    """The most threads that held a slot at once, when *cap* of them should be able to."""
     lock = threading.Lock()
     now = {"in": 0, "max": 0}
+    reached = threading.Event()
 
     def worker(slots):
         with slots.hold():
             with lock:
                 now["in"] += 1
                 now["max"] = max(now["max"], now["in"])
+                if now["in"] >= cap:
+                    reached.set()
+            # Nobody lets go until the cap is reached; then the hold gives any extra thread time to get in.
+            reached.wait(10)
             time.sleep(hold_seconds)
             with lock:
                 now["in"] -= 1
@@ -271,7 +277,8 @@ def _count_concurrency(slot_sets, threads_each=6, hold_seconds=0.05):
     for t in workers:
         t.start()
     for t in workers:
-        t.join(10)
+        t.join(30)
+    assert not any(t.is_alive() for t in workers)
     return now["max"]
 
 
@@ -279,7 +286,7 @@ def _count_concurrency(slot_sets, threads_each=6, hold_seconds=0.05):
 def test_jobs_share_one_cap(tmp_path):
     # Two "jobs" with their own slot objects, like two processes would have.
     jobs = [mealie_slots.RequestSlots(tmp_path, 4, lanes.HEAVY) for _ in range(2)]
-    assert _count_concurrency(jobs) <= 2  # 4 slots, 2 kept for light jobs
+    assert _count_concurrency(jobs, cap=2) == 2  # 4 slots, 2 kept for light jobs
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
@@ -293,7 +300,7 @@ def test_light_job_gets_a_slot_while_a_long_job_uses_its_share(tmp_path):
         pass
     assert time.monotonic() - started < 0.5
     # And a light job alone never sends more than two requests at once.
-    assert _count_concurrency([light]) <= 2
+    assert _count_concurrency([light], cap=2) == 2
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
@@ -378,9 +385,11 @@ def _hold_all(tmp_path, limit):
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")
 def test_web_ui_tries_the_kept_slots_first(tmp_path):
-    ui = mealie_slots.RequestSlots(tmp_path, 8, mealie_slots.UI, max_wait=1.0)
+    # A long max_wait, so no thread goes ahead without a slot and inflates the count.
+    ui = mealie_slots.RequestSlots(tmp_path, 8, mealie_slots.UI, max_wait=30.0)
     assert ui.candidates[:2] == [7, 6]
-    assert _count_concurrency([ui], threads_each=8, hold_seconds=0.1) <= mealie_slots.UI_PER_PROCESS
+    cap = mealie_slots.UI_PER_PROCESS
+    assert _count_concurrency([ui], cap=cap, threads_each=8, hold_seconds=0.1) == cap
 
 
 @pytest.mark.skipif(mealie_slots.fcntl is None, reason="needs POSIX file locks")

@@ -707,7 +707,10 @@ def _client_answering(delete_error, exists_status):
     follow-up GET answers *exists_status* (or fails when it's None)."""
     from cookdex.api_client import MealieApiClient
 
+    calls = []
+
     def request_raw(method, path, **kwargs):
+        calls.append((method, path))
         if method == "DELETE":
             raise delete_error
         if exists_status is None:
@@ -718,13 +721,16 @@ def _client_answering(delete_error, exists_status):
 
     client = MealieApiClient.__new__(MealieApiClient)
     client._request_raw = request_raw
+    client.calls = calls
     return client
 
 
 def test_a_delete_that_errors_but_went_through_counts_as_deleted():
     # A busy Mealie can time out on a delete it still finishes.
     client = _client_answering(requests.HTTPError("read timed out"), 404)
-    client.delete_recipe("about-us")  # no error: it's gone
+    assert client.delete_recipe("about-us") is None  # no error: it's gone
+    # It only knows that because it looked afterwards.
+    assert client.calls == [("DELETE", "/recipes/about-us"), ("GET", "/recipes/about-us")]
 
 
 def test_a_delete_that_errors_with_the_recipe_still_there_raises():

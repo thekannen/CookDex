@@ -601,6 +601,22 @@ def test_dredger_dry_run_does_not_persist_rejects(store, monkeypatch):
     assert not store.is_known("https://example.com/recipe")
 
 
+def test_dredger_bad_number_settings_fall_back_to_defaults_with_a_warning(store, monkeypatch, capsys):
+    store.add_site("https://example.com")
+    _patch_dredger_runtime(monkeypatch, store, _RecipeVerifier)
+    monkeypatch.setenv("DREDGER_CRAWL_DELAY", "slow")
+    monkeypatch.setenv("DREDGER_CACHE_EXPIRY_DAYS", "1.5")
+    delays: list[float] = []
+    monkeypatch.setattr(dredger_main, "RateLimiter", lambda default_delay: delays.append(default_delay) or _NoopRateLimiter())
+
+    assert dredger_main.run(_dredger_args(dry_run=True)) == 0
+
+    out = capsys.readouterr().out
+    assert delays == [2.0]
+    assert "[warn] DREDGER_CRAWL_DELAY='slow' isn't a valid number; using 2.0." in out
+    assert "[warn] DREDGER_CACHE_EXPIRY_DAYS='1.5' isn't a valid number; using 7." in out
+
+
 # ---------------------------------------------------------------------------
 # Task registration
 # ---------------------------------------------------------------------------

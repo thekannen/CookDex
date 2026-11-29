@@ -45,7 +45,7 @@ import requests
 from slugify import slugify
 
 from .api_client import MealieApiClient, mealie_unreachable
-from .config import state_db_path
+from .config import env_int, state_db_path
 from .mealie_placeholders import is_placeholder_ingredients, is_placeholder_steps
 
 DIR_NAME = "deleted-recipes"
@@ -87,11 +87,7 @@ def store_dir() -> Path:
 
 
 def keep_days(env: Mapping[str, str] | None = None) -> int:
-    raw = str((os.environ if env is None else env).get(KEEP_DAYS_ENV, "") or "").strip()
-    try:
-        value = int(raw)
-    except ValueError:
-        return DEFAULT_KEEP_DAYS
+    value = env_int(KEEP_DAYS_ENV, DEFAULT_KEEP_DAYS, strict=False, env=env)
     return min(max(value, 1), MAX_KEEP_DAYS)
 
 

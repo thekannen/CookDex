@@ -55,6 +55,51 @@ def to_bool(value):
     raise ValueError(f"Invalid boolean value: {value}")
 
 
+def env_bool(name, default, *, on_unknown):
+    """An on/off environment variable.
+
+    Unset or blank gives *default*. A value that is neither an on word
+    (1, true, yes, on) nor an off word (0, false, no, off) gives *on_unknown*.
+    """
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return on_unknown
+
+
+def _env_number(name, default, cast, *, strict, env, warn):
+    raw = str((os.environ if env is None else env).get(name, "") or "").strip()
+    if not raw:
+        return default
+    try:
+        return cast(raw)
+    except ValueError:
+        if strict:
+            raise
+        if warn is not None:
+            warn(f"{name}={raw!r} isn't a valid number; using {default}.")
+        return default
+
+
+def env_int(name, default, *, strict, env=None, warn=None):
+    """A whole-number environment variable; unset or blank gives *default*.
+
+    A value that isn't a whole number raises ValueError when *strict*, and
+    otherwise gives *default*, telling *warn* about it if given. Ranges are the
+    caller's business.
+    """
+    return _env_number(name, default, int, strict=strict, env=env, warn=warn)
+
+
+def env_float(name, default, *, strict, env=None, warn=None):
+    """Like :func:`env_int`, for a number that may have decimals."""
+    return _env_number(name, default, float, strict=strict, env=env, warn=warn)
+
+
 def normalize_mealie_url(value):
     """Return the Mealie API base URL for a user-entered address.
 

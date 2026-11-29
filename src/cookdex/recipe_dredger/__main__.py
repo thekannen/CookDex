@@ -10,6 +10,7 @@ import concurrent.futures
 import logging
 import os
 import random
+from functools import partial
 from typing import Optional, Tuple
 from urllib.parse import urlparse
 
@@ -20,6 +21,7 @@ from .sites import DEFAULT_SITES
 from .storage import DredgerStore
 from .url_utils import canonicalize_url
 from .verifier import TAG_FILTER_PREFIX, RecipeVerifier
+from ..config import env_float, env_int
 from ..reporting import emit_items, emit_summary
 
 logger = logging.getLogger("dredger")
@@ -222,8 +224,9 @@ def run(args: argparse.Namespace) -> int:
         return 1
 
     target_language = os.environ.get("DREDGER_TARGET_LANGUAGE", "en").strip().lower()
-    crawl_delay = float(os.environ.get("DREDGER_CRAWL_DELAY", "2.0"))
-    cache_expiry_days = int(os.environ.get("DREDGER_CACHE_EXPIRY_DAYS", "7"))
+    warn = partial(_log, "warn")
+    crawl_delay = env_float("DREDGER_CRAWL_DELAY", 2.0, strict=False, warn=warn)
+    cache_expiry_days = env_int("DREDGER_CACHE_EXPIRY_DAYS", 7, strict=False, warn=warn)
 
     dry_run = args.dry_run
     # 0 means no per-site limit, like max_total.

@@ -5,6 +5,9 @@ import pytest
 
 import cookdex.config as config_module
 from cookdex.config import (
+    env_bool,
+    env_float,
+    env_int,
     env_or_config,
     normalize_ollama_url,
     require_mealie_url,
@@ -47,6 +50,28 @@ def test_env_or_config_empty_env_falls_back(monkeypatch):
 def test_env_or_config_bool_from_env(monkeypatch):
     monkeypatch.setenv("UNIT_TEST_BOOL", "true")
     assert env_or_config("UNIT_TEST_BOOL", False, to_bool) is True
+
+
+@pytest.mark.parametrize(
+    "raw,expected", [(None, "unset"), ("  ", "unset"), ("ON", True), (" 0 ", False), ("y", "unknown")]
+)
+def test_env_bool_says_what_unset_and_unknown_mean(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("UNIT_TEST_FLAG", raising=False)
+    else:
+        monkeypatch.setenv("UNIT_TEST_FLAG", raw)
+    assert env_bool("UNIT_TEST_FLAG", "unset", on_unknown="unknown") == expected
+
+
+def test_env_numbers_raise_only_when_strict():
+    warnings: list[str] = []
+    env = {"N": "2.5", "BLANK": " "}
+    assert env_float("N", 1.0, strict=True, env=env) == 2.5
+    assert env_int("BLANK", 7, strict=True, env=env) == 7
+    assert env_int("N", 7, strict=False, env=env, warn=warnings.append) == 7
+    assert warnings == ["N='2.5' isn't a valid number; using 7."]
+    with pytest.raises(ValueError):
+        env_int("N", 7, strict=True, env=env)
 
 
 def test_require_mealie_url_normalizes_trailing_slash():

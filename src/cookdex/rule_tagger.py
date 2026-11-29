@@ -55,7 +55,7 @@ import requests as _requests
 
 from .api_client import MealieApiClient
 from .config import resolve_mealie_api_key, resolve_mealie_url
-from .db_client import MealieDBClient, is_db_enabled, wants_db
+from .db_client import MealieDBClient, db_fallback_warning, is_db_enabled, wants_db
 from .tag_rules_generation import build_default_tag_rules
 from .providers import MealieProvider, ProviderError, RecipeProvider
 from .recipe_text_cache import load_recipe_texts, remember_recipe_texts, stamp
@@ -466,7 +466,7 @@ class RecipeRuleTagger:
         try:
             db = MealieDBClient()
         except Exception as exc:  # noqa: BLE001 - fall back rather than fail the run
-            print(f"[warn] Couldn't reach the database ({type(exc).__name__}); running through Mealie's API instead.", flush=True)
+            print(db_fallback_warning(exc), flush=True)
             return self._run_api(rules)
 
         stats: dict[str, Any] = {

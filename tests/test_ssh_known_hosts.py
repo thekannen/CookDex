@@ -40,7 +40,7 @@ def test_first_connect_records_the_key_owner_only(data_folder: Path) -> None:
     path = data_folder / "known_hosts"
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert db_client.check_or_trust_host_key("mealie.lan", key) is True
-    assert db_client.saved_ssh_host_key("mealie.lan") == key
+    assert db_client._stored_host_keys("mealie.lan")[key.get_name()] == key
 
 
 def test_a_changed_key_is_refused_after_a_restart(data_folder: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -82,9 +82,9 @@ def test_a_changed_key_is_refused_after_a_restart(data_folder: Path, monkeypatch
 
     # A restart: nothing is held in memory, only the file in the data folder is left.
     presented["key"] = other
-    with pytest.raises(db_detect._HostKeyChangedError):
+    with pytest.raises(db_client.HostKeyChangedError):
         db_detect._ssh_exec("mealie.lan", "cookdex", "cookdex_mealie", "true")
-    assert db_client.saved_ssh_host_key("mealie.lan") == first
+    assert db_client._stored_host_keys("mealie.lan")[first.get_name()] == first
 
 
 def test_keys_you_already_trust_in_ssh_are_honoured_but_not_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -107,18 +107,68 @@ def _wrapper(ssh_key: str) -> db_client.DBWrapper:
     return wrapper
 
 
-def test_tunnel_refuses_a_host_with_no_saved_key(known_hosts, fake_tunnel) -> None:
+def _serve_key(monkeypatch, key):
+    """Stand in for paramiko.Transport: the host shows *key*, nothing is dialled."""
+    import paramiko
+
+    class Transport:
+        def __init__(self, address):
+            self.address = address
+
+        def start_client(self, timeout=None):
+            return None
+
+        def get_remote_server_key(self):
+            return key
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(paramiko, "Transport", Transport)
+
+
+def test_an_upgraded_install_trusts_the_host_on_first_connect(known_hosts, fake_tunnel, monkeypatch, capsys) -> None:
+    """Settings saved by 2026.11.4, no known_hosts yet: the tunnel records the key and carries on."""
+    import paramiko
+
     built, key = fake_tunnel
-    with pytest.raises(RuntimeError, match="Detect"):
+    shown = paramiko.RSAKey.generate(1024)
+    _serve_key(monkeypatch, shown)
+
+    assert _wrapper(key)._resolve_pg_endpoint() == ("127.0.0.1", 15432)
+    assert built[0]["ssh_host_key"].asbytes() == shown.asbytes()
+    assert (paramiko.HostKeys(str(known_hosts)).lookup("mealie.lan") or {}).get(shown.get_name()) == shown
+    out = capsys.readouterr().out
+    assert "[warn] Trusted mealie.lan's SSH host key on first connect: ssh-rsa SHA256:" in out
+
+    # The next connect, with the same key, says nothing about trust.
+    assert _wrapper(key)._resolve_pg_endpoint() == ("127.0.0.1", 15432)
+    assert "Trusted" not in capsys.readouterr().out
+
+
+def test_the_tunnel_refuses_a_changed_key_with_a_plain_reason(known_hosts, fake_tunnel, monkeypatch) -> None:
+    import paramiko
+
+    built, key = fake_tunnel
+    saved, other = paramiko.RSAKey.generate(1024), paramiko.RSAKey.generate(1024)
+    _serve_key(monkeypatch, saved)
+    _wrapper(key)._resolve_pg_endpoint()
+    built.clear()
+
+    _serve_key(monkeypatch, other)
+    with pytest.raises(db_client.HostKeyChangedError) as caught:
         _wrapper(key)._resolve_pg_endpoint()
     assert built == []
+    reason = db_client.describe_connection_error(caught.value, ssh="cookdex@mealie.lan")
+    assert reason.startswith("The SSH host's key changed since CookDex first trusted it (cookdex@mealie.lan).")
 
 
-def test_tunnel_checks_the_saved_host_key(known_hosts, fake_tunnel) -> None:
+def test_tunnel_checks_the_saved_host_key(known_hosts, fake_tunnel, monkeypatch, capsys) -> None:
     import paramiko
 
     built, key = fake_tunnel
     saved = paramiko.RSAKey.generate(1024)
+    _serve_key(monkeypatch, saved)
     host_keys = paramiko.HostKeys()
     host_keys.add("mealie.lan", saved.get_name(), saved)
     host_keys.save(str(known_hosts))
@@ -126,3 +176,4 @@ def test_tunnel_checks_the_saved_host_key(known_hosts, fake_tunnel) -> None:
     assert _wrapper(key)._resolve_pg_endpoint() == ("127.0.0.1", 15432)
     assert built[0]["host"] == "mealie.lan"
     assert built[0]["ssh_host_key"].asbytes() == saved.asbytes()
+    assert "Trusted" not in capsys.readouterr().out

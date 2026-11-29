@@ -10,14 +10,21 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ...api_client import MealieApiClient
 from ...config import normalize_mealie_url, normalize_ollama_url, with_retired_mealie_hint
-from ...db_client import build_db_url, describe_connection_error, legacy_db_fields, parse_db_url
+from ...db_client import (
+    HostKeyChangedError,
+    build_db_url,
+    connection_failure_reason,
+    describe_connection_error,
+    last_db_problem,
+    legacy_db_fields,
+    parse_db_url,
+)
 from ...deleted_recipes import MAX_KEEP_DAYS
 from ...mealie_backup import MAX_BACKUP_TIMEOUT_MINUTES
 from ...mealie_slots import MAX_LIMIT as MAX_PARALLEL_REQUESTS
 from ...providers.mealie import untested_version_note
 from ...url_security import check_url_shape, request_with_url_validation, validate_service_url
 from ..db_detect import (
-    _HostKeyChangedError,
     _detect_db_credentials,
     _parse_mealie_env,  # noqa: F401  -- re-exported for tests
 )
@@ -297,6 +304,8 @@ def get_settings(
         "env": env_payload(services.state, services.cipher),
         # What the one-time move out of the container environment copied.
         "moved_from_environment": services.state.get_document(MIGRATION_DOC),
+        # Why a job last couldn't use the database, if it couldn't.
+        "db_problem": last_db_problem(),
     }
 
 
@@ -421,6 +430,9 @@ _SSH_HOST_KEY = "MEALIE_DB_SSH_HOST"
 _SSH_ENDPOINT_KEYS = (_SSH_HOST_KEY, "MEALIE_DB_SSH_USER")
 
 
+_WEAK_KEY_DETAIL = "MO_WEBUI_MASTER_KEY is set to a weak default. Set a strong key and restart."
+
+
 @router.put("/settings")
 def put_settings(
     payload: SettingsUpdateRequest,
@@ -428,11 +440,7 @@ def put_settings(
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
     if services.settings.weak_master_key and _payload_has_secret_values(payload):
-        raise HTTPException(
-            status_code=400,
-            detail="Cannot store secrets: MO_WEBUI_MASTER_KEY is set to a weak default. "
-            "Set a strong key and restart.",
-        )
+        raise HTTPException(status_code=400, detail=f"Cannot store secrets: {_WEAK_KEY_DETAIL}")
 
     addresses_before = _key_addresses(services)
     supplied_keys = {
@@ -544,8 +552,8 @@ _OPENAI_NOT_CHAT = ("embedding", "moderation", "whisper", "tts", "transcribe", "
 
 
 def _openai_chat_models(available: set[str]) -> list[str]:
-    chat = sorted(m for m in available if m and not any(word in m.lower() for word in _OPENAI_NOT_CHAT))
-    return sorted(chat, key=lambda m: m != OPENAI_DEFAULT_MODEL)
+    chat = (m for m in available if m and not any(word in m.lower() for word in _OPENAI_NOT_CHAT))
+    return sorted(chat, key=lambda m: (m != OPENAI_DEFAULT_MODEL, m))
 
 def _list_openai_models(api_key: str, base_url: str = "") -> list[str]:
     if not api_key:
@@ -714,11 +722,10 @@ def _test_db_connection(runtime_env: dict[str, str]) -> tuple[bool, str]:
     if config is None:
         return False, "Add a connection string first."
     try:
-        with MealieDBClient(config) as db:
+        with MealieDBClient(config, record=False) as db:
             row = db._db.execute("SELECT COUNT(*) FROM recipes").fetchone()
     except Exception as exc:
-        ssh = f"{config.ssh_user or 'root'}@{config.ssh_host}" if config.ssh_host else ""
-        return False, describe_connection_error(exc, ssh=ssh, database=config.describe())
+        return False, connection_failure_reason(exc, config)
     count = int(row[0]) if row else 0
     return True, f"Connected to {config.describe()}. It holds {count:,} recipes."
 
@@ -771,12 +778,8 @@ def detect_db_settings(
         return {"ok": False, "detail": "SSH host is required. Configure it in the fields above.", "detected": {}}
 
     if services.settings.weak_master_key:
-        return {
-            "ok": False,
-            "detail": "Detect saves the database password it finds, and CookDex can't store secrets while "
-            "MO_WEBUI_MASTER_KEY is a weak default. Set a strong key and restart.",
-            "detected": {},
-        }
+        return {"ok": False, "detail": f"Detect saves the database password it finds, so it can't run: {_WEAK_KEY_DETAIL}",
+                "detected": {}}
 
     try:
         ok, detail, detected = _detect_db_credentials(ssh_host, ssh_user, ssh_key)
@@ -785,12 +788,17 @@ def detect_db_settings(
             return {"ok": ok, "detail": detail, "detected": {}}
         # The connection string holds the database password, so it is saved
         # here, encrypted like any secret, and never sent to the browser.
-        # The SSH host, user and key it came through are saved with it: a
-        # saved URL belongs to the SSH host it was found through.
-        services.state.set_settings(
-            {_SSH_HOST_KEY: ssh_host, "MEALIE_DB_SSH_USER": ssh_user, "MEALIE_DB_SSH_KEY": ssh_key}
+        # The SSH host, user and key it came through are saved with it, by
+        # the same save Settings uses: a saved URL belongs to the SSH host
+        # it was found through.
+        saved = put_settings(
+            SettingsUpdateRequest(
+                settings={_SSH_HOST_KEY: ssh_host, "MEALIE_DB_SSH_USER": ssh_user, "MEALIE_DB_SSH_KEY": ssh_key},
+                secrets={_DB_URL_KEY: build_db_url(fields)},
+            ),
+            _session,
+            services,
         )
-        services.state.set_secret(_DB_URL_KEY, services.cipher.encrypt(build_db_url(fields)))
         found = {
             "host": str(fields.get("host") or ""),
             "port": int(fields.get("port") or 5432),
@@ -805,8 +813,9 @@ def detect_db_settings(
             "detail": f"{detail} Saved {where}, {password}. Use Test DB to check it.",
             "detected": found,
             "saved": True,
+            "settings": saved,
         }
-    except _HostKeyChangedError as exc:
+    except HostKeyChangedError as exc:
         return {"ok": False, "detail": describe_connection_error(exc, ssh=f"{ssh_user}@{ssh_host}"), "detected": {}}
     except Exception:
         return {"ok": False, "detail": "Detection failed unexpectedly.", "detected": {}}

@@ -231,8 +231,6 @@ def _validated_ssh_key_path(raw_path: str) -> str:
     raise FileNotFoundError("SSH key not found.")
 
 
-# Raised when a host presents a key that differs from the stored one.
-_HostKeyChangedError = HostKeyChangedError
 
 
 @contextmanager
@@ -283,8 +281,8 @@ def _subprocess_ssh(
             cfg.write("  BatchMode yes\n")
             cfg.write(f"  ConnectTimeout {max(3, timeout)}\n")
             cfg.write("  StrictHostKeyChecking accept-new\n")
-            # The same persisted file the paramiko path uses (see db_client).
-            cfg.write(f'  UserKnownHostsFile "{_known_hosts_path()}"\n')
+            # CookDex's persisted file first (new keys go there), then your own.
+            cfg.write(f'  UserKnownHostsFile "{_known_hosts_path()}" "~/.ssh/known_hosts"\n')
             cfg.write("  PasswordAuthentication no\n")
             config_path = cfg.name
 
@@ -357,7 +355,7 @@ def _ssh_exec(
                 stderr.read().decode("utf-8", errors="replace"),
                 exit_code,
             )
-        except _HostKeyChangedError:
+        except HostKeyChangedError:
             # A changed host key is a security signal, not a transport
             # problem — retrying over the ssh binary would only hide it.
             raise

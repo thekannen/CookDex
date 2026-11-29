@@ -94,6 +94,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
   const [envDraft, setEnvDraft] = useState({});
   const [envClear, setEnvClear] = useState({});
   const [moved, setMoved] = useState(null);
+  const [dbProblem, setDbProblem] = useState(null);
   const [movedNoteSeen, setMovedNoteSeen] = useState(() => readFlag(MOVED_NOTE_KEY));
   const [connectionChecks, setConnectionChecks] = useState({});
   const [availableModels, setAvailableModels] = useState({ openai: [], ollama: [], anthropic: [] });
@@ -150,6 +151,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     // Loaded, saved or discarded: the picker goes back to what the address says.
     setAiServiceChoice(null);
     setMoved(settingsPayload?.moved_from_environment || null);
+    setDbProblem(settingsPayload?.db_problem || null);
   }
 
   async function loadSettings() {
@@ -246,8 +248,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       const found = Boolean(result.ok && result.saved);
       if (found) {
         // Take the saved database fields as they are now; other unsaved edits stay.
-        const saved = await api("/settings");
-        const env = saved?.env || {};
+        const env = result.settings?.env || {};
         setEnvSpecs(env);
         setEnvDraft((prev) => {
           const next = { ...prev, MEALIE_DB_URL: "" };
@@ -361,8 +362,17 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       return true;
     });
     if (tests.length === 0) return null;
+    // A job that couldn't use the database carried on through the API; say why here.
+    const lastDbProblem = sectionId === "database" && dbProblem && !connectionChecks.db?.ok ? dbProblem : null;
     return (
       <div className="settings-group-tests">
+        {lastDbProblem ? (
+          <p className="tiny danger-text" role="status">
+            <Icon name="alert-triangle" /> A job couldn't use the database
+            {lastDbProblem.at ? ` (${new Date(lastDbProblem.at).toLocaleString()})` : ""} and used Mealie's API instead:{" "}
+            {lastDbProblem.reason}
+          </p>
+        ) : null}
         {tests.map((test) => {
           const state = connectionChecks[test.id] || {};
           const detect = test.id === "dbDetect";

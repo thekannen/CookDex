@@ -75,4 +75,4 @@ def test_the_entrypoint_leaves_no_copy_on_disk() -> None:
     assert "rm -rf /tmp/.ssh-app" in script
     assert 'SSH_DIR="/tmp/.ssh-app"' not in script
     assert 'SSH_DIR="/dev/shm/cookdex-ssh"' in script
-    assert "gosu app test -r" in script  # no copy when the app user can read the mount
+    assert '[ -r "$k" ]' in script and "gosu app sh -c" in script  # no copy when the app user can read the mount

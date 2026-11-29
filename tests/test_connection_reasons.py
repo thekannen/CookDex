@@ -25,7 +25,6 @@ def _named(name: str, base: type[BaseException] = Exception) -> type[BaseExcepti
     [
         (HostKeyChangedError("Host key for 'mealie.lan' has changed."), "key changed since CookDex first trusted it"),
         (_named("BadHostKeyException")("Host key for server mealie.lan does not match"), "key changed"),
-        (RuntimeError("CookDex hasn't seen mealie.lan's SSH host key yet, so ... use Detect once"), "use Detect once"),
         (PermissionError(13, "Permission denied"), "can't read the SSH key file"),
         (_named("PasswordRequiredException")("Private key file is encrypted"), "can't be used"),
         (_named("AuthenticationException")("Authentication failed."), "refused the login"),
@@ -53,7 +52,7 @@ def test_database_refusals_are_explained_without_the_url() -> None:
 
 def test_test_db_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
     class Refusing:
-        def __init__(self, _config):
+        def __init__(self, _config, **_kwargs):
             pass
 
         def __enter__(self):

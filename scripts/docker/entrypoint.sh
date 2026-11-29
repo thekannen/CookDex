@@ -30,12 +30,8 @@ if [ "$(id -u)" = "0" ]; then
   # written to disk. Python's SSH_KEY_DIRS (db_client.py) lists both.
   if [ -d /app/.ssh ]; then
     SSH_DIR="/app/.ssh"
-    UNREADABLE=""
-    for key in /app/.ssh/*; do
-      [ -f "$key" ] || continue
-      gosu app test -r "$key" || UNREADABLE="yes"
-    done
-    if [ -n "$UNREADABLE" ]; then
+    # shellcheck disable=SC2016  # expanded by the app user's shell, not this one
+    if ! gosu app sh -c 'for k in /app/.ssh/*; do [ ! -f "$k" ] || [ -r "$k" ] || exit 1; done'; then
       SSH_DIR="/dev/shm/cookdex-ssh"
       rm -rf "$SSH_DIR"
       if (umask 077 && mkdir -p "$SSH_DIR" && cp -a /app/.ssh/. "$SSH_DIR/") 2>/dev/null; then

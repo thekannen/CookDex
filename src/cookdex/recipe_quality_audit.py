@@ -32,7 +32,7 @@ from urllib.parse import quote
 from .api_client import MealieApiClient
 from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_repo_path
-from .db_client import resolve_db_client, wants_db
+from .db_client import is_db_enabled, resolve_db_client, wants_db
 from .reporting import emit_summary
 from .recipe_times import has_time
 
@@ -211,7 +211,8 @@ class RecipeQualityAuditor:
         if self.use_db:
             db_client = resolve_db_client()
             if db_client is None:
-                print("[warn] Couldn't reach the database; reading through Mealie's API instead.", flush=True)
+                if not is_db_enabled():  # a failed connect already said why
+                    print("[warn] The database isn't set up; reading through Mealie's API instead.", flush=True)
                 self.use_db = False
 
         if self.use_db and db_client is not None:

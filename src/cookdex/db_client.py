@@ -30,11 +30,14 @@ from __future__ import annotations
 
 import os
 import re
+import logging
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 from urllib.parse import quote, unquote, urlsplit
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +188,7 @@ def _known_hosts_path() -> str:
     Detect trusted whatever key the host showed. Outside a container this is
     the same folder: CookDex never writes to your own ~/.ssh/known_hosts,
     though it does honour keys you already trust there (see
-    _trusted_host_keys).
+    check_or_trust_host_key).
     """
     from .config import state_db_path
 
@@ -198,49 +201,92 @@ def _personal_known_hosts() -> str:
     return path if os.path.isfile(path) else ""
 
 
-def _trusted_host_keys(ssh_host: str) -> dict[str, Any]:
-    """The keys trusted for *ssh_host*, by key type: CookDex's own first, then ~/.ssh's."""
+def _load_host_keys(path: str) -> Any:
     import paramiko  # type: ignore[import]  # installed with sshtunnel
 
-    found: dict[str, Any] = {}
-    for path in (_known_hosts_path(), _personal_known_hosts()):
-        if not path or not os.path.isfile(path):
-            continue
-        host_keys = paramiko.HostKeys()
+    host_keys = paramiko.HostKeys()
+    if path and os.path.isfile(path):
         host_keys.load(path)
-        for key_type, key in (host_keys.lookup(ssh_host) or {}).items():
-            found.setdefault(key_type, key)
+    return host_keys
+
+
+class HostKeyChangedError(Exception):
+    """A host showed a different SSH key than the one CookDex trusted for it."""
+
+
+def host_key_fingerprint(key: Any) -> str:
+    """The key's SHA256 fingerprint, written as ssh-keygen -l shows it."""
+    import base64
+    import hashlib
+
+    digest = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode("ascii").rstrip("=")
+    return f"{key.get_name()} SHA256:{digest}"
+
+
+def _stored_host_keys(ssh_host: str, own: Any = None) -> dict[str, Any]:
+    """Keys trusted for *ssh_host* by type: CookDex's own, then ~/.ssh's (read only)."""
+    own = _load_host_keys(_known_hosts_path()) if own is None else own
+    found = dict(_load_host_keys(_personal_known_hosts()).lookup(ssh_host) or {})
+    found.update(own.lookup(ssh_host) or {})
     return found
 
 
 def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
     """Trust on first use: True when *key* was already trusted, False when it is saved now.
 
-    Raises HostKeyChangedError when a different key of the same type was trusted
-    before, which is what a changed host (or someone in between) looks like.
+    Keys are looked up in CookDex's own known_hosts, then in ~/.ssh's (read
+    only). Raises HostKeyChangedError when a different key of the same type
+    was trusted before, which is what a changed host, or someone in between,
+    looks like.
     """
-    import paramiko  # type: ignore[import]
-
-    stored = _trusted_host_keys(ssh_host).get(key.get_name())
+    path = _known_hosts_path()
+    own = _load_host_keys(path)
+    stored = _stored_host_keys(ssh_host, own).get(key.get_name())
     if stored is not None:
         if stored == key:
             return True
         raise HostKeyChangedError(f"Host key for '{ssh_host}' has changed.")
-    path = _known_hosts_path()
+    own.add(ssh_host, key.get_name(), key)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    host_keys = paramiko.HostKeys()
-    if os.path.isfile(path):
-        host_keys.load(path)
-    host_keys.add(ssh_host, key.get_name(), key)
-    # Owner-only from the start; paramiko's save keeps an existing file's mode.
-    os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
-    os.chmod(path, 0o600)
-    host_keys.save(path)
+    # Written beside it, made owner-only, then swapped in: a crash can't
+    # leave half a trust store, and the file is never readable by others.
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        own.save(tmp)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     return False
 
 
-class HostKeyChangedError(Exception):
-    """A host showed a different SSH key than the one CookDex trusted for it."""
+def tunnel_host_key(ssh_host: str, *, port: int = 22, timeout: float = 10.0) -> Any:
+    """The host key the database tunnel must see, trusting it on first use.
+
+    Detect has always trusted a host the first time it reached it. The
+    tunnel does the same, so an install set up before CookDex checked host
+    keys keeps working: the first connect records the key (and says so,
+    with its fingerprint) and later ones must match it. The key is read
+    in a short handshake first, so a changed key is refused with that
+    reason; the tunnel on its own would only say it couldn't connect.
+    """
+    import paramiko  # type: ignore[import]
+
+    transport = paramiko.Transport((ssh_host, port))
+    try:
+        transport.start_client(timeout=timeout)
+        key = transport.get_remote_server_key()
+    finally:
+        transport.close()
+    if not check_or_trust_host_key(ssh_host, key):
+        message = (
+            f"Trusted {ssh_host}'s SSH host key on first connect: {host_key_fingerprint(key)}. "
+            "CookDex will refuse a different key from now on."
+        )
+        logger.warning(message)
+        print(f"[warn] {message} If that isn't the fingerprint ssh-keygen -l shows on the host, stop and check.", flush=True)
+    return key
 
 
 def describe_connection_error(exc: BaseException, *, ssh: str = "", database: str = "") -> str:
@@ -260,14 +306,12 @@ def describe_connection_error(exc: BaseException, *, ssh: str = "", database: st
     text = " ".join(str(e) for e in chain).lower()
     via = f" ({ssh})" if ssh else ""
 
-    if isinstance(exc, RuntimeError) and "hasn't seen" in str(exc):
-        return str(exc)  # the tunnel's own "run Detect first", already plain
-    if names & {"HostKeyChangedError", "BadHostKeyException"} or ("host key" in text and "changed" in text):
+    if names & {"HostKeyChangedError", "BadHostKeyException"}:
         return (
             f"The SSH host's key changed since CookDex first trusted it{via}. If the host was rebuilt, "
             f"remove its line from {_known_hosts_path()} and run Detect again; otherwise don't connect."
         )
-    if "PermissionError" in names or ("permission denied" in text and "publickey" not in text):
+    if "PermissionError" in names:
         return f"CookDex can't read the SSH key file{via}. Check it is mounted and readable by the app user."
     if names & {"PasswordRequiredException"} or "private key" in text or "not a valid" in text:
         return f"The SSH key file can't be used{via}: it isn't a private key CookDex can read, or it has a passphrase."
@@ -288,21 +332,6 @@ def describe_connection_error(exc: BaseException, *, ssh: str = "", database: st
     if database:
         return f"Couldn't connect to {database} ({type(exc).__name__})."
     return f"The SSH connection failed{via} ({type(exc).__name__})."
-
-
-def saved_ssh_host_key(ssh_host: str) -> Any:
-    """The host key saved for *ssh_host* (a paramiko key), or raise.
-
-    The tunnel only connects to a host whose key was trusted before, the
-    first time Detect in Settings reached it.
-    """
-    entry = _trusted_host_keys(ssh_host)
-    if not entry:
-        raise RuntimeError(
-            f"CookDex hasn't seen {ssh_host}'s SSH host key yet, so it won't send the database login there. "
-            "In Settings, under Direct database, use Detect once to trust this host, then try again."
-        )
-    return next(iter(entry.values()))
 
 
 class DBWrapper:
@@ -389,7 +418,7 @@ class DBWrapper:
                     break
             else:
                 raise PermissionError(f"Can't read the SSH key file {key_name}.")
-        host_key = saved_ssh_host_key(ssh_host)
+        host_key = tunnel_host_key(ssh_host)
         print(f"[db] Opening SSH tunnel -> {ssh_user}@{ssh_host} -> {pg_host}:{pg_port}", flush=True)
         print(f"[db] SSH key: {ssh_key} (exists={os.path.isfile(ssh_key)})", flush=True)
 
@@ -544,8 +573,17 @@ class MealieDBClient:
     Prefer using as a context manager (``with`` block) for automatic cleanup.
     """
 
-    def __init__(self, config: Optional[DBConfig] = None) -> None:
-        self._db = DBWrapper(config)
+    def __init__(self, config: Optional[DBConfig] = None, *, record: bool = True) -> None:
+        """*record* keeps why the connection failed (or that it worked) for
+        Settings to show; Test DB, which says so itself, passes False."""
+        try:
+            self._db = DBWrapper(config)
+        except Exception as exc:
+            if record:
+                record_db_problem(connection_failure_reason(exc, config or _config_or_none()))
+            raise
+        if record:
+            record_db_problem("")
         self._links: dict[tuple[str, str], set[str]] = {}
 
     def _link(self, table: str, column: str, recipe_id: str, target_id: str, *, dry_run: bool) -> bool:
@@ -1122,12 +1160,74 @@ class MealieDBClient:
 # Factory / connectivity check
 # ---------------------------------------------------------------------------
 
+def _config_or_none() -> Optional[DBConfig]:
+    try:
+        return db_config()
+    except ValueError:
+        return None
+
+
+def connection_failure_reason(exc: BaseException, config: Optional[DBConfig]) -> str:
+    """describe_connection_error for *config*, naming the database and SSH host it used."""
+    if config is None:
+        return describe_connection_error(exc)
+    ssh = f"{config.ssh_user or 'root'}@{config.ssh_host}" if config.ssh_host else ""
+    return describe_connection_error(exc, ssh=ssh, database=config.describe())
+
+
+def _db_problem_path() -> str:
+    from .config import state_db_path
+
+    return str(state_db_path().parent / "db_problem.json")
+
+
+def record_db_problem(reason: str) -> None:
+    """Remember why the database last couldn't be used ("" once it can), for Settings."""
+    import json
+    from datetime import datetime, timezone
+
+    path = _db_problem_path()
+    try:
+        if not reason:
+            if os.path.exists(path):
+                os.unlink(path)
+            return
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        moment = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"reason": reason, "at": moment}, handle)
+    except OSError:
+        pass  # Settings just won't show it; the run's log still does
+
+
+def last_db_problem() -> Optional[dict[str, str]]:
+    """{"reason", "at"} from the last time a job couldn't use the database, or None."""
+    import json
+
+    try:
+        with open(_db_problem_path(), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("reason") else None
+
+
+def db_fallback_warning(exc: BaseException, config: Optional[DBConfig] = None) -> str:
+    """The [warn] line a job prints when it carries on through the API instead."""
+    reason = connection_failure_reason(exc, config or _config_or_none())
+    return f"[warn] Couldn't use the database, so this run used Mealie's API instead: {reason}"
+
+
 def resolve_db_client() -> Optional[MealieDBClient]:
-    """Return a connected MealieDBClient or None if DB is not configured."""
+    """Return a connected MealieDBClient or None if DB is not configured.
+
+    When it is configured but can't be used, the run says so with a [warn]
+    line, so it's listed under "Worth a look" rather than quietly slower.
+    """
     if not is_db_enabled():
         return None
     try:
         return MealieDBClient()
     except Exception as exc:
-        print(f"[db] Connection failed: {exc}", flush=True)
+        print(db_fallback_warning(exc), flush=True)
         return None

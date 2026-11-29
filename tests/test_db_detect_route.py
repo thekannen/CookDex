@@ -39,7 +39,7 @@ def test_detect_saves_the_url_and_sends_back_no_password(tmp_path: Path, monkeyp
             headers=_CSRF,
         )
         assert response.status_code == 200, response.text
-        assert PASSWORD not in response.text and "postgresql://" not in response.text
+        assert PASSWORD not in response.text and f"mealie:{PASSWORD}" not in response.text
         body = response.json()
         assert body["ok"] is True and body["saved"] is True
         assert body["detected"] == {"host": "localhost", "port": 5432, "database": "mealie", "user": "mealie",

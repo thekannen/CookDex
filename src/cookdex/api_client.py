@@ -31,6 +31,11 @@ def _item_key(item: Any) -> str | None:
     return None
 
 
+# Recipe lists are read sorted on the slug, which is unique, so paging is
+# stable and progress reads in a predictable order.
+RECIPE_ORDER = "slug"
+
+
 def collect_pages(fetch, url, on_page=None):
     """Collect Mealie envelopes using one shared next-link policy.
 
@@ -310,13 +315,27 @@ class MealieApiClient:
             raise requests.HTTPError(f"{method} {response.url} returned non-JSON response") from exc
 
     def get_paginated(
-        self, path_or_url: str, *, per_page: int = 1000, timeout: int | None = None, on_page=None
+        self,
+        path_or_url: str,
+        *,
+        per_page: int = 1000,
+        timeout: int | None = None,
+        on_page=None,
+        order_by: str | None = None,
     ) -> list[dict[str, Any]]:
+        """Every item of a Mealie collection, page by page.
+
+        *order_by* names a unique field to sort on. Without one Mealie leaves
+        the order to the database, which can move rows between pages while
+        they are read.
+        """
         next_url = self._make_url(path_or_url)
 
         if "perPage=" not in next_url and "per_page=" not in next_url:
             join_char = "&" if "?" in next_url else "?"
             next_url = f"{next_url}{join_char}perPage={per_page}"
+        if order_by and "orderBy=" not in next_url:
+            next_url = f"{next_url}&orderBy={order_by}&orderDirection=asc"
 
         data = collect_pages(lambda url: self.request_json("GET", url, timeout=timeout), next_url, on_page)
         return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
@@ -350,7 +369,7 @@ class MealieApiClient:
             if progress is not None:
                 progress.advance(collected - progress.done)
 
-        return self.get_paginated("/recipes", per_page=per_page, timeout=60, on_page=on_page)
+        return self.get_paginated("/recipes", per_page=per_page, timeout=60, on_page=on_page, order_by=RECIPE_ORDER)
 
     def get_recipe(self, slug: str) -> dict[str, Any]:
         data = self.request_json("GET", f"/recipes/{slug}", timeout=60)

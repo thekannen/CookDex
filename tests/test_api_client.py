@@ -332,3 +332,24 @@ def test_merge_label_uses_mealies_route_and_is_none_without_it(monkeypatch):
     monkeypatch.setattr(client, "request_json", lambda *a, **kw: (_ for _ in ()).throw(_http_error(404, b'{"detail":"from_id label not found"}')))
     with pytest.raises(requests.HTTPError):
         client.merge_label("source", "target")
+
+
+def test_the_recipe_list_is_read_in_a_stable_order(monkeypatch):
+    """#241: without an order Mealie lets the database pick one, which can shift between pages."""
+    client = MealieApiClient(base_url="http://mealie.test/api", api_key="k")
+    calls: list[str] = []
+
+    def fake_request_json(method, url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            return {"items": [{"id": "1", "slug": "a"}], "total": 2, "next": "/recipes?page=2&perPage=1&orderBy=slug&orderDirection=asc"}
+        return {"items": [{"id": "2", "slug": "b"}], "total": 2, "next": None}
+
+    monkeypatch.setattr(client, "request_json", fake_request_json)
+    assert [r["slug"] for r in client.get_recipes(per_page=1)] == ["a", "b"]
+    assert "orderBy=slug&orderDirection=asc" in calls[0]
+    assert all(call.count("orderBy=") == 1 for call in calls)
+    # Other lists are left as they were.
+    calls.clear()
+    client.get_paginated("/foods")
+    assert "orderBy" not in calls[0]

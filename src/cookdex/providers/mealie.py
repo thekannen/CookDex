@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from ..api_client import MealieApiClient
+from ..api_client import RECIPE_ORDER, MealieApiClient
 from .base import Capability, Collection, Food, ImportOutcome, Label, ProviderError, ProviderInfo, Term, Unit
 
 logger = logging.getLogger(__name__)
@@ -274,7 +274,9 @@ class MealieProvider:
 
     def recipe_source_urls(self) -> list[str]:
         try:
-            recipes = self.client.get_paginated("/recipes", per_page=1000, timeout=self.client.timeout_seconds)
+            recipes = self.client.get_paginated(
+                "/recipes", per_page=1000, timeout=self.client.timeout_seconds, order_by=RECIPE_ORDER
+            )
         except requests.RequestException as exc:
             raise _problem(exc, "reading recipe sources") from exc
         urls = []

@@ -13,12 +13,11 @@ from pathlib import Path
 from threading import Lock, local
 from typing import Any, Iterator
 
+from ..deleted_recipes import RUN_ID_ENV
 from .migrations import hash_token
 
 logger = logging.getLogger(__name__)
 
-# Set in every job's environment by the runner (cookdex.deleted_recipes.RUN_ID_ENV).
-_RUN_ID_ENV = "COOKDEX_RUN_ID"
 
 
 def _group_belongs_to_run(pgid: int, run_id: str) -> bool:
@@ -32,7 +31,7 @@ def _group_belongs_to_run(pgid: int, run_id: str) -> bool:
         environ = (proc / str(pgid) / "environ").read_bytes()
     except OSError:
         return False
-    return f"{_RUN_ID_ENV}={run_id}".encode() in environ.split(b"\0")
+    return f"{RUN_ID_ENV}={run_id}".encode() in environ.split(b"\0")
 
 
 def end_process_group(pgid: int, run_id: str, *, grace_seconds: float = 2.0) -> bool:

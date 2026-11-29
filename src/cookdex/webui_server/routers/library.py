@@ -245,8 +245,9 @@ def build_library(services: Services) -> dict[str, Any]:
     # cleanup with that operation ran after it: then those items may already
     # be gone, so ask for a new scan.
     kept = kept_store.all_kept(services.state)
-    grouped: dict[str, list[dict[str, Any]]] = {}
+    grouped: dict[str, list[dict[str, Any]]] = {group: [] for groups in CLEANUP_OPERATIONS.values() for group in groups}
     group_run: dict[str, str] = {}
+    items_by_run: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for option, groups in CLEANUP_OPERATIONS.items():
         def covers(options: dict[str, Any], option: str = option) -> bool:
             return options.get(option, True) is not False
@@ -257,16 +258,17 @@ def build_library(services: Services) -> dict[str, Any]:
         # count as stale, since showing findings a cleanup already acted on is worse.
         if preview is None or (live and str(live.get("created_at")) >= str(preview.get("created_at"))):
             continue
-        items = _cleanup_items(_results(services, preview, "clean-recipes"), kept)
+        run_id = str(preview["run_id"])
+        if run_id not in items_by_run:  # one preview usually ran all three
+            items_by_run[run_id] = _cleanup_items(_results(services, preview, "clean-recipes"), kept)
+        items = items_by_run[run_id]
         for group in groups:
             grouped[group] = items[group]
-            group_run[group] = str(preview["run_id"])
+            group_run[group] = run_id
     cleanup_scanned = bool(group_run)
     if cleanup_scanned:
-        grouped = {group: grouped.get(group, []) for group in ("junk", "duplicate", "review", "rename", "name_clash")}
-
-        def review(group: str) -> dict[str, Any]:
-            return {"type": "review", "run_id": group_run[group]}
+        def review(group: str, label: str) -> dict[str, Any]:
+            return {"type": "review", "run_id": group_run[group], "groups": [group], "label": label}
 
         if grouped["junk"]:
             findings.append({
@@ -274,7 +276,7 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title": "{n} entries aren't recipes", "title_one": "1 entry isn't a recipe",
                 "detail": "No ingredients and no usable steps.",
                 "examples": _examples(grouped["junk"]),
-                "action": {**review("junk"), "groups": ["junk"], "label": "Review"},
+                "action": review("junk", "Review"),
             })
         if grouped["duplicate"]:
             findings.append({
@@ -282,7 +284,7 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title": "{n} duplicate recipes", "title_one": "1 duplicate recipe",
                 "detail": "Same source as another recipe. The most complete copy is kept, and removed ones can be restored.",
                 "examples": _examples(grouped["duplicate"]),
-                "action": {**review("duplicate"), "groups": ["duplicate"], "label": "Review"},
+                "action": review("duplicate", "Review"),
             })
         if grouped["review"]:
             findings.append({
@@ -290,7 +292,7 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title": "{n} entries might not be recipes", "title_one": "1 entry might not be a recipe",
                 "detail": "Nothing is removed unless you choose to. A stronger setting on Clean up the recipe list removes the clearest ones for you.",
                 "examples": _examples(grouped["review"]),
-                "action": {**review("review"), "groups": ["review"], "label": "Decide"},
+                "action": review("review", "Decide"),
             })
         if grouped["rename"]:
             findings.append({
@@ -298,7 +300,7 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title": "{n} names could be cleaner", "title_one": "1 name could be cleaner",
                 "detail": "Web-address names, shouting and SEO extras like \"| Easy Homemade …\". Cleaned-up names are suggested, and you can edit them first.",
                 "examples": [f"{i.get('old_name')} → {i.get('new_name')}" for i in grouped["rename"][:2]],
-                "action": {**review("rename"), "groups": ["rename"], "label": "Review"},
+                "action": review("rename", "Review"),
             })
         if grouped["name_clash"]:
             findings.append({
@@ -307,7 +309,7 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title_one": "1 cleaned-up name would match another recipe",
                 "detail": "These are often the same dish imported twice. Look them over, or give one a name of its own before applying.",
                 "examples": [f"{i.get('old_name')} → {i.get('new_name')}" for i in grouped["name_clash"][:2]],
-                "action": {**review("name_clash"), "groups": ["name_clash"], "label": "Look over"},
+                "action": review("name_clash", "Look over"),
             })
 
     taxonomy = _latest(

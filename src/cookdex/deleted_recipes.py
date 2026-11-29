@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import requests
+from slugify import slugify
 
 from .api_client import MealieApiClient, mealie_unreachable
 from .config import state_db_path
@@ -178,10 +179,6 @@ def _not_restored(recipe: dict[str, Any], *, assets_saved: bool) -> list[str]:
     return out
 
 
-def _slugify(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-
-
 def _zip_image(archive: bytes) -> bytes | None:
     try:
         with zipfile.ZipFile(io.BytesIO(archive)) as zf:
@@ -290,7 +287,7 @@ class RecipeArchive:
         """The recipe's attached files by file name. Any one that can't be read fails the copy."""
         out: dict[str, bytes] = {}
         for asset in recipe.get("assets") or []:
-            file_name = str((asset or {}).get("fileName") or "") if isinstance(asset, dict) else ""
+            file_name = str(asset.get("fileName") or "") if isinstance(asset, dict) else ""
             if not _ASSET_NAME_RE.match(file_name) or ".." in file_name:
                 raise CopyError(f"The recipe has an attached file CookDex can't save safely: {file_name!r}")
             try:
@@ -546,9 +543,8 @@ class RecipeArchive:
 
     def _fill(self, slug: str, payload: dict[str, Any], image: bytes | None) -> str:
         """Fill a just-made recipe from the saved copy; returns where it ended up."""
-        # A PATCH that renames can move the slug; read where it ended up.
+        # A PATCH that renames can move the slug; its answer says where it ended up.
         slug = str(self.client.patch_recipe(slug, payload).get("slug") or slug)
-        slug = str(self.client.get_recipe(slug).get("slug") or slug)
         if image:
             self.client.upload_recipe_image(slug, image, "webp")
         return slug
@@ -582,6 +578,8 @@ class RecipeArchive:
                 new_name = file_name
             if new_name != file_name:
                 renames[file_name] = new_name
+        if not renames:
+            return
         steps = current.get("recipeInstructions") or []
         changed = []
         for step in steps:
@@ -627,7 +625,7 @@ class RecipeArchive:
         known = self._existing(kind)
         # Mealie won't make a second tag with the same slug, so one spelled
         # differently ("Week-night" for "Weeknight") is the same tag.
-        found = known.get(name.lower()) or known.get(f"slug:{item.get('slug')}") or known.get(f"slug:{_slugify(name)}")
+        found = known.get(name.lower()) or known.get(f"slug:{item.get('slug')}") or known.get(f"slug:{slugify(name)}")
         if found is None:
             if kind == "foods":
                 found = self.client.create_food(name)

@@ -82,9 +82,7 @@ class ImportManager:
         logger.debug(f"Duplicate precheck index loaded: {len(self._known_source_urls)} entries")
 
     def _is_duplicate_source(self, url: str) -> bool:
-        if not self.precheck_duplicates:
-            return False
-        self.load_source_index()
+        self.load_source_index()  # nothing to load when the precheck is off
         canonical = canonicalize_url(url)
         with self._source_lock:
             if canonical and canonical in self._known_source_urls:

@@ -13,6 +13,14 @@ def disable_live_update_requests(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def quiet_default_preview_note(monkeypatch):
+    """A module that previews by default prints a note at exit; not from the test process."""
+    from cookdex import config
+
+    monkeypatch.setattr(config, "_default_preview_announced", True)
+
+
+@pytest.fixture(autouse=True)
 def reset_mealie_slots():
     """Building an app makes this process take Mealie slots as the web UI; undo that per test."""
     from cookdex import mealie_slots

@@ -96,6 +96,9 @@ def main() -> int:
     started = time.monotonic()
     base_env = dict(os.environ)
     base_env.pop(WORKFLOW_ENV, None)
+    # Each step that previews or applies sets DRY_RUN itself; one that sets
+    # none must not inherit the automation's.
+    base_env.pop("DRY_RUN", None)
 
     # A backup step is a backup already; it doesn't need another one first.
     if apply and spec.get("backup_first", True) and any(

@@ -1,3 +1,4 @@
+import atexit
 import os
 from pathlib import Path
 
@@ -101,11 +102,41 @@ def env_float(name, default, *, strict, env=None, warn=None):
     return _env_number(name, default, float, strict=strict, env=env, warn=warn)
 
 
+_DEFAULT_PREVIEW_NOTE = (
+    "[info] Preview only: neither --apply nor DRY_RUN was given, so nothing is changed. "
+    "Add --apply (or set DRY_RUN=false) to write the changes."
+)
+_default_preview_announced = False
+
+
 def preview_only(apply, forced=False):
-    """Whether a job run as a module only previews. It writes only when told to
-    with --apply; DRY_RUN=true, or *forced* (a --dry-run flag), keeps a preview.
+    """Whether a job run as a module only previews.
+
+    It writes when told to: with --apply, or with DRY_RUN set to false (until
+    2026.12.1 a job wrote unless DRY_RUN was true, so a compose file or script
+    that says DRY_RUN=false still writes). DRY_RUN=true, or *forced* (a
+    --dry-run flag), keeps a preview. A job that previews only because it was
+    given neither says so when it starts and when it ends.
+
+    The web app always sets DRY_RUN for the jobs it runs, so this default only
+    meets people running a module themselves.
     """
-    return bool(env_or_config("DRY_RUN", False, to_bool)) or bool(forced) or not apply
+    dry_run = env_or_config("DRY_RUN", None, to_bool)
+    if dry_run or forced:
+        return True
+    if apply or dry_run is False:
+        return False
+    _announce_default_preview()
+    return True
+
+
+def _announce_default_preview():
+    global _default_preview_announced
+    if _default_preview_announced:
+        return
+    _default_preview_announced = True
+    print(_DEFAULT_PREVIEW_NOTE, flush=True)
+    atexit.register(print, _DEFAULT_PREVIEW_NOTE, flush=True)
 
 
 def normalize_mealie_url(value):
@@ -263,26 +294,56 @@ def resolve_repo_path(path_value):
 
 
 # Names earlier releases read for the Mealie address and token. They are no
-# longer read; anyone still setting them is told so rather than left to
-# wonder why CookDex can't find Mealie.
+# longer read: the web app copies them into Settings once at startup
+# (settings_migration.import_retired_mealie_env), and anyone still setting
+# them is told what happened rather than left to wonder.
 RETIRED_MEALIE_ENV = (("MEALIE_BASE_URL", "MEALIE_URL"), ("MEALIE_API_TOKEN", "MEALIE_API_KEY"))
 
 
-def retired_mealie_env_hint(env=None):
-    """A sentence naming retired Mealie variables that are still set, or ""."""
+def _group(pairs, one, many):
+    """*pairs* of (old, new) names as one sentence; {olds}/{news}/{verb} filled in."""
+    olds = " and ".join(old for old, _new in pairs)
+    news = " and ".join(new for _old, new in pairs)
+    return (one if len(pairs) == 1 else many).format(olds=olds, news=news)
+
+
+_HINTS = {
+    "copied": ("{olds} was copied into Settings as {news}; you can remove {olds} from your compose file.",
+               "{olds} were copied into Settings as {news}; you can remove {olds} from your compose file."),
+    "ignored": ("{olds} is ignored because {news} is set; you can remove {olds} from your compose file.",
+                "{olds} are ignored because {news} are set; you can remove {olds} from your compose file."),
+    "unread": ("{olds} is set but no longer read. Use {news} instead, or enter them in Settings.",
+               "{olds} are set but no longer read. Use {news} instead, or enter them in Settings."),
+}
+
+
+def retired_mealie_env_hint(env=None, *, copied=(), saved=()):
+    """A sentence about retired Mealie variables that are still set, or "".
+
+    *copied* names the new variables CookDex filled from an old one; *saved*
+    names those set in Settings. An old name whose new one has a value is
+    ignored, and its line can go from the compose file.
+    """
     env = os.environ if env is None else env
-    found = [(old, new) for old, new in RETIRED_MEALIE_ENV if str(env.get(old) or "").strip()]
-    if not found:
-        return ""
-    names = " and ".join(old for old, _new in found)
-    replacements = " and ".join(new for _old, new in found)
-    verb = "is" if len(found) == 1 else "are"
-    return f"{names} {verb} set but no longer read. Use {replacements} instead, or enter them in Settings."
+    groups = {status: [] for status in _HINTS}
+    for old, new in RETIRED_MEALIE_ENV:
+        if not str(env.get(old) or "").strip():
+            continue
+        if new in copied:
+            groups["copied"].append((old, new))
+        elif new in saved or str(env.get(new) or "").strip():
+            groups["ignored"].append((old, new))
+        else:
+            groups["unread"].append((old, new))
+    return " ".join(_group(pairs, *_HINTS[status]) for status, pairs in groups.items() if pairs)
 
 
-def with_retired_mealie_hint(message):
-    """*message*, followed by the retired-variable hint when there is one."""
-    hint = retired_mealie_env_hint()
+def with_retired_mealie_hint(message, hint=None):
+    """*message*, followed by the retired-variable hint when there is one.
+
+    *hint* defaults to the one read from the environment alone.
+    """
+    hint = retired_mealie_env_hint() if hint is None else hint
     return f"{message} {hint}" if hint else message
 
 

@@ -68,6 +68,12 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
     onError: (exc) => onError?.(exc),
   });
 
+  const dismiss = useMutation({
+    mutationFn: (item) => api(`/automations/${item.id}/notices/dismiss`, { method: "POST" }),
+    onSuccess: (data) => refresh(data),
+    onError: (exc) => onError?.(exc),
+  });
+
   const remove = useMutation({
     mutationFn: (item) => api(`/automations/${item.id}`, { method: "DELETE" }),
     onSuccess: (data, item) => {
@@ -104,7 +110,7 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
   const items = automations.data?.items || [];
   const standard = items.filter((item) => item.builtin);
   const mine = items.filter((item) => !item.builtin);
-  const busy = save.isPending || toggle.isPending || remove.isPending || run.isPending;
+  const busy = save.isPending || toggle.isPending || remove.isPending || run.isPending || dismiss.isPending;
   const card = (item) => (
     <AutomationCard
       key={item.id}
@@ -114,6 +120,7 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
       isOwner={isOwner}
       onToggle={() => toggle.mutate(item)}
       onEdit={() => setEditing(item)}
+      onDismiss={() => dismiss.mutate(item)}
       onRun={(preview) => runNow(item, preview)}
       onRemove={() =>
         onConfirm({
@@ -195,7 +202,13 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
   );
 }
 
-function AutomationCard({ item, taskTitle, busy, isOwner, onToggle, onEdit, onRun, onRemove, onOpenRun }) {
+// Notes about changes CookDex made to an automation itself, while upgrading.
+const NOTICE_TEXT = {
+  no_cleanups: "CookDex changed this automation so it no longer deletes, renames or merges. The rest of its maintenance still runs.",
+  slowed: "CookDex slowed this automation to every 5 minutes, the shortest gap it allows now.",
+};
+
+function AutomationCard({ item, taskTitle, busy, isOwner, onToggle, onEdit, onDismiss, onRun, onRemove, onOpenRun }) {
   const last = item.last_run;
   const timed = item.trigger?.type && item.trigger.type !== "manual";
   return (
@@ -234,7 +247,20 @@ function AutomationCard({ item, taskTitle, busy, isOwner, onToggle, onEdit, onRu
             );
           })}
         </ol>
-        {item.approval_withdrawn ? (
+        {(item.notices || []).filter((code) => NOTICE_TEXT[code]).map((code) => (
+          <p key={code} className="tiny routine-writes">
+            <Icon name="info" /> {NOTICE_TEXT[code]}
+            {code === "no_cleanups" && item.approval_withdrawn
+              ? ` It won't run on its own until ${isOwner ? "you approve it: edit and save it." : "an owner approves it."}`
+              : ""}{" "}
+            {isOwner ? (
+              <button type="button" className="link-inline" onClick={onDismiss} disabled={busy}>
+                Dismiss
+              </button>
+            ) : null}
+          </p>
+        ))}
+        {item.approval_withdrawn && !(item.notices || []).includes("no_cleanups") ? (
           <p className="tiny danger-text routine-writes">
             <Icon name="shield" /> Its approval to change Mealie was withdrawn, so it won't run on its own.{" "}
             {isOwner ? "Edit and save it to approve it again." : "An owner has to approve it again."}

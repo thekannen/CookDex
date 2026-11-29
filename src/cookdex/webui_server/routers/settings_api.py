@@ -53,7 +53,7 @@ from ..schemas import (
     ProviderConnectionTestRequest,
     SettingsUpdateRequest,
 )
-from ..settings_migration import MIGRATION_DOC
+from ..settings_migration import MIGRATION_DOC, RETIRED_MEALIE_DOC, retired_mealie_hint
 
 router = APIRouter(tags=["settings"])
 
@@ -312,6 +312,8 @@ def get_settings(
         "env": env_payload(services.state, services.cipher),
         # What the one-time move out of the container environment copied.
         "moved_from_environment": services.state.get_document(MIGRATION_DOC),
+        # What the later one-time step saved from MEALIE_BASE_URL / MEALIE_API_TOKEN.
+        "renamed_from_environment": services.state.get_document(RETIRED_MEALIE_DOC),
         # Why a job last couldn't use the database, while it's still set up.
         "db_problem": last_db_problem() if is_db_enabled(build_runtime_env(services.state, services.cipher)) else None,
     }
@@ -681,7 +683,8 @@ def test_mealie_settings(
         return {
             "ok": False,
             "detail": with_retired_mealie_hint(
-                "Mealie URL and API key are required. To test a different URL, enter its API key too."
+                "Mealie URL and API key are required. To test a different URL, enter its API key too.",
+                retired_mealie_hint(services.state),
             ),
         }
     ok, detail, capabilities = _test_mealie_connection(mealie_url, mealie_api_key)

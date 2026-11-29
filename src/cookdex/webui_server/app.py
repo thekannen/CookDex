@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import mealie_slots
-from ..config import REPO_ROOT, retired_mealie_env_hint
+from ..config import REPO_ROOT
 from . import responsible_use
 from .automations import migrate as migrate_automations
 from .deps import Services, build_runtime_env, require_services
@@ -27,7 +27,7 @@ from .scheduler import SchedulerService
 from .security import SecretCipher, hash_password
 from .setup_code import SetupCode
 from .settings import WebUISettings, load_webui_settings
-from .settings_migration import import_environment_settings
+from .settings_migration import import_environment_settings, import_retired_mealie_env, retired_mealie_hint
 from .state import StateStore
 from .tasks import RETIRED_TASKS, TaskRegistry
 
@@ -267,6 +267,9 @@ def create_app() -> FastAPI:
             + ("; combined the database fields into one connection string" if moved["folded_db"] else ""),
             flush=True,
         )
+    renamed = import_retired_mealie_env(state, cipher, can_store_secrets=not settings.weak_master_key)
+    if renamed and renamed["imported"]:
+        print(f"[webui] saved {' and '.join(renamed['imported'])} in Settings from the old variable names", flush=True)
 
     if not state.has_users():
         if settings.bootstrap_password:
@@ -342,7 +345,7 @@ def create_app() -> FastAPI:
         addr = f"{scheme}://{settings.bind_host}:{settings.bind_port}{settings.base_path}"
         print(f"[start] webui-server listening on {addr}", flush=True)
         logger.info("webui-server started — %s", addr)
-        retired = retired_mealie_env_hint()
+        retired = retired_mealie_hint(state)
         if retired:
             print(f"[warn] {retired}", flush=True)
             logger.warning(retired)

@@ -32,6 +32,12 @@ DOCUMENT_KEY = "automations_v2"
 LEGACY_DOCUMENT_KEY = "automations"
 # Set once the one-time approval carry-over for backup-only automations ran.
 BACKUP_APPROVALS_FLAG = "backup_approvals_carried"
+# Set once the approvals the first two 2026.12.1 betas withdrew were given back.
+REPAIR_APPROVALS_FLAG = "repair_approvals_restored"
+# Notes CookDex leaves on an automation it changed itself. The Automations
+# page shows them until an owner dismisses them or edits the automation.
+NOTICE_NO_CLEANUPS = "no_cleanups"
+NOTICE_SLOWED = "slowed"
 DAY = 86_400
 WEEK = 7 * DAY
 # Options the automation sets for every step. apply_cleanups stays with the
@@ -172,6 +178,17 @@ def set_approved(state: StateStore, record: dict[str, Any], approved: bool) -> N
         state.set_task_policy(policy_key(WORKFLOW_TASK, workflow_options(record)), True)
 
 
+def add_notice(record: dict[str, Any], code: str) -> None:
+    notices = record.setdefault("notices", [])
+    if code not in notices:
+        notices.append(code)
+
+
+def clear_notices(record: dict[str, Any]) -> None:
+    """An owner has seen or changed the automation: CookDex's notes about it go."""
+    record["notices"] = []
+
+
 def schedule_definition(trigger: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     """(kind, data) for a time-based trigger, or None for manual ones."""
     kind = str(trigger.get("type") or "manual")
@@ -250,6 +267,29 @@ def sync_schedule(scheduler, record: dict[str, Any]) -> None:
     record["schedule_id"] = created["schedule_id"]
 
 
+def _sync_kept_on(scheduler, record: dict[str, Any]) -> None:
+    """sync_schedule for an automation CookDex changes itself, at startup.
+
+    One that is on and runs more often than every 5 minutes (allowed by
+    earlier releases' plain schedules) is slowed to that and stays on, with
+    a note saying so. One with no start time counts from when it was made
+    (or now), as the scheduler would have. One that still doesn't validate
+    is switched off. Saves still refuse both.
+    """
+    trigger = record.get("trigger") or {}
+    interval = record.get("enabled") and trigger.get("type") == "interval"
+    seconds = int(trigger.get("seconds") or 0) if interval else 0
+    if 0 < seconds < MIN_INTERVAL_SECONDS:
+        trigger = record["trigger"] = {**trigger, "seconds": MIN_INTERVAL_SECONDS}
+        add_notice(record, NOTICE_SLOWED)
+    if interval and not str(trigger.get("start_at") or "").strip():
+        record["trigger"] = {**trigger, "start_at": record.get("created_at") or utc_now_iso()}
+    try:
+        sync_schedule(scheduler, record)
+    except ValueError:
+        record["enabled"] = False
+
+
 def _steps_from_options(registry: TaskRegistry, task_id: str, options: dict[str, Any]) -> list[dict[str, Any]]:
     kept = {k: v for k, v in (options or {}).items() if k not in AUTOMATION_KEYS}
     if registry.get(task_id).has_option("apply_cleanups"):
@@ -262,7 +302,11 @@ def _trigger_from_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
     data = schedule.get("schedule_data") or {}
     if schedule.get("schedule_kind") == "once":
         return {"type": "once", "run_at": data.get("run_at")}
-    return {"type": "interval", "seconds": int(data.get("seconds") or DAY), "start_at": data.get("start_at")}
+    # A plain schedule may have no start time: the scheduler counts it from
+    # its last run, or when it was made (SchedulerService._anchored). The
+    # automation keeps that rhythm.
+    start_at = data.get("start_at") or schedule.get("last_enqueued_at") or schedule.get("created_at")
+    return {"type": "interval", "seconds": int(data.get("seconds") or DAY), "start_at": start_at}
 
 
 def migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, int] | None:
@@ -283,6 +327,11 @@ def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, 
         if first_start:
             _repair_adopted(state, scheduler, existing)
             existing["adopted_repaired"] = True
+        # Its own flag: the first two betas withdrew what the repair now keeps.
+        approvals_restored = not existing.get(REPAIR_APPROVALS_FLAG)
+        if approvals_restored:
+            _restore_repair_approvals(state, existing)
+            existing[REPAIR_APPROVALS_FLAG] = True
         _upgrade_approvals(state, existing)
         # Its own flag: installs on the first 2026.12.1 beta had already
         # done the repair above when this was added.
@@ -298,13 +347,15 @@ def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, 
             existing["order"].append(record["id"])
         adopted = adopt_schedules(state, scheduler, registry, existing)
         converted = _calendar_triggers(scheduler, existing)
-        if first_start or backups_carried or added or adopted or converted:
+        if first_start or approvals_restored or backups_carried or added or adopted or converted:
             save(state, existing)
         _drop_orphan_schedules(state, scheduler, existing)
         return None
 
     # Made with this release's rules, so it has nothing to repair.
-    doc: dict[str, Any] = {"items": {}, "order": [], "adopted_repaired": True, BACKUP_APPROVALS_FLAG: True}
+    doc: dict[str, Any] = {
+        "items": {}, "order": [], "adopted_repaired": True, REPAIR_APPROVALS_FLAG: True, BACKUP_APPROVALS_FLAG: True
+    }
     legacy = state.get_document(LEGACY_DOCUMENT_KEY)
     legacy = legacy if isinstance(legacy, dict) else {}
     policies = state.list_task_policies()
@@ -335,10 +386,7 @@ def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, 
     converted = adopt_schedules(state, scheduler, registry, doc, schedules=list(schedules.values()), sync=False)
 
     for record in doc["items"].values():
-        try:
-            sync_schedule(scheduler, record)
-        except ValueError:
-            record["enabled"] = False
+        _sync_kept_on(scheduler, record)
     _carry_backup_approvals(state, registry, doc)
     save(state, doc)
     _drop_orphan_schedules(state, scheduler, doc)
@@ -393,7 +441,8 @@ def _repair_adopted(state: StateStore, scheduler, doc: dict[str, Any]) -> None:
     automation deleted, renamed and merged although the schedule didn't, and
     made plain backup schedules previews, which now skip the backup. What the
     schedule said is gone, so a maintenance step gets the setting that never
-    deletes, and its approval is withdrawn for an owner to look at again.
+    deletes. That does less than what has been running, so an approval it
+    had is kept (for the changed steps), and a note says what CookDex did.
     """
     policies = state.list_task_policies()
     for record in doc["items"].values():
@@ -402,18 +451,78 @@ def _repair_adopted(state: StateStore, scheduler, doc: dict[str, Any]) -> None:
         step = record["steps"][0]
         options = step.get("options") or {}
         if step.get("task_id") == "data-maintenance" and record.get("mode") == "apply" and "apply_cleanups" not in options:
-            set_approved(state, record, False)
+            was_approved = is_approved(state, record, policies) or bool(
+                policies.get(_legacy_key(record), {}).get("allow_dangerous")
+            )
             step["options"] = {**options, "apply_cleanups": False}
+            # The approval key is the steps' digest, so approve after the change.
+            set_approved(state, record, was_approved)
+            add_notice(record, NOTICE_NO_CLEANUPS)
         elif step.get("task_id") == "mealie-backup" and record.get("mode") == "preview":
             record["mode"] = "apply"
             if policies.get("mealie-backup", {}).get("allow_dangerous"):
                 set_approved(state, record, True)
         else:
             continue
-        try:
-            sync_schedule(scheduler, record)
-        except ValueError:
-            record["enabled"] = False
+        _sync_kept_on(scheduler, record)
+
+
+def _when(text: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _restore_repair_approvals(state: StateStore, doc: dict[str, Any]) -> None:
+    """Give back the approvals the 2026.12.1-beta.1 and beta.2 repair withdrew.
+
+    Those betas withdrew the approval of each maintenance automation the
+    repair above changed. The repair wrote no record of that, so an approval
+    is given back only when the database shows it was the repair, and that
+    no owner has acted since:
+
+    - the automation is on, shaped as the repair left it, and has no
+      approval row for what it does now (approved or withdrawn);
+    - the approval it had before (by id, as 2026.11.4 kept it, or for the
+      steps before the repair) is withdrawn, at the moment its schedule was
+      remade (the repair remade it in the same step);
+    - the automation hasn't been saved since.
+
+    Automations that were off then have no schedule to tell by, so they are
+    left for an owner, who is asked to approve one when switching it on.
+    """
+    policies = state.list_task_policies()
+    for record in doc["items"].values():
+        if not (record.get("enabled") and _repaired_maintenance(record)):
+            continue
+        if policy_key(WORKFLOW_TASK, workflow_options(record)) in policies:
+            continue
+        schedule = state.get_schedule(str(record.get("schedule_id") or ""))
+        remade, saved = _when((schedule or {}).get("created_at")), _when(record.get("updated_at"))
+        if remade is None or saved is None:
+            continue
+        step = record["steps"][0]
+        before = {**record, "steps": [{**step, "options": {k: v for k, v in step["options"].items() if k != "apply_cleanups"}}]}
+        for key in (_legacy_key(record), policy_key(WORKFLOW_TASK, workflow_options(before))):
+            row = policies.get(key) or {}
+            withdrawn = _when(row.get("updated_at"))
+            if row.get("allow_dangerous") is False and withdrawn and saved < withdrawn and abs((remade - withdrawn).total_seconds()) <= 60:
+                set_approved(state, record, True)
+                add_notice(record, NOTICE_NO_CLEANUPS)
+                break
+
+
+def _repaired_maintenance(record: dict[str, Any]) -> bool:
+    """Whether *record* is shaped as the repair leaves an adopted maintenance automation."""
+    steps = record.get("steps") or []
+    return (
+        record.get("description") == ADOPTED
+        and record.get("mode") == "apply"
+        and len(steps) == 1
+        and steps[0].get("task_id") == "data-maintenance"
+        and (steps[0].get("options") or {}).get("apply_cleanups") is False
+    )
 
 
 def adopt_schedules(
@@ -457,10 +566,7 @@ def adopt_schedules(
             set_approved(state, record, True)
         scheduler.delete_schedule(schedule["schedule_id"])
         if sync:
-            try:
-                sync_schedule(scheduler, record)
-            except ValueError:
-                record["enabled"] = False
+            _sync_kept_on(scheduler, record)
         doc["items"][record["id"]] = record
         doc["order"].append(record["id"])
         converted += 1
@@ -483,9 +589,6 @@ def _calendar_triggers(scheduler, doc: dict[str, Any]) -> int:
         if trigger is None:
             continue
         record["trigger"] = trigger
-        try:
-            sync_schedule(scheduler, record)
-        except ValueError:
-            record["enabled"] = False
+        _sync_kept_on(scheduler, record)
         changed += 1
     return changed

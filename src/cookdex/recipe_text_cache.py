@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .api_client import MealieApiClient
 from .atomic_write import atomic_write_text
@@ -27,7 +27,9 @@ def default_cache_path() -> Path:
     return resolve_repo_path(str(base)) / CACHE_NAME
 
 
-def stamp(recipe: dict[str, Any]) -> str:
+def stamp(recipe: Mapping[str, Any]) -> str:
+    """When Mealie last changed a recipe, as it reports it. The kept list stores
+    this value, so changing what it returns un-keeps recipes."""
     return str(recipe.get("updatedAt") or recipe.get("dateUpdated") or "")
 
 

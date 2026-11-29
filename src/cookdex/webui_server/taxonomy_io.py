@@ -61,41 +61,23 @@ def _string_list(value: Any) -> list[str]:
     return out
 
 
-def _normalize_named_entries(items: Any) -> list[dict[str, Any]]:
+def _normalize_named_entries(items: Any, *, default_color: str | None = None) -> list[dict[str, Any]]:
+    """One ``{"name"}`` entry per distinct name; with *default_color* (labels), a color too."""
     if not isinstance(items, list):
         return []
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in items:
-        if isinstance(item, dict):
-            name = normalize_name(item.get("name"))
-        else:
-            name = normalize_name(item)
+        fields = item if isinstance(item, dict) else {"name": item}
+        name = normalize_name(fields.get("name"))
         key = name_key(name)
         if not name or key in seen:
             continue
         seen.add(key)
-        out.append({"name": name})
-    return out
-
-
-def _normalize_label_entries(items: Any) -> list[dict[str, Any]]:
-    if not isinstance(items, list):
-        return []
-    out: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in items:
-        if isinstance(item, dict):
-            name = normalize_name(item.get("name"))
-            color = normalize_name(item.get("color")) or "#959595"
-        else:
-            name = normalize_name(item)
-            color = "#959595"
-        key = name_key(name)
-        if not name or key in seen:
-            continue
-        seen.add(key)
-        out.append({"name": name, "color": color})
+        entry = {"name": name}
+        if default_color is not None:
+            entry["color"] = normalize_name(fields.get("color")) or default_color
+        out.append(entry)
     return out
 
 
@@ -237,7 +219,7 @@ def _normalize_payload(file_name: str, content: Any) -> list[dict[str, Any]]:
     if file_name in {"categories", "tags"}:
         return _normalize_named_entries(content)
     if file_name == "labels":
-        return _normalize_label_entries(content)
+        return _normalize_named_entries(content, default_color="#959595")
     if file_name == "tools":
         return _normalize_tool_entries(content)
     if file_name == "cookbooks":

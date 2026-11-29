@@ -677,48 +677,8 @@ class StateStore:
                     (task_id, 1 if allow_dangerous else 0, now),
                 )
 
-    def list_schedules(self) -> list[dict[str, Any]]:
-        with self._connect(readonly=True) as conn:
-            rows = conn.execute(
-                """
-                SELECT schedule_id, name, task_id, schedule_kind, schedule_data_json, options_json, enabled,
-                       created_at, updated_at, last_enqueued_at, validation_error
-                FROM schedules
-                ORDER BY created_at DESC;
-                """
-            ).fetchall()
-        schedules: list[dict[str, Any]] = []
-        for row in rows:
-            schedules.append(
-                {
-                    "schedule_id": str(row["schedule_id"]),
-                    "name": str(row["name"]),
-                    "task_id": str(row["task_id"]),
-                    "schedule_kind": str(row["schedule_kind"]),
-                    "schedule_data": json.loads(str(row["schedule_data_json"]) or "{}"),
-                    "options": json.loads(str(row["options_json"]) or "{}"),
-                    "enabled": bool(row["enabled"]),
-                    "created_at": str(row["created_at"]),
-                    "updated_at": str(row["updated_at"]),
-                    "last_enqueued_at": row["last_enqueued_at"],
-                    "validation_error": row["validation_error"],
-                }
-            )
-        return schedules
-
-    def get_schedule(self, schedule_id: str) -> dict[str, Any] | None:
-        with self._connect(readonly=True) as conn:
-            row = conn.execute(
-                """
-                SELECT schedule_id, name, task_id, schedule_kind, schedule_data_json, options_json, enabled,
-                       created_at, updated_at, last_enqueued_at, validation_error
-                FROM schedules
-                WHERE schedule_id = ?;
-                """,
-                (schedule_id,),
-            ).fetchone()
-        if row is None:
-            return None
+    @staticmethod
+    def _schedule_row(row: sqlite3.Row) -> dict[str, Any]:
         return {
             "schedule_id": str(row["schedule_id"]),
             "name": str(row["name"]),
@@ -732,6 +692,31 @@ class StateStore:
             "last_enqueued_at": row["last_enqueued_at"],
             "validation_error": row["validation_error"],
         }
+
+    def list_schedules(self) -> list[dict[str, Any]]:
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT schedule_id, name, task_id, schedule_kind, schedule_data_json, options_json, enabled,
+                       created_at, updated_at, last_enqueued_at, validation_error
+                FROM schedules
+                ORDER BY created_at DESC;
+                """
+            ).fetchall()
+        return [self._schedule_row(row) for row in rows]
+
+    def get_schedule(self, schedule_id: str) -> dict[str, Any] | None:
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT schedule_id, name, task_id, schedule_kind, schedule_data_json, options_json, enabled,
+                       created_at, updated_at, last_enqueued_at, validation_error
+                FROM schedules
+                WHERE schedule_id = ?;
+                """,
+                (schedule_id,),
+            ).fetchone()
+        return None if row is None else self._schedule_row(row)
 
     def create_schedule(
         self,

@@ -17,13 +17,10 @@ import os
 from pathlib import Path
 from typing import Any, Mapping
 
+from .recipe_text_cache import stamp
+
 ENV_KEY = "COOKDEX_KEPT_RECIPES"
 PATH_ENV_KEY = "COOKDEX_KEPT_RECIPES_PATH"
-
-
-def stamp(recipe: Mapping[str, Any]) -> str:
-    """When Mealie last changed a recipe, as it reports it."""
-    return str(recipe.get("updatedAt") or recipe.get("dateUpdated") or "")
 
 
 def load(env: Mapping[str, str] | None = None) -> dict[str, str]:

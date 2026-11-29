@@ -44,6 +44,7 @@ from .config import env_or_config, resolve_repo_path, to_bool
 from .deleted_recipes import CopyError, RecipeArchive
 from .mealie_placeholders import without_placeholders
 from .recipe_text_cache import read_versioned_cache, write_versioned_cache
+from .recipe_text_cache import stamp as recipe_stamp
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
 
 DEFAULT_REPORT = "reports/recipe_junk_filter_report.json"
@@ -579,10 +580,6 @@ def _inspect(full: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _stamp(recipe: dict[str, Any]) -> str:
-    return str(recipe.get("updatedAt") or recipe.get("dateUpdated") or "")
-
-
 def default_cache_path() -> Path:
     base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / CACHE_NAME
@@ -637,7 +634,7 @@ class RecipeJunkFilter:
         for recipe in recipes:
             slug = str(recipe.get("slug") or "")
             cached = cache.get(slug)
-            if cached and _stamp(recipe) and cached.get("updated") == _stamp(recipe):
+            if cached and recipe_stamp(recipe) and cached.get("updated") == recipe_stamp(recipe):
                 facts[slug] = cached
             else:
                 todo.append(slug)
@@ -647,7 +644,7 @@ class RecipeJunkFilter:
         progress = Progress("Checking recipes for pages that aren't recipes", len(recipes))
         progress.advance(len(facts))
         failed = 0
-        stamps = {str(r.get("slug") or ""): _stamp(r) for r in recipes}
+        stamps = {str(r.get("slug") or ""): recipe_stamp(r) for r in recipes}
 
         def fetch(slug: str) -> tuple[str, dict[str, Any] | None, str]:
             try:

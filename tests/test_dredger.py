@@ -373,6 +373,23 @@ def test_rate_limiter_accepts_decimal_robotparser_crawl_delay(monkeypatch):
     assert limiter._get_crawl_delay("example.com") == 2.5
 
 
+def test_rate_limiter_shares_one_delay_between_www_and_bare_host(monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    asked: list[str] = []
+    slept: list[float] = []
+    limiter = RateLimiter(default_delay=5.0)
+    monkeypatch.setattr(
+        "cookdex.recipe_dredger.rate_limiter.read_robots_txt", lambda _session, url: asked.append(url)
+    )
+    monkeypatch.setattr("cookdex.recipe_dredger.rate_limiter.time.sleep", slept.append)
+
+    limiter.wait_if_needed("https://www.example.com/a")
+    limiter.wait_if_needed("https://example.com/b")
+
+    assert asked == ["https://www.example.com/robots.txt"]
+    assert len(slept) == 1
+
+
 def test_crawler_filters_private_urls_from_sitemaps(store, monkeypatch):
     monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
     xml = """

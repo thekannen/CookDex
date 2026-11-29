@@ -276,22 +276,24 @@ _CHATGPT_FORMATS = ("json_object", "json_schema", "none")
 # refused one only once.
 _chatgpt_format_index: dict[tuple[str, str], int] = {}
 
+# One recipe's suggestions, in the schemas sent to OpenAI-compatible APIs and Ollama.
+_SUGGESTION_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "slug": {"type": "string"},
+        "categories": {"type": "array", "items": {"type": "string"}},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "tools": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["slug", "categories", "tags", "tools"],
+}
+
 _CATEGORIZE_RESULTS_SCHEMA: dict = {
     "type": "object",
     "properties": {
         "results": {
             "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "slug": {"type": "string"},
-                    "categories": {"type": "array", "items": {"type": "string"}},
-                    "tags": {"type": "array", "items": {"type": "string"}},
-                    "tools": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["slug", "categories", "tags", "tools"],
-                "additionalProperties": False,
-            },
+            "items": {**_SUGGESTION_SCHEMA, "additionalProperties": False},
         }
     },
     "required": ["results"],
@@ -395,19 +397,7 @@ def query_chatgpt(
     )
 
 
-OLLAMA_ARRAY_SCHEMA: dict = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "properties": {
-            "slug": {"type": "string"},
-            "categories": {"type": "array", "items": {"type": "string"}},
-            "tags": {"type": "array", "items": {"type": "string"}},
-            "tools": {"type": "array", "items": {"type": "string"}},
-        },
-        "required": ["slug", "categories", "tags", "tools"],
-    },
-}
+OLLAMA_ARRAY_SCHEMA: dict = {"type": "array", "items": _SUGGESTION_SCHEMA}
 
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)

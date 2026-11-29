@@ -13,6 +13,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from ..url_security import request_with_url_validation
+from .url_utils import host_key
 
 _MIN_DELAY: float = 1.0  # hard floor — cannot be bypassed by config
 
@@ -161,12 +162,11 @@ class RateLimiter:
         self.crawl_delays: Dict[str, float] = {}
         self._session = get_crawl_session()
 
-    def _get_domain(self, url: str) -> str:
-        return urlparse(url).netloc
-
     def _get_crawl_delay(self, domain: str) -> float:
-        if domain in self.crawl_delays:
-            return self.crawl_delays[domain]
+        """The delay for *domain*'s host, from the robots.txt first asked for."""
+        key = host_key(f"//{domain}")
+        if key in self.crawl_delays:
+            return self.crawl_delays[key]
 
         delay = self.default_delay
         if self.respect_robots:
@@ -184,18 +184,19 @@ class RateLimiter:
             except Exception:
                 pass
 
-        self.crawl_delays[domain] = delay
+        self.crawl_delays[key] = delay
         return delay
 
     def wait_if_needed(self, url: str) -> None:
-        domain = self._get_domain(url)
-        delay = self._get_crawl_delay(domain)
+        # www.example.com and example.com are one site and share its delay.
+        key = host_key(url)
+        delay = self._get_crawl_delay(urlparse(url).netloc)
 
-        if domain in self.last_request:
-            elapsed = time.time() - self.last_request[domain]
+        if key in self.last_request:
+            elapsed = time.time() - self.last_request[key]
             if elapsed < delay:
                 jitter = random.uniform(0.5, 1.5)
                 sleep_time = (delay - elapsed) * jitter
                 time.sleep(sleep_time)
 
-        self.last_request[domain] = time.time()
+        self.last_request[key] = time.time()

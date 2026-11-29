@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from ..config import state_db_path
-from .url_utils import canonicalize_url
+from .url_utils import canonicalize_url, host_key
 
 TABLES = ("dredger_imported", "dredger_rejects", "dredger_retry_queue", "dredger_sitemap_cache", "dredger_sites")
 
@@ -297,12 +297,10 @@ class DredgerStore:
 
     def site_stats(self) -> dict[str, dict[str, Any]]:
         """Imported and rejected counts per host, with the latest import time."""
-        from urllib.parse import urlsplit
-
         stats: dict[str, dict[str, Any]] = {}
 
         def bucket(url: str) -> dict[str, Any]:
-            host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+            host = host_key(url)
             return stats.setdefault(host, {"imported": 0, "rejected": 0, "last_imported_at": None})
 
         with _connect(self.db_path, readonly=True) as conn:

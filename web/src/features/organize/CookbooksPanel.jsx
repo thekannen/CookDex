@@ -146,13 +146,12 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
   );
   const rule = raw ? rawRule.trim() : buildRule(rows);
   const [initialRule] = useState(rule);
-  // An outside click doesn't throw away an edit; Cancel or Close does.
+  // An edit isn't lost to a click outside (see Sheet's dirty).
   const dirty =
     name !== (cookbook.name || "") ||
     description !== (cookbook.description || "") ||
     isPublic !== Boolean(cookbook.public) ||
     rule !== initialRule;
-  const [keepNote, setKeepNote] = useState(false);
 
   // Live count of the recipes the filter matches, debounced while typing. A
   // reply for an older filter is dropped, and each count remembers its filter,
@@ -186,18 +185,12 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
   return (
     <Sheet
       onOpenChange={(open) => { if (!open) onCancel(); }}
-      title={<>{isNew ? `New ${singular}` : `Edit “${cookbook.name}”`}</>}
-      description={
-        <>
-          A {singular} shows every recipe that matches its filter. Nothing changes until you apply.
-        </>
-      }
+      title={isNew ? `New ${singular}` : `Edit “${cookbook.name}”`}
+      description={`A ${singular} shows every recipe that matches its filter. Nothing changes until you apply.`}
       bodyClassName="cookbook-editor"
       footer={
         <>
-          <span className="muted tiny" role="status">
-            {keepNote ? "You have unsaved changes. Stage them, or Cancel to discard them." : "Staged with your other changes in Organize."}
-          </span>
+          <span className="muted tiny">Staged with your other changes in Organize.</span>
           <span className="organize-tray-actions">
             <Sheet.Close className="ghost">Cancel</Sheet.Close>
             <button
@@ -225,11 +218,8 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
           </span>
         </>
       }
-      onInteractOutside={(event) => {
-        if (!dirty) return;
-        event.preventDefault();
-        setKeepNote(true);
-      }}
+      dirty={dirty}
+      dirtyNote="You have unsaved changes. Stage them, or Cancel to discard them."
     >
       <div className="welcome-field">
         <label htmlFor="cookbook-name">Name</label>

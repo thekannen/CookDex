@@ -203,6 +203,23 @@ export async function copyText(text) {
   return ok;
 }
 
+// Browser storage can be blocked (private modes, strict settings); what it
+// remembers is a convenience, so a failure reads as nothing stored.
+export function readStored(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+export function writeStored(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // The choice still applies for this visit.
+  }
+}
+
 // "smooth", unless the person asked for reduced motion.
 export function scrollBehavior() {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";

@@ -40,11 +40,9 @@ export default function MissingList({ dimension, onClose }) {
       className="review-sheet-small"
       title={TITLES[dimension] || "Recipes"}
       description={
-        <>
-          {linked
-            ? "From your last scan. Open one to fix it in Mealie, then scan again to update the list."
-            : "From your last scan. Fix these in Mealie, then scan again to update the list."}
-        </>
+        linked
+          ? "From your last scan. Open one to fix it in Mealie, then scan again to update the list."
+          : "From your last scan. Fix these in Mealie, then scan again to update the list."
       }
     >
       {list.isLoading ? (

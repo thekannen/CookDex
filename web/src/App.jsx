@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 
 import { DOCS_URL, NAV_ITEMS, PAGE_META } from "./constants";
-import { api, normalizeErrorMessage, isOwnerRole, setUnauthorizedHandler, userRoleLabel } from "./utils.jsx";
+import { api, normalizeErrorMessage, isOwnerRole, readStored, setUnauthorizedHandler, userRoleLabel, writeStored } from "./utils.jsx";
 import Icon from "./components/Icon";
 import { BrandLockup, BrandMark } from "./components/BrandLogo.jsx";
 import UpdateNotice from "./components/UpdateNotice.jsx";
@@ -15,7 +15,7 @@ import { JOBS } from "./features/tools/catalog.mjs";
 import LibraryPage from "./features/library/LibraryPage";
 import WelcomeWizard, { dismissWelcome, welcomeDismissed } from "./features/welcome/WelcomeWizard";
 import { runsRefetchInterval } from "./features/activity/runsPolling.mjs";
-import { runWasPreview } from "./features/run-results/model.mjs";
+import { hasPreviewMode, isPreview } from "./features/activity/story.mjs";
 
 // The Library is home and loads with the app; every other page is fetched
 // the first time it's opened, which keeps the first load small.
@@ -56,22 +56,6 @@ const THEME_KEY = "cookdex_webui_theme";
 const THEME_CHOICES = ["system", "light", "dark"];
 const THEME_LABELS = { system: "System", light: "Light", dark: "Dark" };
 const nextThemeChoice = (choice) => THEME_CHOICES[(THEME_CHOICES.indexOf(choice) + 1) % THEME_CHOICES.length];
-
-// Storage can be blocked (private modes, strict settings); the app still works.
-function readStored(key) {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function writeStored(key, value) {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // The choice still applies for this visit.
-  }
-}
 
 function useMediaQuery(query) {
   const [matches, setMatches] = useState(() => Boolean(window.matchMedia?.(query).matches));
@@ -294,14 +278,10 @@ export default function App() {
   // written, so a preview is never mistaken for an applied change.
   function runFinishedMessage(run) {
     const title = taskTitleById.get(run.task_id) || run.task_id;
-    const options = run.options || {};
-    const previewable = "dry_run" in options || Boolean(options.workflow);
-    if (previewable && !runWasPreview(run)) {
-      return `${title} finished and applied its changes to Mealie.`;
-    }
-    if (previewable) {
+    if (isPreview(run)) {
       return `${title} preview is ready. Nothing in Mealie changed. Open its output to review what would change.`;
     }
+    if (hasPreviewMode(run)) return `${title} finished and applied its changes to Mealie.`;
     return `${title} finished.`;
   }
 
@@ -320,7 +300,7 @@ export default function App() {
           const title = taskTitleById.get(run.task_id) || run.task_id;
           showNotice(`${title} finished, but something needs attention. Open it under Recent activity in Tools.`, { tone: "warning" });
         } else if (old && run.status === "succeeded") {
-          showNotice(runFinishedMessage(run), { tone: runWasPreview(run) ? "info" : "success" });
+          showNotice(runFinishedMessage(run), { tone: isPreview(run) ? "info" : "success" });
         } else if (old && run.status === "failed") {
           const title = taskTitleById.get(run.task_id) || run.task_id;
           showNotice(`${title} failed. Open it under Recent activity in Tools to see why.`, { tone: "warning" });
@@ -906,19 +886,21 @@ export default function App() {
       </div>
       {/* On a phone the sidebar opens as a dialog: named, focus kept inside, Escape closes it. */}
       <Dialog.Root open={mobileMenu} onOpenChange={setMobileSidebarOpen}>
-        {mobileMenu ? <Dialog.Overlay className="mobile-sidebar-backdrop" /> : null}
         {mobileMenu ? (
-          <Dialog.Content
-            asChild
-            aria-describedby={undefined}
-            // Closing hands focus back to the button that opened the menu.
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              openMenuRef.current?.focus();
-            }}
-          >
-            {sidebar}
-          </Dialog.Content>
+          <>
+            <Dialog.Overlay className="mobile-sidebar-backdrop" />
+            <Dialog.Content
+              asChild
+              aria-describedby={undefined}
+              // Closing hands focus back to the button that opened the menu.
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                openMenuRef.current?.focus();
+              }}
+            >
+              {sidebar}
+            </Dialog.Content>
+          </>
         ) : (
           sidebar
         )}

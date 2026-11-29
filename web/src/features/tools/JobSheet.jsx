@@ -73,7 +73,7 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
         <div className="job-sheet-title">
           <span className="job-icon"><Icon name={info.icon} /></span>
           <div>
-            <Sheet.Title className="review-sheet-title">{info.title}</Sheet.Title>
+            <Sheet.Title>{info.title}</Sheet.Title>
             <p id="job-sheet-blurb" className="muted">{info.blurb}</p>
             <a className="job-docs-link" href={taskDocsUrl(task.task_id)} target="_blank" rel="noreferrer">
               <Icon name="external" /> More about this job

@@ -91,7 +91,7 @@ function PackDialog({ kind, noun, packs, existingNames, staged, onStage, onClose
   return (
     <Sheet
       onOpenChange={(value) => { if (!value) onClose(); }}
-      title={<>Starter {noun.plural}</>}
+      title={`Starter ${noun.plural}`}
       description="Choose a set, untick anything you don't want, and stage the rest. Ones you already have are left out."
       footer={
         <>

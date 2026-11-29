@@ -1,6 +1,6 @@
 import React from "react";
 
-import Icon from "./Icon";
+import LoadError from "./LoadError";
 
 // After an upgrade, a page not opened yet can fail to load (its file is gone
 // from the server), and any page can hit a render error. Either way, say so
@@ -31,18 +31,12 @@ export default class ErrorBoundary extends React.Component {
     const message = String(error?.message || error || "");
     const chunk = /dynamically imported module|Importing a module script failed|Loading chunk|Failed to fetch/i.test(message);
     return (
-      <div className="load-error" role="alert">
-        <Icon name="x-circle" />
-        <div>
-          <strong>{chunk ? "This page couldn't load." : "Something went wrong showing this page."}</strong>
-          <p className="muted">
-            {chunk ? "CookDex was probably updated since this tab opened. Reloading picks up the new version." : message}
-          </p>
-        </div>
-        <button type="button" className="primary small" onClick={() => window.location.reload()}>
-          <Icon name="refresh" /> Reload
-        </button>
-      </div>
+      <LoadError
+        title={chunk ? "This page couldn't load." : "Something went wrong showing this page."}
+        error={chunk ? "CookDex was probably updated since this tab opened. Reloading picks up the new version." : message}
+        onRetry={() => window.location.reload()}
+        retryLabel="Reload"
+      />
     );
   }
 }

@@ -9,10 +9,16 @@ const num = (value) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+/** Whether a run is the kind that previews or applies (most jobs, and automations). */
+export function hasPreviewMode(run) {
+  const options = run?.options || {};
+  return "dry_run" in options || Boolean(options.workflow);
+}
+
 export function isPreview(run) {
   const options = run?.options || {};
   if (options.workflow) return options.workflow.mode !== "apply";
-  if (!("dry_run" in options)) return false;
+  if (!hasPreviewMode(run)) return false;
   return options.dry_run !== false && !options.apply_cleanups;
 }
 
@@ -48,7 +54,7 @@ function liveLabel(status) {
 
 export function runKind(run) {
   const parts = [];
-  if (run?.options && ("dry_run" in run.options || run.options.workflow)) parts.push(isPreview(run) ? "Preview" : liveLabel(run?.status));
+  if (hasPreviewMode(run)) parts.push(isPreview(run) ? "Preview" : liveLabel(run?.status));
   parts.push(run?.schedule_id || run?.triggered_by === "scheduler" ? "automatic" : `started by ${run?.triggered_by || "someone"}`);
   const text = parts.join(" · ");
   return text.charAt(0).toUpperCase() + text.slice(1);

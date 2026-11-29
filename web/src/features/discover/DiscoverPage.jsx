@@ -369,7 +369,7 @@ export default function DiscoverPage({ canImport, onConfirm, onNotice, onError }
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         className="review-sheet-small"
-        title={<>Import up to {amount} new recipes{tagWords.length ? ` tagged ${orList(tagWords)}` : ""}?</>}
+        title={`Import up to ${amount} new recipes${tagWords.length ? ` tagged ${orList(tagWords)}` : ""}?`}
         description={
           <>
             From {enabledCount} source{enabledCount === 1 ? "" : "s"}. Only pages that are real recipes are imported, and

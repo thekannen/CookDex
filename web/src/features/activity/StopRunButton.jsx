@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
@@ -11,18 +11,9 @@ export default function StopRunButton({ runIds, label = "Stop", what = "this job
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
   const ids = (runIds || []).filter(Boolean);
-  // The button and its question replace each other; keep focus with them.
-  const confirmRef = useRef(null);
-  const stopRef = useRef(null);
-  const asked = useRef(false);
-  useEffect(() => {
-    if (asking) {
-      asked.current = true;
-      confirmRef.current?.focus();
-    } else if (asked.current) {
-      stopRef.current?.focus();
-    }
-  }, [asking]);
+  // The button and its question replace each other, so focus moves with
+  // them: to "Stop it", and back to the button after "Keep going".
+  const [keptGoing, setKeptGoing] = useState(false);
 
   const stop = useMutation({
     mutationFn: async () => {
@@ -49,7 +40,7 @@ export default function StopRunButton({ runIds, label = "Stop", what = "this job
 
   if (!asking) {
     return (
-      <button ref={stopRef} type="button" className="ghost small" onClick={() => setAsking(true)} disabled={stop.isPending}>
+      <button type="button" className="ghost small" autoFocus={keptGoing} onClick={() => setAsking(true)} disabled={stop.isPending}>
         <Icon name="x-circle" /> {label}
       </button>
     );
@@ -57,10 +48,10 @@ export default function StopRunButton({ runIds, label = "Stop", what = "this job
   return (
     <span className="stop-run-confirm" role="group" aria-label={`Stop ${what}?`}>
       <span className="muted tiny">Stop {what}? {queued ? "Nothing has changed yet." : "Changes it already made stay."}</span>
-      <button ref={confirmRef} type="button" className="danger small" onClick={() => stop.mutate()} disabled={stop.isPending}>
+      <button type="button" className="danger small" autoFocus onClick={() => stop.mutate()} disabled={stop.isPending}>
         {stop.isPending ? "Stopping…" : "Stop it"}
       </button>
-      <button type="button" className="ghost small" onClick={() => setAsking(false)} disabled={stop.isPending}>
+      <button type="button" className="ghost small" onClick={() => { setKeptGoing(true); setAsking(false); }} disabled={stop.isPending}>
         Keep going
       </button>
     </span>

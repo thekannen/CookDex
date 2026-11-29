@@ -12,6 +12,7 @@ import { useJobRunner } from "../tools/useJobRunner";
 import LoadError from "../../components/LoadError";
 import RunSheet from "../activity/RunSheet";
 import StopRunButton from "../activity/StopRunButton";
+import { useActiveRunOnMount } from "../activity/useActiveRun";
 import { collectItems, filterCollected, runWasPreview, withoutKept } from "../run-results/model.mjs";
 import { describeStep, stepHeading } from "./scanProgress.mjs";
 import MissingList from "./MissingList";
@@ -63,20 +64,10 @@ export default function LibraryPage({
 
   // Coming back while a cleanup is still being applied keeps the findings
   // locked, as Organize does, instead of offering them again mid-apply.
-  useEffect(() => {
-    let active = true;
-    api("/runs")
-      .then((payload) => {
-        const run = (payload?.items || []).find(
-          (r) => r.task_id === "clean-recipes" && !FINISHED.has(r.status) && !runWasPreview(r),
-        );
-        if (active && run) setApplyRunId((current) => current || run.run_id);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
+  useActiveRunOnMount(
+    (run) => run.task_id === "clean-recipes" && !runWasPreview(run),
+    (run) => setApplyRunId((current) => current || run.run_id),
+  );
 
   const applyRun = useRun(applyRunId);
   const applying = Boolean(applyRunId) && !FINISHED.has(applyRun.data?.status);

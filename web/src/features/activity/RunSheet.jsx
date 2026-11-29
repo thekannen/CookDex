@@ -19,9 +19,13 @@ const LIVE = new Set(["queued", "running"]);
 export default function RunSheet({ runId: givenRunId, open, onOpenChange, taskTitle, canApply, onApplyForReal, onError }) {
   // Applying a review from here starts a new run; the sheet follows it, so the
   // preview (and its "Review changes") isn't left one click from a second run.
-  const [appliedRunId, setAppliedRunId] = useState(null);
-  useEffect(() => setAppliedRunId(null), [givenRunId, open]);
-  const runId = appliedRunId || givenRunId;
+  // Remembered with the run it came from, so opening another run drops it.
+  const [applied, setApplied] = useState(null); // { from, id }
+  const runId = applied?.from === givenRunId ? applied.id : givenRunId;
+  function handleOpenChange(next) {
+    if (!next) setApplied(null);
+    onOpenChange(next);
+  }
   const runQuery = useQuery({
     queryKey: ["run", runId],
     queryFn: () => api(`/runs/${runId}`),
@@ -74,7 +78,7 @@ export default function RunSheet({ runId: givenRunId, open, onOpenChange, taskTi
   return (
     <Sheet
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       className="run-sheet"
       title={title}
       description={
@@ -180,8 +184,8 @@ export default function RunSheet({ runId: givenRunId, open, onOpenChange, taskTi
           <RunResultPanel
             run={run}
             taskTitle={taskTitle}
-            canApply={typeof canApply === "function" ? canApply : allowed}
-            onApplied={(newRun) => newRun?.run_id && setAppliedRunId(newRun.run_id)}
+            canApply={canApply}
+            onApplied={(newRun) => newRun?.run_id && setApplied({ from: givenRunId, id: newRun.run_id })}
             onError={onError}
           />
         </>
@@ -220,20 +224,18 @@ export default function RunSheet({ runId: givenRunId, open, onOpenChange, taskTi
 }
 
 const TechnicalLog = React.forwardRef(function TechnicalLog({ run, text, live, open, onOpenChange }, ref) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState(null); // "ok" | "failed"
   const [raw, setRaw] = useState(false);
   const logEnd = useRef(null);
   // While the job runs, keep the newest lines in view.
   useEffect(() => {
     if (live && open) logEnd.current?.scrollIntoView({ block: "nearest" });
   }, [text, live, open, raw]);
-  const [copyFailed, setCopyFailed] = useState(false);
   async function copy() {
     // Clipboard can be blocked; then say so, since the text is still selectable below.
     const ok = await copyText(text);
-    setCopied(ok);
-    setCopyFailed(!ok);
-    setTimeout(() => { setCopied(false); setCopyFailed(false); }, ok ? 1500 : 4000);
+    setCopyState(ok ? "ok" : "failed");
+    setTimeout(() => setCopyState(null), ok ? 1500 : 4000);
   }
   return (
     <details ref={ref} className="run-technical" open={open} onToggle={(e) => onOpenChange?.(e.currentTarget.open)}>
@@ -244,7 +246,7 @@ const TechnicalLog = React.forwardRef(function TechnicalLog({ run, text, live, o
       </p>
       <div className="run-technical-actions">
         <button type="button" className="ghost small" onClick={copy} disabled={!text}>
-          <Icon name="copy" /> {copied ? "Copied" : copyFailed ? "Select the text and copy it" : "Copy log"}
+          <Icon name="copy" /> {copyState === "ok" ? "Copied" : copyState === "failed" ? "Select the text and copy it" : "Copy log"}
         </button>
         <a className="ghost small button-link" href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`} download={`cookdex-${run.task_id}-${run.run_id.slice(0, 8)}.log`}>
           <Icon name="download" /> Download

@@ -86,7 +86,7 @@ function ImportPreview({ plan, backend, onStage, onClose }) {
   return (
     <Sheet
       onOpenChange={(value) => { if (!value) onClose(); }}
-      title={<>{changes.length ? `Stage ${changes.length} change${changes.length === 1 ? "" : "s"} from this file?` : "Nothing to import"}</>}
+      title={changes.length ? `Stage ${changes.length} change${changes.length === 1 ? "" : "s"} from this file?` : "Nothing to import"}
       description={
         <>
           {changes.length

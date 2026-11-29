@@ -5,6 +5,7 @@ import { formatDistanceToNow } from "date-fns";
 import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import StopRunButton from "../activity/StopRunButton";
+import { useActiveRunOnMount } from "../activity/useActiveRun";
 import { api, scrollBehavior } from "../../utils.jsx";
 import { useOrganizeList } from "./useOrganizeList";
 import { FilterChips, StagedRow, TableHead } from "./OrganizeTable";
@@ -84,21 +85,13 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
 
   // Coming back to the page (or reloading it) while changes are still being
   // applied shows that, instead of the old list with nothing happening.
-  useEffect(() => {
-    let active = true;
-    api("/runs")
-      .then((payload) => {
-        const run = (payload?.items || []).find((r) => r.task_id === "organize-apply" && !FINISHED.has(r.status));
-        if (active && run) {
-          setApplyBackup(run.options?.backup_first !== false);
-          setApplyRunId((current) => current || run.run_id);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
+  useActiveRunOnMount(
+    (run) => run.task_id === "organize-apply",
+    (run) => {
+      setApplyBackup(run.options?.backup_first !== false);
+      setApplyRunId((current) => current || run.run_id);
+    },
+  );
 
   useEffect(() => {
     if (!applyRunId || !FINISHED.has(applyRun.data?.status)) return;
@@ -343,7 +336,7 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
       <Sheet
         open={reviewOpen}
         onOpenChange={setReviewOpen}
-        title={<>Apply {changes.length} change{changes.length === 1 ? "" : "s"} to Mealie?</>}
+        title={`Apply ${changes.length} change${changes.length === 1 ? "" : "s"} to Mealie?`}
         description={
           <>
             {changes.some((c) => c.op === "merge" && ["tags", "categories", "tools"].includes(c.kind)) ? "Merges move recipes to the kept name and update cookbook filters. " : ""}

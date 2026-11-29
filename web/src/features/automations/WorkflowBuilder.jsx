@@ -36,15 +36,14 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
   const [picking, setPicking] = useState(!workflow?.steps?.length);
   const [openStep, setOpenStep] = useState(null);
 
-  // An outside click doesn't throw away a half-built automation; Cancel does.
+  // A half-built automation isn't lost to a click outside (see Sheet's dirty).
   const snapshot = JSON.stringify({ name, choice, mode, backupFirst, stopOnError, enabled, steps });
   const [initialSnapshot] = useState(snapshot);
   const dirty = snapshot !== initialSnapshot;
-  const [keepNote, setKeepNote] = useState(false);
 
   const draft = { name, trigger: triggerFromChoice(choice), mode, backup_first: backupFirst, steps };
   const sentence = describeWorkflow(draft, jobTitle);
-  const catalog = useMemo(() => groupJobs(tasks.filter((t) => !t.hidden)), [tasks]);
+  const catalog = useMemo(() => groupJobs(tasks), [tasks]);
 
   function addStep(taskId) {
     const step = withKey({ task_id: taskId, options: {} });
@@ -83,7 +82,7 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
       className="builder-sheet"
       head={
         <div className="builder-head">
-          <Sheet.Title className="review-sheet-title">{workflow ? "Edit automation" : "New automation"}</Sheet.Title>
+          <Sheet.Title>{workflow ? "Edit automation" : "New automation"}</Sheet.Title>
           <input
             className="builder-name"
             value={name}
@@ -100,20 +99,13 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
       bodyClassName="builder-body"
       footer={
         <>
-          {keepNote ? (
-            <span className="muted tiny" role="status">You have unsaved changes. Save them, or Cancel to discard them.</span>
-          ) : null}
           <Sheet.Close className="ghost">Cancel</Sheet.Close>
           <button type="button" className="primary" onClick={save} disabled={busy || !steps.length}>
             <Icon name="save" /> Save automation
           </button>
         </>
       }
-      onInteractOutside={(event) => {
-        if (!dirty) return;
-        event.preventDefault();
-        setKeepNote(true);
-      }}
+      dirty={dirty}
     >
       <section className="builder-block" aria-labelledby="builder-when">
         <h4 id="builder-when"><Icon name="clock" /> When it runs</h4>

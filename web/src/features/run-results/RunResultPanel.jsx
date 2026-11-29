@@ -194,7 +194,7 @@ export function ReviewSheet({ open, onOpenChange, run, target: givenTarget, task
     <Sheet
       open={open}
       onOpenChange={onOpenChange}
-      title={<>{reviewable ? `Review ${taskTitle}` : `${taskTitle}: what changed`}</>}
+      title={reviewable ? `Review ${taskTitle}` : `${taskTitle}: what changed`}
       description={
         <>
           {reviewable

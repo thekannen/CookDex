@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 
@@ -14,6 +16,19 @@ def reset_mealie_slots():
 
     yield
     mealie_slots.use_for_web_ui(None)
+
+
+@pytest.fixture(autouse=True)
+def reset_module_state():
+    """Start every test with no Discover signing key and no counted sign-in attempts."""
+    # Only modules already imported can hold state, so nothing is imported just to reset it.
+    responsible_use = sys.modules.get("cookdex.webui_server.responsible_use")
+    if responsible_use:
+        assert hasattr(responsible_use, "_signing_key")  # a rename mustn't turn this into a no-op
+        responsible_use._signing_key = None
+    auth = sys.modules.get("cookdex.webui_server.routers.auth")
+    if auth:
+        auth._limiter._attempts.clear()
 
 
 @pytest.fixture(autouse=True)

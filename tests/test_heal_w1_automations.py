@@ -146,7 +146,8 @@ def test_an_approval_covers_the_steps_it_was_given(tmp_path: Path):
     record = store.new_record(store.BUILTINS[0])
     store.set_approved(state, record, True)
     assert store.is_approved(state, record)
-    for change in ({"steps": [{"task_id": "clean-recipes", "options": {}}]}, {"backup_first": True}, {"mode": "preview"}):
+    for change in ({"steps": [{"task_id": "clean-recipes", "options": {}}]}, {"backup_first": True}, {"mode": "preview"},
+                   {"stop_on_error": False}):
         assert not store.is_approved(state, {**record, **change})
     # A new name isn't a new job.
     assert store.is_approved(state, {**record, "name": "Renamed"})

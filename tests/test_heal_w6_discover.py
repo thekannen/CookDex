@@ -144,6 +144,8 @@ def test_a_preview_doesnt_list_recipes_already_in_mealie(store, monkeypatch):  #
     provider = _Provider(["https://example.com/recipe"])
     assert _preview_found(store, monkeypatch, provider) == []
     assert provider.imported == []
+    # A preview writes nothing to Discover's own records either.
+    assert (store.imported_count(), store.rejected_count(), store.retry_count()) == (0, 0, 0)
 
 
 def test_a_preview_still_runs_when_mealie_cant_be_read(store, monkeypatch, capsys):  # noqa: F811

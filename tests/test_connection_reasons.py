@@ -182,3 +182,10 @@ def test_the_ssh_binarys_key_copy_is_made_in_memory(tmp_path: Path) -> None:
     key.chmod(0o644)
     with db_detect._key_ssh_accepts(str(key)) as used:
         assert used.startswith("/dev/shm/")
+
+
+def test_the_ssh_catch_all_names_only_the_error_type() -> None:
+    """An unrecognised SSH error may quote a URL or key text; none of it is repeated."""
+    leaky = _named("SomethingOdd")(f"while sending {URL} with AAAAC3NzaC1lZDI1NTE5AAAAIKey")
+    reason = describe_connection_error(leaky, ssh="cookdex@mealie.lan")
+    assert reason == "The SSH connection failed (cookdex@mealie.lan) (SomethingOdd)."

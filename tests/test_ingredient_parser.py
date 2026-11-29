@@ -821,3 +821,24 @@ def test_run_parser_keeps_the_line_as_written_in_original_text(tmp_path):
     assert sent_lines == ["1 1/2 cups milk", "1 inch piece ginger"]
     patched = client.patch_recipe_ingredients.call_args.args[1]
     assert [item["originalText"] for item in patched] == ["1 ½ cups milk", '1" piece ginger']
+
+
+@pytest.mark.parametrize(("now", "saved"), [("t0", True), ("t1", False)])
+def test_the_mid_run_check_works_on_prefetched_recipes(tmp_path, monkeypatch, now, saved):
+    """List rows have no ingredients, so the prefetch reads them; the check before saving must still run."""
+    full = {**_plain_recipe(), "updatedAt": "t0"}
+    row = {"slug": "plain", "name": "plain", "hasParsedIngredients": False, "tags": [], "updatedAt": "t0"}
+
+    class PrefetchClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def get_recipe(self, slug):
+            return dict(full)
+
+    monkeypatch.setattr(ingredient_parser, "MealieApiClient", PrefetchClient)
+    client = _run_client(row, [_parsed("flour"), _parsed("milk")])
+    client.get_recipe.return_value = {**full, "updatedAt": now}  # just before saving
+    summary = ingredient_parser.run_parser(client, _run_config(tmp_path))
+    assert client.patch_recipe_ingredients.called is saved
+    assert summary.changed_during_run == (0 if saved else 1)

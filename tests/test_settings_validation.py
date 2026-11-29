@@ -43,16 +43,20 @@ def _owner(app) -> Iterator[TestClient]:
         ("OLLAMA_URL", "http://metadata.google.internal/api"),
         ("OPENAI_BASE_URL", "litellm:4000/v1"),
         ("MEALIE_URL", "mealie.lan"),
+        ("MEALIE_DB_URL", "mysql://mealie:pw@db.lan/mealie"),
     ],
 )
 def test_a_value_jobs_cannot_use_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str, value: str) -> None:
     app = make_app(tmp_path, monkeypatch)[0]
     with _owner(app) as client:
         before = app.state.services.state.list_settings()
+        before_secrets = app.state.services.state.list_encrypted_secrets()
         response = client.put(f"{BASE}/settings", json={"env": {key: value}}, headers=_CSRF)
         assert response.status_code == 422, response.text
-        assert key in response.json()["detail"]
+        if key != "MEALIE_DB_URL":  # its message explains the format instead
+            assert key in response.json()["detail"]
         assert app.state.services.state.list_settings() == before
+        assert app.state.services.state.list_encrypted_secrets() == before_secrets
 
 
 def test_good_values_are_saved_trimmed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,3 +103,14 @@ def test_pasted_keys_are_trimmed_by_the_api(tmp_path: Path, monkeypatch: pytest.
     services = app.state.services
     stored = services.state.list_encrypted_secrets()["OPENAI_API_KEY"]
     assert services.cipher.decrypt(stored) == "sk-pasted-key"
+
+
+def test_the_settings_section_is_trimmed_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Values sent under 'settings' (not only 'env') are checked and trimmed."""
+    app = make_app(tmp_path, monkeypatch)[0]
+    with _owner(app) as client:
+        response = client.put(f"{BASE}/settings", json={"settings": {"OPENAI_MODEL": "  gpt-4o-mini \n"}}, headers=_CSRF)
+        assert response.status_code == 200, response.text
+        refused = client.put(f"{BASE}/settings", json={"settings": {"MEALIE_MAX_PARALLEL_REQUESTS": "99"}}, headers=_CSRF)
+        assert refused.status_code == 422
+    assert app.state.services.state.list_settings()["OPENAI_MODEL"] == "gpt-4o-mini"

@@ -361,3 +361,15 @@ def test_filtered_recipe_lists_are_ordered_too(monkeypatch):
     monkeypatch.setattr(client, "request_json", lambda method, url, **kw: calls.append(url) or {"items": [], "next": None})
     client.get_paginated("/recipes?queryFilter=x")
     assert "orderBy=slug&orderDirection=asc" in calls[0]
+
+
+def test_a_next_link_without_the_order_keeps_it(monkeypatch):
+    client = MealieApiClient(base_url="http://mealie.test/api", api_key="k")
+    calls: list[str] = []
+    pages = iter([
+        {"items": [{"id": "1", "slug": "a"}], "next": "/recipes?page=2&perPage=1"},
+        {"items": [{"id": "2", "slug": "b"}], "next": None},
+    ])
+    monkeypatch.setattr(client, "request_json", lambda method, url, **kw: calls.append(url) or next(pages))
+    assert [r["slug"] for r in client.get_recipes(per_page=1)] == ["a", "b"]
+    assert all("orderBy=slug&orderDirection=asc" in call for call in calls)

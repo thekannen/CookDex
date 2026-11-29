@@ -73,7 +73,7 @@ def test_a_newer_state_db_is_left_alone(tmp_path):
     assert tables == {"future"}
 
 
-@pytest.mark.parametrize("start", [1, 2, 3])
+@pytest.mark.parametrize("start", [1, 2, 3, 4])
 def test_migrating_from_an_older_version_keeps_rows(tmp_path, start):
     path = str(tmp_path / "state.db")
     assert migrate(path, MIGRATIONS[:start]) == list(range(1, start + 1))

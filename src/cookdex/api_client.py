@@ -336,10 +336,14 @@ class MealieApiClient:
         if "perPage=" not in next_url and "per_page=" not in next_url:
             join_char = "&" if "?" in next_url else "?"
             next_url = f"{next_url}{join_char}perPage={per_page}"
-        if order_by and "orderBy=" not in next_url:
-            next_url = f"{next_url}&orderBy={order_by}&orderDirection=asc"
+        def ordered(url: str) -> str:
+            # Every page, not only the first: a next link that leaves the
+            # order out would otherwise read the rest unsorted.
+            if order_by and "orderBy=" not in url:
+                url = f"{url}{'&' if '?' in url else '?'}orderBy={order_by}&orderDirection=asc"
+            return url
 
-        data = collect_pages(lambda url: self.request_json("GET", url, timeout=timeout), next_url, on_page)
+        data = collect_pages(lambda url: self.request_json("GET", ordered(url), timeout=timeout), next_url, on_page)
         return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
     def count_paginated(self, path_or_url: str, *, timeout: int | None = None) -> int:

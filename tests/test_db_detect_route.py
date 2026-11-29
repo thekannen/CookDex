@@ -81,3 +81,23 @@ def test_detect_says_when_it_replaced_a_saved_connection_string(tmp_path: Path, 
         assert "replacing the connection string saved before" in first["detail"]
         again = client.post(f"{BASE}/settings/detect/db", json={"ssh_host": "mealie.lan"}, headers=_CSRF).json()
         assert "replacing" not in again["detail"]
+
+
+def test_detect_under_a_weak_master_key_saves_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Detect saves a password; with a weak master key it mustn't store one."""
+    from cookdex.webui_server.settings import WebUISettings
+
+    found = {"MEALIE_PG_HOST": "localhost", "MEALIE_PG_USER": "mealie", "MEALIE_PG_PASS": PASSWORD}
+    called: list[tuple] = []
+    monkeypatch.setattr(settings_api, "_detect_db_credentials",
+                        lambda *a: called.append(a) or (True, "Detected postgres credentials.", found))
+    app = make_app(tmp_path, monkeypatch)[0]
+    # A property on the class wins over the frozen instance's field.
+    monkeypatch.setattr(WebUISettings, "weak_master_key", property(lambda _self: True), raising=False)
+    with _owner(app) as client:
+        services = app.state.services
+        body = client.post(f"{BASE}/settings/detect/db", json={"ssh_host": "mealie.lan"}, headers=_CSRF).json()
+    assert body["ok"] is False and "weak default" in body["detail"]
+    assert called == []
+    assert "MEALIE_DB_URL" not in services.state.list_encrypted_secrets()
+    assert "MEALIE_DB_SSH_HOST" not in services.state.list_settings()

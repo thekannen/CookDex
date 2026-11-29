@@ -97,16 +97,26 @@ class FakeMealie:
         response._content = data or b""
         return response
 
+    # Set to make Mealie store an upload under another name, as it does for a clash.
+    rename_assets: dict = {}
+    # Set to make the next asset upload fail.
+    asset_upload_fails = False
+
     def _request_raw(self, method, path, files=None, data=None, timeout=None):
         slug = re.match(r"^/recipes/([^/]+)/assets$", path).group(1)
         self.calls.append("asset")
+        # Mealie's asset route needs all three form fields.
+        assert data and data["name"] and "icon" in data and data["extension"], data
+        if self.asset_upload_fails:
+            raise _http_error(500)
         recipe = self.recipes[slug]
         file_name, content = files["file"]
-        self.assets[(recipe["id"], file_name)] = content
-        recipe.setdefault("assets", []).append({"name": data["name"], "icon": data["icon"], "fileName": file_name})
+        stored = self.rename_assets.get(file_name, file_name)
+        self.assets[(recipe["id"], stored)] = content
+        recipe.setdefault("assets", []).append({"name": data["name"], "icon": data["icon"], "fileName": stored})
         response = requests.Response()
         response.status_code = 200
-        response._content = json.dumps({"fileName": file_name}).encode()
+        response._content = json.dumps({"fileName": stored}).encode()
         return response
 
     # writing

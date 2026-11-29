@@ -8,7 +8,7 @@ Nothing on this router writes to Mealie.
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -68,11 +68,35 @@ def _runs_task(run: dict[str, Any], task_id: str) -> bool:
     return bool(spec) and any(step.get("task_id") == task_id for step in spec.get("steps") or [])
 
 
-def _latest(runs: list[dict[str, Any]], task_id: str, *, preview: bool | None = None) -> dict[str, Any] | None:
+# Which preview groups each Clean Recipe Library operation finds.
+CLEANUP_OPERATIONS = {"run_dedup": ("duplicate",), "run_junk": ("junk", "review"), "run_names": ("rename", "name_clash")}
+# Clean Up Duplicates targets that look at tags or categories ("both" is foods and units).
+TAXONOMY_TARGETS = {"taxonomy", "tags", "categories"}
+
+
+def _task_options(run: dict[str, Any], task_id: str) -> dict[str, Any]:
+    """The options *task_id* ran with in *run*, on its own or as an automation step."""
+    spec = _workflow(run)
+    if spec is None:
+        return run.get("options") or {}
+    step = next((s for s in spec.get("steps") or [] if s.get("task_id") == task_id), None)
+    return (step or {}).get("options") or {}
+
+
+def _latest(
+    runs: list[dict[str, Any]],
+    task_id: str,
+    *,
+    preview: bool | None = None,
+    covers: Callable[[dict[str, Any]], bool] | None = None,
+) -> dict[str, Any] | None:
+    """The newest succeeded run of *task_id*; *covers* picks by the options it ran with."""
     for run in runs:  # newest first
         if not _runs_task(run, task_id) or run.get("status") != "succeeded":
             continue
         if preview is not None and _is_preview(run) != preview:
+            continue
+        if covers is not None and not covers(_task_options(run, task_id)):
             continue
         return run
     return None
@@ -216,23 +240,43 @@ def build_library(services: Services) -> dict[str, Any]:
     # Scans from before this list existed have no file; a new scan adds it.
     can_list = (services.settings.config_root / "reports" / MISSING_REPORT_NAME).is_file()
 
-    # Cleanup findings come from the latest preview, unless a live cleanup ran
-    # after it: then those items may already be gone, so ask for a new scan.
-    preview = _latest(runs, "clean-recipes", preview=True)
-    live = _latest(runs, "clean-recipes", preview=False)
-    # ">=": runs started in the same clock tick (Windows timers are coarse)
-    # count as stale, since showing findings a cleanup already acted on is worse.
-    cleanup_stale = bool(preview and live and str(live.get("created_at")) >= str(preview.get("created_at")))
-    if preview and not cleanup_stale:
-        grouped = _cleanup_items(_results(services, preview, "clean-recipes"), kept_store.all_kept(services.state))
-        review = {"type": "review", "run_id": preview["run_id"]}
+    # Each cleanup finding comes from the latest preview that ran its operation
+    # (a names-only preview says nothing about duplicates), unless a live
+    # cleanup with that operation ran after it: then those items may already
+    # be gone, so ask for a new scan.
+    kept = kept_store.all_kept(services.state)
+    grouped: dict[str, list[dict[str, Any]]] = {group: [] for groups in CLEANUP_OPERATIONS.values() for group in groups}
+    group_run: dict[str, str] = {}
+    items_by_run: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for option, groups in CLEANUP_OPERATIONS.items():
+        def covers(options: dict[str, Any], option: str = option) -> bool:
+            return options.get(option, True) is not False
+
+        preview = _latest(runs, "clean-recipes", preview=True, covers=covers)
+        live = _latest(runs, "clean-recipes", preview=False, covers=covers)
+        # ">=": runs started in the same clock tick (Windows timers are coarse)
+        # count as stale, since showing findings a cleanup already acted on is worse.
+        if preview is None or (live and str(live.get("created_at")) >= str(preview.get("created_at"))):
+            continue
+        run_id = str(preview["run_id"])
+        if run_id not in items_by_run:  # one preview usually ran all three
+            items_by_run[run_id] = _cleanup_items(_results(services, preview, "clean-recipes"), kept)
+        items = items_by_run[run_id]
+        for group in groups:
+            grouped[group] = items[group]
+            group_run[group] = run_id
+    cleanup_scanned = bool(group_run)
+    if cleanup_scanned:
+        def review(group: str, label: str) -> dict[str, Any]:
+            return {"type": "review", "run_id": group_run[group], "groups": [group], "label": label}
+
         if grouped["junk"]:
             findings.append({
                 "id": "not-recipes", "severity": "high", "count": len(grouped["junk"]),
                 "title": "{n} entries aren't recipes", "title_one": "1 entry isn't a recipe",
                 "detail": "No ingredients and no usable steps.",
                 "examples": _examples(grouped["junk"]),
-                "action": {**review, "groups": ["junk"], "label": "Review"},
+                "action": review("junk", "Review"),
             })
         if grouped["duplicate"]:
             findings.append({
@@ -240,7 +284,7 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title": "{n} duplicate recipes", "title_one": "1 duplicate recipe",
                 "detail": "Same source as another recipe. The most complete copy is kept, and removed ones can be restored.",
                 "examples": _examples(grouped["duplicate"]),
-                "action": {**review, "groups": ["duplicate"], "label": "Review"},
+                "action": review("duplicate", "Review"),
             })
         if grouped["review"]:
             findings.append({
@@ -248,7 +292,7 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title": "{n} entries might not be recipes", "title_one": "1 entry might not be a recipe",
                 "detail": "Nothing is removed unless you choose to. A stronger setting on Clean up the recipe list removes the clearest ones for you.",
                 "examples": _examples(grouped["review"]),
-                "action": {**review, "groups": ["review"], "label": "Decide"},
+                "action": review("review", "Decide"),
             })
         if grouped["rename"]:
             findings.append({
@@ -256,7 +300,7 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title": "{n} names could be cleaner", "title_one": "1 name could be cleaner",
                 "detail": "Web-address names, shouting and SEO extras like \"| Easy Homemade …\". Cleaned-up names are suggested, and you can edit them first.",
                 "examples": [f"{i.get('old_name')} → {i.get('new_name')}" for i in grouped["rename"][:2]],
-                "action": {**review, "groups": ["rename"], "label": "Review"},
+                "action": review("rename", "Review"),
             })
         if grouped["name_clash"]:
             findings.append({
@@ -265,10 +309,13 @@ def build_library(services: Services) -> dict[str, Any]:
                 "title_one": "1 cleaned-up name would match another recipe",
                 "detail": "These are often the same dish imported twice. Look them over, or give one a name of its own before applying.",
                 "examples": [f"{i.get('old_name')} → {i.get('new_name')}" for i in grouped["name_clash"][:2]],
-                "action": {**review, "groups": ["name_clash"], "label": "Look over"},
+                "action": review("name_clash", "Look over"),
             })
 
-    taxonomy = _latest(runs, "cleanup-duplicates", preview=True)
+    taxonomy = _latest(
+        runs, "cleanup-duplicates", preview=True,
+        covers=lambda options: str(options.get("target") or "both") in TAXONOMY_TARGETS,
+    )
     if taxonomy:
         summary = _summary(_results(services, taxonomy, "cleanup-duplicates"), "Tag & Category Duplicates")
         count = int(summary.get("Tags Merge Candidates") or 0) + int(summary.get("Categories Merge Candidates") or 0)
@@ -317,7 +364,7 @@ def build_library(services: Services) -> dict[str, Any]:
         "last_scanned_at": health.get("finished_at") if health else None,
         # The detailed report is a file under reports/; if it's gone (a volume
         # that wasn't kept), findings can't be trusted, so ask for a new scan.
-        "needs_scan": health is None or preview is None or cleanup_stale or (health is not None and not coverage),
+        "needs_scan": health is None or not cleanup_scanned or (health is not None and not coverage),
         "recipes": total,
         "score": _score(coverage),
         "findings": findings,

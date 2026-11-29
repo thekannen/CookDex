@@ -1,14 +1,78 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import signal
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock, local
 from typing import Any, Iterator
 
+from ..deleted_recipes import RUN_ID_ENV
 from .migrations import hash_token
+
+logger = logging.getLogger(__name__)
+
+
+
+# Where Linux shows each process's environment and parent; tests point it elsewhere.
+_PROC = Path("/proc")
+
+
+def _orphaned_job(pgid: int, run_id: str) -> str:
+    """Whether the process leading *pgid* is that run's job, left behind by a
+    server that's gone: "yes", or why it's left alone ("" when there's nothing
+    to say, like a process that's already gone)."""
+    if pgid <= 1 or pgid == os.getpid() or (hasattr(os, "getpgrp") and pgid == os.getpgrp()):
+        return ""
+    if not _PROC.is_dir():
+        return "this system can't show whether it's still that run's job"
+    try:
+        environ = (_PROC / str(pgid) / "environ").read_bytes()
+        stat = (_PROC / str(pgid) / "stat").read_text()
+    except OSError:
+        return ""  # gone
+    if f"{RUN_ID_ENV}={run_id}".encode() not in environ.split(b"\0"):
+        return ""  # the id now belongs to another process
+    # A job whose server died is handed to init (pid 1). One with another
+    # parent still has its server: another CookDex using this state.db.
+    parent = stat.rpartition(")")[2].split()[1:2]
+    if parent != ["1"]:
+        return "its CookDex server is still running"
+    return "yes"
+
+
+def end_process_group(pgid: int, run_id: str, *, grace_seconds: float = 2.0) -> bool:
+    """End a job left running by a server that crashed. True when one was ended.
+
+    Only a job whose identity can be checked (Linux) is ended; anywhere else,
+    or while its server is still alive, it's left alone with a warning.
+    """
+    verdict = _orphaned_job(pgid, run_id)
+    if verdict != "yes":
+        if verdict:
+            logger.warning("Run %s may still be running as process %s, left alone: %s", run_id, pgid, verdict)
+        return False
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except OSError:
+        return False  # already gone, or not ours to signal
+    deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except OSError:
+            return True
+        time.sleep(0.1)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass
+    return True
 
 
 VALID_USER_ROLES = frozenset({"owner", "editor"})
@@ -505,6 +569,12 @@ class StateStore:
                     (status, started_at, finished_at, exit_code, error_text, run_id),
                 )
 
+    def set_run_process_group(self, run_id: str, pgid: int | None) -> None:
+        """Remember the process group a run's job runs in (None once it's done)."""
+        with self._write_lock:
+            with self._connect() as conn:
+                conn.execute("UPDATE runs SET process_group = ? WHERE run_id = ?;", (pgid, run_id))
+
     def set_run_warning(self, run_id: str, warning: str | None) -> None:
         """Note that a run finished but didn't do all it set out to (None clears it)."""
         with self._write_lock:
@@ -538,8 +608,17 @@ class StateStore:
 
         The run queue lives in memory, so after a restart nothing will ever
         pick up a queued run or finish a running one. Without this they show
-        as active forever. Returns how many rows were updated.
+        as active forever. A job a crashed server left running is ended first,
+        so it can't keep writing beside a new run. Returns how many rows were
+        updated.
         """
+        with self._connect(readonly=True) as conn:
+            orphans = conn.execute(
+                "SELECT run_id, process_group FROM runs WHERE status = 'running' AND process_group IS NOT NULL;"
+            ).fetchall()
+        for row in orphans:
+            if end_process_group(int(row["process_group"]), str(row["run_id"])):
+                logger.warning("Ended run %s, left running by an earlier CookDex", row["run_id"])
         now = utc_now_iso()
         with self._write_lock:
             with self._connect() as conn:

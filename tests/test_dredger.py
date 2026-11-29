@@ -533,6 +533,9 @@ class _SuccessfulImporter:
     def __init__(self, *_args, **_kwargs) -> None:
         pass
 
+    def load_source_index(self) -> None:
+        pass
+
     def import_recipe(self, _url: str):
         return True, None, False
 

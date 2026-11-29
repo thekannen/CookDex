@@ -7,6 +7,7 @@ deletes a recipe it saves a copy in CookDex's data directory, next to state.db::
     deleted-recipes/<id>/recipe.json   the recipe as Mealie returned it
     deleted-recipes/<id>/export.zip    Mealie's own zip export, when it has one
     deleted-recipes/<id>/image.webp    the image, when there's no zip to hold it
+    deleted-recipes/<id>/assets/       the recipe's attached files (step images among them)
 
 The copy is written and read back before the delete is sent; if that fails,
 the recipe stays in Mealie.
@@ -15,8 +16,14 @@ Restoring prefers Mealie's zip import (``POST /recipes/create/zip``), which
 keeps the recipe whole. When there's no zip, or Mealie won't take it, the
 recipe is created again from the saved JSON: the fields are copied over, tags,
 categories, tools, foods and units are linked again by name (and made again if
-they're gone), and the image is uploaded. Either way the recipe's web address
-(slug) and id can change.
+they're gone), and the image is uploaded. Either way the attached files are
+uploaded again, and the recipe's web address (slug) and id can change. What
+can't come back (comments, ratings, meal-plan links...) is listed in the
+copy's ``not_restored``.
+
+A restore that fails after Mealie made the recipe removes it again, and one
+is refused while a recipe of the same name or web source was added to Mealie
+since the deletion (an earlier restore that went through after all, say).
 
 Copies are kept for ``DELETED_RECIPES_KEEP_DAYS`` days (30 by default); the
 web UI's housekeeping removes older ones.
@@ -35,6 +42,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import requests
+from slugify import slugify
 
 from .api_client import MealieApiClient, mealie_unreachable
 from .config import state_db_path
@@ -49,6 +57,19 @@ RUN_ID_ENV = "COOKDEX_RUN_ID"
 TRIGGERED_BY_ENV = "COOKDEX_TRIGGERED_BY"
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$")
+_ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}$")
+ASSETS_DIR = "assets"
+MAX_ASSET_BYTES = 50 * 1024 * 1024
+
+# What a restore never brings back, whichever way it goes.
+NOT_RESTORED = [
+    "When it was added, last made and last changed",
+    "Comments",
+    "Ratings and favourites",
+    "Meal-plan entries and shopping-list items that used it",
+    "Other recipes' links to it as an ingredient",
+    "Share links",
+]
 
 # Fields Mealie sets itself; a recipe made again from a copy gets new ones.
 _SERVER_FIELDS = {
@@ -149,6 +170,15 @@ def _zip_recipe(archive: bytes) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _not_restored(recipe: dict[str, Any], *, assets_saved: bool) -> list[str]:
+    out = list(NOT_RESTORED)
+    if recipe.get("assets") and not assets_saved:
+        out.append("Attached files and step images")
+    if any(isinstance(i, dict) and i.get("referencedRecipe") for i in recipe.get("recipeIngredient") or []):
+        out.append("Its own links to other recipes (they come back as text)")
+    return out
+
+
 def _zip_image(archive: bytes) -> bytes | None:
     try:
         with zipfile.ZipFile(io.BytesIO(archive)) as zf:
@@ -213,6 +243,7 @@ class RecipeArchive:
                 image = self.client.get_recipe_image(str(recipe["id"]))
             except requests.HTTPError as exc:
                 raise CopyError(f"Couldn't read the recipe's image to keep a copy: {exc}") from exc
+        assets = self._download_assets(recipe)
 
         moment = _now()
         entry_id = f"{moment.strftime('%Y%m%dT%H%M%SZ')}-{re.sub(r'[^a-z0-9-]+', '-', slug.lower())[:60].strip('-') or 'recipe'}-{uuid.uuid4().hex[:8]}"
@@ -229,6 +260,8 @@ class RecipeArchive:
             "triggered_by": triggered_by if triggered_by is not None else os.environ.get(TRIGGERED_BY_ENV, ""),
             "has_export": archive is not None,
             "has_image": archive is not None and _zip_image(archive) is not None or image is not None,
+            "assets": len(assets),
+            "not_restored": _not_restored(recipe, assets_saved=True),
             **_counts(recipe),
         }
         try:
@@ -238,16 +271,42 @@ class RecipeArchive:
                 _write_bytes(folder / "export.zip", archive)
             if image is not None:
                 _write_bytes(folder / "image.webp", image)
+            if assets:
+                (folder / ASSETS_DIR).mkdir()
+                for file_name, data in assets.items():
+                    _write_bytes(folder / ASSETS_DIR / file_name, data)
             meta["size_bytes"] = _dir_size(folder)
             _write_json(folder / "meta.json", meta)
-            self._verify(folder, recipe, archive, image)
+            self._verify(folder, recipe, archive, image, assets)
         except (OSError, CopyError, ValueError) as exc:
             shutil.rmtree(folder, ignore_errors=True)
             raise CopyError(f"Couldn't save a copy in {self.root}: {exc}") from exc
         return meta
 
+    def _download_assets(self, recipe: dict[str, Any]) -> dict[str, bytes]:
+        """The recipe's attached files by file name. Any one that can't be read fails the copy."""
+        out: dict[str, bytes] = {}
+        for asset in recipe.get("assets") or []:
+            file_name = str(asset.get("fileName") or "") if isinstance(asset, dict) else ""
+            if not _ASSET_NAME_RE.match(file_name) or ".." in file_name:
+                raise CopyError(f"The recipe has an attached file CookDex can't save safely: {file_name!r}")
+            try:
+                response = self.client.request(
+                    "GET", f"/media/recipes/{recipe.get('id')}/assets/{file_name}", timeout=120
+                )
+            except requests.HTTPError as exc:
+                raise CopyError(f"Couldn't read the attached file {file_name} to keep a copy: {exc}") from exc
+            if response.status_code != 200:
+                raise CopyError(f"Couldn't read the attached file {file_name} to keep a copy ({response.status_code}).")
+            if len(response.content) > MAX_ASSET_BYTES:
+                raise CopyError(f"The attached file {file_name} is over {MAX_ASSET_BYTES // (1024 * 1024)} MB, too big to keep a copy of.")
+            out[file_name] = response.content
+        return out
+
     @staticmethod
-    def _verify(folder: Path, recipe: dict[str, Any], archive: bytes | None, image: bytes | None) -> None:
+    def _verify(
+        folder: Path, recipe: dict[str, Any], archive: bytes | None, image: bytes | None, assets: dict[str, bytes]
+    ) -> None:
         saved = json.loads((folder / "recipe.json").read_text(encoding="utf-8"))
         if saved.get("slug") != recipe.get("slug") or saved.get("id") != recipe.get("id"):
             raise CopyError("the saved recipe doesn't match what Mealie sent")
@@ -255,6 +314,9 @@ class RecipeArchive:
             raise CopyError("the saved zip doesn't match what Mealie sent")
         if image is not None and (folder / "image.webp").read_bytes() != image:
             raise CopyError("the saved image doesn't match what Mealie sent")
+        for file_name, data in assets.items():
+            if (folder / ASSETS_DIR / file_name).read_bytes() != data:
+                raise CopyError(f"the saved file {file_name} doesn't match what Mealie sent")
         json.loads((folder / "meta.json").read_text(encoding="utf-8"))
 
     def forget(self, entry_id: str) -> bool:
@@ -273,7 +335,15 @@ class RecipeArchive:
             meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        return meta if isinstance(meta, dict) and meta.get("id") == entry_id else None
+        if not isinstance(meta, dict) or meta.get("id") != entry_id:
+            return None
+        if "not_restored" not in meta:  # saved before CookDex kept attached files
+            try:
+                recipe = json.loads((folder / "recipe.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                recipe = {}
+            meta["not_restored"] = _not_restored(recipe if isinstance(recipe, dict) else {}, assets_saved=False)
+        return meta
 
     def list(self) -> list[dict[str, Any]]:
         """Saved copies, newest first."""
@@ -325,8 +395,9 @@ class RecipeArchive:
     def restore(self, entry_id: str) -> dict[str, Any]:
         """Put a saved recipe back in Mealie and remove the copy.
 
-        Returns {"slug", "name", "method"} where method is "zip" or "rebuild".
-        Raises CopyError with a plain reason when it can't.
+        Returns {"slug", "name", "method", "not_restored"} where method is
+        "zip" or "rebuild". Raises CopyError with a plain reason when it
+        can't; a recipe this restore made in Mealie is then removed again.
         """
         if self.client is None:
             raise CopyError("No Mealie connection to restore to.")
@@ -341,7 +412,7 @@ class RecipeArchive:
         archive_path = folder / "export.zip"
         archive = archive_path.read_bytes() if archive_path.is_file() else None
 
-        self._check_not_in_mealie(recipe)
+        self._check_not_in_mealie(recipe, str(meta.get("deleted_at") or ""))
 
         slug = ""
         method = ""
@@ -351,26 +422,50 @@ class RecipeArchive:
                 method = "zip"
             except requests.HTTPError as exc:
                 if mealie_unreachable(exc):
-                    raise CopyError(f"Mealie didn't answer: {exc}") from exc
+                    raise CopyError(
+                        f"Mealie didn't answer: {exc}. It may have taken the recipe anyway; "
+                        "trying again checks for that first."
+                    ) from exc
                 print(f"[info] Mealie didn't take the zip ({exc}); making the recipe again from the saved copy.", flush=True)
-        if not slug:
-            image_path = folder / "image.webp"
-            image = image_path.read_bytes() if image_path.is_file() else (_zip_image(archive) if archive else None)
-            slug = self._rebuild(recipe, image)
-            method = "rebuild"
-
-        restored = self._clear_placeholders(slug, recipe)
-        missing = [
-            what for what, key in (("ingredients", "recipeIngredient"), ("steps", "recipeInstructions"))
-            if len(recipe.get(key) or []) and not len(restored.get(key) or [])
-        ]
-        if missing:
-            raise CopyError(
-                f"Mealie has the recipe again at {slug}, but without its {' and '.join(missing)}. "
-                "The copy was kept so you can try again."
-            )
+        try:
+            if not slug:
+                image_path = folder / "image.webp"
+                image = image_path.read_bytes() if image_path.is_file() else (_zip_image(archive) if archive else None)
+                # Everything the recipe links to is found or made first, so a
+                # failure there leaves no half-made recipe behind.
+                payload = self._rebuild_payload(recipe)
+                name = str(recipe.get("name") or recipe.get("slug") or "Restored recipe")
+                slug = self.client.create_recipe(name)
+                method = "rebuild"
+                slug = self._fill(slug, payload, image)
+            self._restore_assets(slug, recipe, folder / ASSETS_DIR)
+            restored = self._clear_placeholders(slug, recipe)
+            missing = [
+                what for what, key in (("ingredients", "recipeIngredient"), ("steps", "recipeInstructions"))
+                if len(recipe.get(key) or []) and not len(restored.get(key) or [])
+            ]
+            if missing:
+                raise CopyError(f"Mealie took the recipe back without its {' and '.join(missing)}.")
+        except (requests.HTTPError, CopyError) as exc:
+            reason = str(exc) if isinstance(exc, CopyError) else f"Mealie didn't accept the recipe: {exc}"
+            raise CopyError(f"{reason} {self._take_back(slug)}The copy was kept so you can try again.") from exc
         self.forget(entry_id)
-        return {"slug": slug, "name": str(restored.get("name") or meta.get("name") or slug), "method": method}
+        return {
+            "slug": slug,
+            "name": str(restored.get("name") or meta.get("name") or slug),
+            "method": method,
+            "not_restored": list(meta.get("not_restored") or []),
+        }
+
+    def _take_back(self, slug: str) -> str:
+        """Remove a recipe a failed restore made; say what happened."""
+        if not slug:
+            return ""
+        try:
+            self.client.delete_recipe(slug)
+        except Exception as exc:  # noqa: BLE001 - reported to the user, the restore has already failed
+            return f"CookDex couldn't remove what it made at {slug} ({exc}); delete it in Mealie before trying again. "
+        return "What Mealie had made was removed again. "
 
     def _clear_placeholders(self, slug: str, recipe: dict[str, Any]) -> dict[str, Any]:
         """Mealie gives a new recipe a "1 Cup Flour" ingredient and a first step
@@ -390,38 +485,112 @@ class RecipeArchive:
             return restored
         return self.client.get_recipe(slug)
 
-    def _check_not_in_mealie(self, recipe: dict[str, Any]) -> None:
+    def _check_not_in_mealie(self, recipe: dict[str, Any], deleted_at: str) -> None:
         slug = str(recipe.get("slug") or "")
-        if not slug:
+        if slug:
+            try:
+                current = self.client.get_recipe(slug)
+            except requests.HTTPError as exc:
+                if mealie_unreachable(exc):
+                    raise CopyError(f"Mealie didn't answer: {exc}") from exc
+                current = {}  # not there: good
+            if recipe.get("id") and current.get("id") == recipe.get("id"):
+                raise CopyError(f"This recipe is still in Mealie at {slug}, so there's nothing to restore.")
+        since = _parse_iso(deleted_at)
+        if since is None:
             return
-        try:
-            current = self.client.get_recipe(slug)
-        except requests.HTTPError as exc:
-            if mealie_unreachable(exc):
-                raise CopyError(f"Mealie didn't answer: {exc}") from exc
-            return  # not there: good
-        if recipe.get("id") and current.get("id") == recipe.get("id"):
-            raise CopyError(f"This recipe is still in Mealie at {slug}, so there's nothing to restore.")
+        name = str(recipe.get("name") or "").strip()
+        source = str(recipe.get("orgURL") or "").strip()
+        for found in self._recipes_like(name, source):
+            added = _parse_iso(str(found.get("createdAt") or found.get("dateAdded") or ""))
+            same = (name and str(found.get("name") or "").strip().lower() == name.lower()) or (
+                source and str(found.get("orgURL") or "").strip() == source
+            )
+            if same and added is not None and added >= since:
+                raise CopyError(
+                    f"A recipe like this one was added to Mealie at {found.get('slug')} after it was deleted, "
+                    "perhaps by an earlier restore. Check it, and delete it in Mealie if it's a leftover, "
+                    "before restoring this copy."
+                )
 
-    def _rebuild(self, recipe: dict[str, Any], image: bytes | None) -> str:
-        """Create the recipe again from its saved JSON (works on any Mealie)."""
-        name = str(recipe.get("name") or recipe.get("slug") or "Restored recipe")
-        try:
-            slug = self.client.create_recipe(name)
-            payload = {key: value for key, value in recipe.items() if key not in _SERVER_FIELDS}
-            payload["tags"] = self._relink("tags", recipe.get("tags"))
-            payload["recipeCategory"] = self._relink("categories", recipe.get("recipeCategory"))
-            payload["tools"] = self._relink("tools", recipe.get("tools"))
-            payload["recipeIngredient"] = self._relink_ingredients(recipe.get("recipeIngredient") or [])
-            self.client.patch_recipe(slug, payload)
-            # A PATCH that renames can move the slug; read where it ended up.
-            created = self.client.get_recipe(slug)
-            slug = str(created.get("slug") or slug)
-            if image:
-                self.client.upload_recipe_image(slug, image, "webp")
-        except requests.HTTPError as exc:
-            raise CopyError(f"Mealie didn't accept the recipe: {exc}") from exc
+    def _recipes_like(self, name: str, source: str) -> list[dict[str, Any]]:
+        """Recipes Mealie finds by this name or web source (a search, not the whole list)."""
+        searches = []
+        if name:
+            searches.append({"search": name})
+        if source:
+            searches.append({"queryFilter": f'orgURL = "{source}"'})
+        out: list[dict[str, Any]] = []
+        for params in searches:
+            try:
+                data = self.client.request_json("GET", "/recipes", params={**params, "perPage": 100}, timeout=60)
+            except requests.HTTPError as exc:
+                if mealie_unreachable(exc):
+                    raise CopyError(f"Mealie didn't answer: {exc}") from exc
+                continue  # an older Mealie without that filter
+            items = data.get("items") if isinstance(data, dict) else None
+            out.extend(i for i in items or [] if isinstance(i, dict))
+        return out
+
+    def _rebuild_payload(self, recipe: dict[str, Any]) -> dict[str, Any]:
+        """The saved recipe as a PATCH, linked to tags, foods and units in Mealie now."""
+        payload = {key: value for key, value in recipe.items() if key not in _SERVER_FIELDS}
+        payload["tags"] = self._relink("tags", recipe.get("tags"))
+        payload["recipeCategory"] = self._relink("categories", recipe.get("recipeCategory"))
+        payload["tools"] = self._relink("tools", recipe.get("tools"))
+        payload["recipeIngredient"] = self._relink_ingredients(recipe.get("recipeIngredient") or [])
+        return payload
+
+    def _fill(self, slug: str, payload: dict[str, Any], image: bytes | None) -> str:
+        """Fill a just-made recipe from the saved copy; returns where it ended up."""
+        # A PATCH that renames can move the slug; its answer says where it ended up.
+        slug = str(self.client.patch_recipe(slug, payload).get("slug") or slug)
+        if image:
+            self.client.upload_recipe_image(slug, image, "webp")
         return slug
+
+    def _restore_assets(self, slug: str, recipe: dict[str, Any], folder: Path) -> None:
+        """Upload the saved attached files and point step images at the new recipe."""
+        saved = [a for a in recipe.get("assets") or [] if isinstance(a, dict) and (folder / str(a.get("fileName") or "")).is_file()]
+        if not saved:
+            return
+        current = self.client.get_recipe(slug)
+        if current.get("assets"):
+            # A zip import can bring back the list without the files; start clean.
+            self.client.patch_recipe(slug, {"assets": []})
+        renames = {}
+        old_id, new_id = str(recipe.get("id") or ""), str(current.get("id") or "")
+        if old_id and new_id and old_id != new_id:
+            renames[old_id] = new_id
+        for asset in saved:
+            file_name = str(asset["fileName"])
+            stem, _, extension = file_name.rpartition(".")
+            response = self.client._request_raw(
+                "POST", f"/recipes/{slug}/assets",
+                files={"file": (file_name, (folder / file_name).read_bytes())},
+                data={"name": str(asset.get("name") or stem or file_name), "icon": str(asset.get("icon") or ""),
+                      "extension": extension},
+                timeout=120,
+            )
+            try:
+                new_name = str((response.json() or {}).get("fileName") or file_name)
+            except ValueError:
+                new_name = file_name
+            if new_name != file_name:
+                renames[file_name] = new_name
+        if not renames:
+            return
+        steps = current.get("recipeInstructions") or []
+        changed = []
+        for step in steps:
+            if isinstance(step, dict) and isinstance(step.get("text"), str):
+                text = step["text"]
+                for old, new in renames.items():
+                    text = text.replace(old, new)
+                step = {**step, "text": text}
+            changed.append(step)
+        if changed != steps:
+            self.client.patch_recipe(slug, {"recipeInstructions": changed})
 
     def _existing(self, kind: str) -> dict[str, dict[str, Any]]:
         cache = getattr(self, "_names", None)
@@ -436,15 +605,27 @@ class RecipeArchive:
                 items = self.client.list_tools()
             else:
                 items = self.client.get_organizer_items(kind)
-            cache[kind] = {str(i.get("name") or "").strip().lower(): i for i in items if i.get("name")}
+            known: dict[str, dict[str, Any]] = {}
+            for item in items:
+                self._remember(known, item)
+            cache[kind] = known
         return cache[kind]
+
+    @staticmethod
+    def _remember(known: dict[str, dict[str, Any]], item: dict[str, Any]) -> None:
+        if item.get("name"):
+            known.setdefault(str(item["name"]).strip().lower(), item)
+        if item.get("slug"):
+            known.setdefault(f"slug:{item['slug']}", item)
 
     def _by_name(self, kind: str, item: Any) -> dict[str, Any] | None:
         if not isinstance(item, dict) or not str(item.get("name") or "").strip():
             return None
         name = str(item["name"]).strip()
         known = self._existing(kind)
-        found = known.get(name.lower())
+        # Mealie won't make a second tag with the same slug, so one spelled
+        # differently ("Week-night" for "Weeknight") is the same tag.
+        found = known.get(name.lower()) or known.get(f"slug:{item.get('slug')}") or known.get(f"slug:{slugify(name)}")
         if found is None:
             if kind == "foods":
                 found = self.client.create_food(name)
@@ -455,7 +636,7 @@ class RecipeArchive:
             else:
                 found = self.client.create_organizer_item(kind, {"name": name})
             if found:
-                known[name.lower()] = found
+                self._remember(known, {"name": name, **found})
         return found or None
 
     def _relink(self, kind: str, items: Any) -> list[dict[str, Any]]:

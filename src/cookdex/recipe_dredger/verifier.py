@@ -17,6 +17,7 @@ except Exception:
 
 from ..url_security import request_with_url_validation, validate_service_url
 from .language import detect_language_from_html
+from .rate_limiter import read_capped
 from .patterns import (
     BAD_KEYWORDS,
     HOW_TO_COOK_REGEX,
@@ -34,6 +35,8 @@ from .patterns import (
 # A page the tag filter skipped. The run loop doesn't record these as
 # rejects, since a later run with other tags may want the page.
 TAG_FILTER_PREFIX = "Not tagged"
+# A recipe page is well under this; anything bigger isn't read whole.
+MAX_PAGE_BYTES = 5 * 1024 * 1024
 
 # Fields of a Recipe's JSON-LD where sites say what kind of recipe it is.
 _TAG_FIELDS = ("suitableForDiet", "recipeCategory", "recipeCuisine", "keywords")
@@ -288,15 +291,21 @@ class RecipeVerifier:
 
         try:
             validate_service_url(url)
-            response = request_with_url_validation(self.session, "GET", url, timeout=10)
+            response = request_with_url_validation(self.session, "GET", url, timeout=10, stream=True)
             if response.status_code != 200:
+                response.close()
                 # A 403 is usually the site blocking the crawler, not a verdict
                 # on the page, so it isn't treated as a permanent rejection.
                 is_transient = response.status_code in TRANSIENT_HTTP_CODES or response.status_code == 403
                 return False, f"HTTP {response.status_code}", is_transient
 
-            soup = BeautifulSoup(response.content, "lxml")
-            scraper_recipe_payload = self._recipe_scraper_signal(response.text, response.url or url)
+            try:
+                body = read_capped(response, MAX_PAGE_BYTES)
+            except ValueError:
+                return False, f"Page larger than {MAX_PAGE_BYTES // (1024 * 1024)} MB", False
+            text = body.decode(response.encoding or "utf-8", errors="replace")
+            soup = BeautifulSoup(body, "lxml")
+            scraper_recipe_payload = self._recipe_scraper_signal(text, response.url or url)
             has_recipe_card = bool(soup.find(class_=RECIPE_CLASS_PATTERN))
 
             if not scraper_recipe_payload and not has_recipe_card:
@@ -312,7 +321,7 @@ class RecipeVerifier:
             if self.language_filter_enabled and self.target_language:
                 detected_language, _source, _confidence = detect_language_from_html(
                     soup,
-                    response_text=response.text,
+                    response_text=text,
                     min_confidence=self.language_min_confidence,
                 )
                 if detected_language and detected_language != self.target_language:

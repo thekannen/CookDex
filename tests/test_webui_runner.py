@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import signal
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -61,6 +62,23 @@ def test_cancel_running_run_terminates_process_group(tmp_path: Path) -> None:
     kwargs = state.update_run_status.call_args.kwargs
     assert kwargs["status"] == "canceled"
     assert kwargs["error_text"] == "Stopped while running. Changes it made before then stay."
+
+
+def test_cancel_without_process_groups_terminates_the_process(tmp_path: Path, monkeypatch) -> None:
+    # Windows has no os.killpg, so cancel must signal the process itself.
+    monkeypatch.delattr(os, "killpg", raising=False)
+    monkeypatch.delattr(os, "getpgid", raising=False)
+    manager, state, _registry = _build_manager(logs_dir=tmp_path)
+    state.get_run.return_value = {"run_id": "run-1", "status": "running"}
+    proc = Mock()
+    proc.poll.return_value = None
+    manager._active["run-1"] = proc
+
+    assert manager.cancel("run-1") is True
+
+    proc.terminate.assert_called_once_with()
+    proc.kill.assert_not_called()
+    assert state.update_run_status.call_args.kwargs["status"] == "canceled"
 
 
 def test_run_one_marks_failed_when_execute_raises(tmp_path: Path) -> None:

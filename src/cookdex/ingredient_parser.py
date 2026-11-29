@@ -1138,9 +1138,9 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
     # Recipes an earlier preview already found parseable still count in this
     # preview's result, so previewing twice doesn't report zero.
     # Only count the ones the cache skipped; a candidate gets parsed again and
-    # counted then.
+    # counted then. A preview capped to a few recipes reports only those.
     planned_earlier = 0
-    if config.dry_run and not config.no_cache:
+    if config.dry_run and not config.no_cache and config.max_recipes is None:
         candidates = set(slugs)
         planned_earlier = sum(
             1
@@ -1406,10 +1406,11 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                 )
                 continue
 
-            # The parser saw inch marks written out; the recipe keeps the line as written.
-            for item, line in zip(parsed_block, raw_lines):
+            # The parser saw the line tidied (fractions and inch marks written
+            # out); the recipe keeps the line as written.
+            for item, entry_index in zip(parsed_block, line_entry_indices):
                 if isinstance(item.get("ingredient"), dict) and item["ingredient"].get("originalText"):
-                    item["ingredient"]["originalText"] = line
+                    item["ingredient"]["originalText"] = raw_entries[entry_index][0]
             normalized, suspicious_reasons, dropped_blank, parsed_positions = normalize_parsed_block_indexed(
                 client, parsed_block
             )

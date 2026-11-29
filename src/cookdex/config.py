@@ -5,7 +5,8 @@ from dotenv import dotenv_values
 
 
 def _looks_like_repo_root(path: Path) -> bool:
-    return (path / "configs" / "taxonomy").exists()
+    # The suggested Discover sites ship in every checkout and image.
+    return (path / "configs" / "default_sites.json").is_file()
 
 
 def _discover_repo_root() -> Path:

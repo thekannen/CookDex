@@ -1,9 +1,9 @@
 """Export the live taxonomy to JSON, and turn a JSON file into staged changes.
 
-The bundle's sections use the same names and shapes as the managed files in
-``configs/taxonomy`` (``tags``, ``categories``, ``tools``, ``labels``,
-``units_aliases``, ``cookbooks``), so each section can be kept in git as its
-own file. Cookbook filters are written with names instead of ids, so they work
+The bundle's sections (``tags``, ``categories``, ``tools``, ``labels``,
+``units_aliases``, ``cookbooks``) use the same names and shapes as the old
+managed taxonomy files (archived in ``docs/archive/taxonomy``), so each section
+can be kept in git as its own file. Cookbook filters are written with names instead of ids, so they work
 on another Mealie too.
 
 Importing never writes anything by itself. It compares the file with the
@@ -26,7 +26,7 @@ from ..providers import Capability, RecipeProvider
 from ..tag_rules_generation import name_key, normalize_name
 from ..taxonomy_duplicates import normalize_name as duplicate_key
 
-# Reading taxonomy files: the shapes match configs/taxonomy/*.json.
+# Reading taxonomy files: the shapes match docs/archive/taxonomy/*.json.
 
 def _bool_value(value: Any, default: bool = False) -> bool:
     if isinstance(value, bool):

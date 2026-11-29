@@ -4,7 +4,7 @@ set -euo pipefail
 # Runs as root first to make the mounted folders writable, then drops to the
 # app user and starts the web UI. Everything else (tasks, schedules,
 # automations) is run by the web UI itself.
-WRITABLE_DIRS=(/app/configs /app/configs/taxonomy /app/cache /app/logs /app/reports)
+WRITABLE_DIRS=(/app/configs /app/cache /app/logs /app/reports)
 
 if [ "$(id -u)" = "0" ]; then
   for dir in "${WRITABLE_DIRS[@]}"; do

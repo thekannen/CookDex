@@ -162,11 +162,13 @@ def test_list_terms_returns_counted_terms(adapter):
 
 def test_term_changes_reach_the_backend(adapter):
     provider, calls = adapter
-    kind = provider.term_kinds()[0]
-    provider.rename_term(kind, "t1", "Salads")
-    provider.merge_terms(kind, "t2", "t1")
-    provider.delete_term(kind, "t3")
-    assert [call[0] for call in calls] == ["rename", "merge", "delete"]
+    for kind in provider.term_kinds():
+        calls.clear()
+        provider.rename_term(kind, "t1", "Salads")
+        provider.merge_terms(kind, "t2", "t1")
+        provider.delete_term(kind, "t3")
+        # The merge is (source, target): reversed, it would keep the wrong term.
+        assert calls == [("rename", kind, "t1", "Salads"), ("merge", kind, "t2", "t1"), ("delete", kind, "t3")]
 
 
 def test_unknown_term_kind_is_a_provider_error(adapter):

@@ -263,21 +263,45 @@ def resolve_repo_path(path_value):
 
 
 # Names earlier releases read for the Mealie address and token. They are no
-# longer read; anyone still setting them is told so rather than left to
-# wonder why CookDex can't find Mealie.
+# longer read: the web app copies them into Settings once at startup
+# (settings_migration.import_retired_mealie_env), and anyone still setting
+# them is told what happened rather than left to wonder.
 RETIRED_MEALIE_ENV = (("MEALIE_BASE_URL", "MEALIE_URL"), ("MEALIE_API_TOKEN", "MEALIE_API_KEY"))
 
 
-def retired_mealie_env_hint(env=None):
-    """A sentence naming retired Mealie variables that are still set, or ""."""
+def _names(names):
+    return " and ".join(names)
+
+
+def retired_mealie_env_hint(env=None, *, copied=(), saved=()):
+    """A sentence about retired Mealie variables that are still set, or "".
+
+    *copied* names the new variables CookDex filled from an old one; *saved*
+    names those set in Settings. An old name whose new one has a value is
+    ignored, and its line can go from the compose file.
+    """
     env = os.environ if env is None else env
     found = [(old, new) for old, new in RETIRED_MEALIE_ENV if str(env.get(old) or "").strip()]
-    if not found:
-        return ""
-    names = " and ".join(old for old, _new in found)
-    replacements = " and ".join(new for _old, new in found)
-    verb = "is" if len(found) == 1 else "are"
-    return f"{names} {verb} set but no longer read. Use {replacements} instead, or enter them in Settings."
+    moved = [(old, new) for old, new in found if new in copied]
+    ignored = [
+        (old, new) for old, new in found
+        if new not in copied and (new in saved or str(env.get(new) or "").strip())
+    ]
+    unread = [pair for pair in found if pair not in moved and pair not in ignored]
+    sentences = []
+    if moved:
+        olds, news = _names(o for o, _ in moved), _names(n for _, n in moved)
+        sentences.append(f"{olds} {'was' if len(moved) == 1 else 'were'} copied into Settings as {news}; "
+                         f"you can remove {olds} from your compose file.")
+    if ignored:
+        olds, news = _names(o for o, _ in ignored), _names(n for _, n in ignored)
+        sentences.append(f"{olds} {'is' if len(ignored) == 1 else 'are'} ignored because {news} "
+                         f"{'is' if len(ignored) == 1 else 'are'} set; you can remove {olds} from your compose file.")
+    if unread:
+        olds, news = _names(o for o, _ in unread), _names(n for _, n in unread)
+        verb = "is" if len(unread) == 1 else "are"
+        sentences.append(f"{olds} {verb} set but no longer read. Use {news} instead, or enter them in Settings.")
+    return " ".join(sentences)
 
 
 def with_retired_mealie_hint(message):

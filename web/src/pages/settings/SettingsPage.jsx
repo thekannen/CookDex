@@ -42,6 +42,9 @@ const DEPLOYMENT_SETTINGS = [
 
 const TECHNICAL_NAMES_KEY = "cookdex_settings_technical";
 const MOVED_NOTE_KEY = "cookdex_settings_moved_note_seen";
+const RENAMED_NOTE_KEY = "cookdex_settings_renamed_note_seen";
+// The old variable each new Mealie setting was copied from at upgrade.
+const RENAMED_FROM = { MEALIE_URL: ["MEALIE_BASE_URL", "Mealie address"], MEALIE_API_KEY: ["MEALIE_API_TOKEN", "Mealie API key"] };
 
 // The id that ties a setting's label to its input.
 function fieldId(key) {
@@ -96,6 +99,8 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
   const [moved, setMoved] = useState(null);
   const [dbProblem, setDbProblem] = useState(null);
   const [movedNoteSeen, setMovedNoteSeen] = useState(() => readFlag(MOVED_NOTE_KEY));
+  const [renamed, setRenamed] = useState([]);
+  const [renamedNoteSeen, setRenamedNoteSeen] = useState(() => readFlag(RENAMED_NOTE_KEY));
   const [connectionChecks, setConnectionChecks] = useState({});
   const [availableModels, setAvailableModels] = useState({ openai: [], ollama: [], anthropic: [] });
   // Why the last "Load models" for a service didn't give a list, shown in its row.
@@ -151,6 +156,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     // Loaded, saved or discarded: the picker goes back to what the address says.
     setAiServiceChoice(null);
     setMoved(settingsPayload?.moved_from_environment || null);
+    setRenamed((settingsPayload?.renamed_from_environment?.imported || []).filter((key) => RENAMED_FROM[key]));
     setDbProblem(settingsPayload?.db_problem || null);
   }
 
@@ -603,6 +609,21 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
               Only the settings listed under "Stays in the compose file" belong there.
             </p>
             <button type="button" className="ghost small" onClick={() => { writeFlag(MOVED_NOTE_KEY, true); setMovedNoteSeen(true); }}>
+              Got it
+            </button>
+          </div>
+        ) : null}
+
+        {!renamedNoteSeen && renamed.length > 0 ? (
+          <div className="settings-moved-note" role="status">
+            <Icon name="info" />
+            <p>
+              {`CookDex saved ${renamed.map((key) => `${RENAMED_FROM[key][0]} as the ${RENAMED_FROM[key][1]}`).join(" and ")} here. `}
+              {renamed.length === 1
+                ? "The old name isn't read any more, so you can delete that line from the compose file."
+                : "The old names aren't read any more, so you can delete those lines from the compose file."}
+            </p>
+            <button type="button" className="ghost small" onClick={() => { writeFlag(RENAMED_NOTE_KEY, true); setRenamedNoteSeen(true); }}>
               Got it
             </button>
           </div>

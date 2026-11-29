@@ -773,6 +773,15 @@ class RecipeJunkFilter:
                     print(f"[error] {action.slug}: not deleted, because {exc}", flush=True)
                     action_log.append(entry)
                     continue
+                if action.updated_at and copy.get("updated_at") and copy["updated_at"] != action.updated_at:
+                    # The verdict is from the start of the run; someone has
+                    # worked on the recipe since, so it isn't deleted on it.
+                    self.archive.forget(copy["id"])
+                    entry["status"] = "skipped"
+                    entry["error"] = "Changed in Mealie since it was checked; left alone."
+                    print(f"[skip] {action.slug}: changed in Mealie during the run; left alone.", flush=True)
+                    action_log.append(entry)
+                    continue
                 try:
                     self.client.delete_recipe(action.slug)
                     entry["status"] = "deleted"

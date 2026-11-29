@@ -125,6 +125,7 @@ export default function App() {
   // On narrow screens the sidebar is a menu that opens over the page.
   const isMobile = useMediaQuery("(max-width: 760px)");
   const mobileMenu = isMobile && mobileSidebarOpen;
+  const openMenuRef = useRef(null);
   // The URL is the only source of truth for the current page. wouter's
   // <Router base> (see main.jsx) strips the base path, so "/" is home.
   const [location, setLocation] = useLocation();
@@ -359,9 +360,10 @@ export default function App() {
   async function loadData() {
     if (isLoading) return;
     setIsLoading(true);
+    // Cleared first, so a problem the refresh itself runs into stays on screen.
+    clearBanners();
     try {
       await queryClient.invalidateQueries();
-      clearBanners();
     } finally {
       setIsLoading(false);
     }
@@ -892,6 +894,7 @@ export default function App() {
     <main className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <div className="mobile-header">
         <button
+          ref={openMenuRef}
           className="icon-btn"
           onClick={() => setMobileSidebarOpen(true)}
           aria-label="Open menu"
@@ -905,7 +908,15 @@ export default function App() {
       <Dialog.Root open={mobileMenu} onOpenChange={setMobileSidebarOpen}>
         {mobileMenu ? <Dialog.Overlay className="mobile-sidebar-backdrop" /> : null}
         {mobileMenu ? (
-          <Dialog.Content asChild aria-describedby={undefined}>
+          <Dialog.Content
+            asChild
+            aria-describedby={undefined}
+            // Closing hands focus back to the button that opened the menu.
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              openMenuRef.current?.focus();
+            }}
+          >
             {sidebar}
           </Dialog.Content>
         ) : (

@@ -780,7 +780,8 @@ async function main() {
     if (!(await toggle.isChecked())) {
       await toggleLabel.click();
       const allow = page.getByRole("dialog").filter({ hasText: /change mealie on its own/i });
-      if (await allow.isVisible({ timeout: 5000 }).catch(() => false)) {
+      const asked = await allow.waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false);
+      if (asked) {
         await allow.getByRole("button", { name: /^cancel$/i }).click();
         await allow.waitFor({ state: "hidden", timeout: 5000 });
         await page.waitForTimeout(300);

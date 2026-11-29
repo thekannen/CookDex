@@ -139,7 +139,8 @@ def test_preview_does_not_make_the_next_live_run_skip_review_tagging(tmp_path):
     preview = _run_client(recipe, [])
     ingredient_parser.run_parser(preview, config(True))
     cache = json.loads((tmp_path / "cache.json").read_text())
-    assert cache.get("odd", {}).get("status") != "needs_review"
+    # Another preview may skip it; a live run must not.
+    assert cache["odd"]["status"] == "planned_review"
 
     live = _run_client(recipe, [])
     summary = ingredient_parser.run_parser(live, config(False))
@@ -197,3 +198,11 @@ def test_quote_is_an_inch_mark_only_when_it_touches_the_number(line, expected):
 )
 def test_unicode_fractions_are_written_out(line, expected):
     assert ingredient_parser._normalize_line_text(line) == expected
+
+
+def test_planned_review_is_skipped_by_previews_only():
+    recipes = [{"slug": "odd", "updatedAt": "t0"}]
+    cache = {"odd": {"updated_at": "t0", "status": "planned_review", "checked_at": "x"}}
+    preview, *_ = ingredient_parser._build_candidate_slugs(recipes, cache=cache, recheck_review=False)
+    live, *_ = ingredient_parser._build_candidate_slugs(recipes, cache=cache, recheck_review=False, skip_planned=False)
+    assert (preview, live) == ([], ["odd"])

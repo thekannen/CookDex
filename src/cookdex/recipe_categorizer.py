@@ -452,7 +452,7 @@ def query_ollama(
     generate_url = f"{normalize_ollama_url(url)}/generate"
 
     def adjust(response) -> bool:
-        if response.status_code == 400 and "think" in payload and "think" in response.text.lower():
+        if "think" in payload and _rejects_parameter(response, "think"):
             # A server or model that doesn't know the option: ask without it.
             payload.pop("think")
             return True

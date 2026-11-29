@@ -15,6 +15,7 @@ from .api_client import MealieApiClient, _short_text, mealie_unreachable
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, to_bool
 from .config import require_float, require_int
 from .local_ingredient_parser import LocalIngredientParser, LocalParserUnavailable
+from .recipe_text_cache import stamp
 from .reporting import Progress, emit_summary
 
 DEFAULT_PARSER_STRATEGIES = ("nlp", "brute", "openai")
@@ -906,9 +907,10 @@ def carry_ingredient_metadata(
     pending_header: dict[str, Any] | None = None
 
     for idx, (text, source) in enumerate(entries):
-        source_title = _str_or_none(source.get("title")) if source is not None else None
-        substitutions = _substitutions_payload(source) if source is not None else []
-        reference_id = _str_or_none(source.get("referenceId")) if source is not None else None
+        fields = source or {}
+        source_title = _str_or_none(fields.get("title"))
+        substitutions = _substitutions_payload(fields)
+        reference_id = _str_or_none(fields.get("referenceId"))
         linked = bool(reference_id and reference_id in referenced)
         target = survivor_by_entry.get(idx)
 
@@ -920,7 +922,7 @@ def carry_ingredient_metadata(
         if target is None and text and idx not in sent_to_parser:
             header_title = _section_title(text)
             if header_title and not linked and not substitutions and pending_header is None and not source_title:
-                pending_title = source_title or header_title
+                pending_title = header_title
                 pending_header = _note_only_ingredient(text, source)
                 continue
             ingredient = _note_only_ingredient(text, source)
@@ -1061,9 +1063,10 @@ def _build_candidate_slugs(
             if status in {"already_parsed", "empty", "parsed"}:
                 skipped_cached += 1
                 continue
-            # "planned_parse" is what a preview found. Another preview can skip
-            # it, but it hasn't happened yet, so a real run must parse it.
-            if status == "planned_parse" and skip_planned:
+            # "planned_parse" and "planned_review" are what a preview found.
+            # Another preview can skip them, but nothing happened yet, so a
+            # real run must parse (or tag) them.
+            if status in {"planned_parse", "planned_review"} and skip_planned:
                 skipped_cached += 1
                 continue
             if status == "needs_review" and not recheck_review:
@@ -1243,7 +1246,7 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                 reviews.append({"slug": slug, "name": recipe.get("name") or slug, "reason": "recipe_fetch_failed", "error": str(exc)})
                 fresh = None
             else:
-                if _recipe_updated_at(fresh) != _recipe_updated_at(recipe):
+                if stamp(fresh) != stamp(recipe):
                     print(f"[skip] {slug}: changed in Mealie during the run; left as it is.", flush=True)
                     summary.changed_during_run += 1
                     fresh = None
@@ -1259,8 +1262,8 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
     ) -> None:
         """Record *review*, tag the recipe for review, and remember it in the cache.
 
-        A preview only reports: what it found isn't cached, so the next live
-        run looks at the recipe again and tags it.
+        A preview caches it as "planned_review", which only other previews
+        skip, so the next live run looks at the recipe again and tags it.
         """
         tags = recipe.get("tags") or []
         if not config.dry_run and tag_mgr.has_tag(tags) is False:
@@ -1271,13 +1274,12 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
         reviews.append(review)
         if tag_mgr.ensure_tagged(slug, tags):
             summary.tagged_for_review += 1
-        if not config.dry_run:
-            _set_scan_cache(
-                scan_cache,
-                slug=slug,
-                updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
-                status=status,
-            )
+        _set_scan_cache(
+            scan_cache,
+            slug=slug,
+            updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
+            status="planned_review" if config.dry_run else status,
+        )
 
     unreachable_in_a_row = 0
     # Shown on the run and on runs waiting for this one: "142 of 4,397".

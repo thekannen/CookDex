@@ -216,6 +216,8 @@ class RecipeRuleTagger:
             rules = self._preloaded_rules
         else:
             rules = _load_rules(self.rules_file)
+        # Rules switched off in the rules file don't run, in either mode.
+        rules = {kind: [r for r in rules.get(kind, []) if self._rule_enabled(r)] for kind in _RULE_KINDS}
 
         if self.use_db:
             return self._run_db(rules)
@@ -242,14 +244,13 @@ class RecipeRuleTagger:
             flush=True,
         )
 
-        active = {kind: [r for r in rules.get(kind, []) if self._rule_enabled(r)] for kind in _RULE_KINDS}
-        if not any(active.values()):
+        if not any(rules.values()):
             print("[done] No rules to run.", flush=True)
             return stats
         recipes = client.get_recipes(per_page=1000)
         texts: dict[str, dict[str, Any]] = {}
         read_failed = 0
-        if active["ingredient_tags"] or active["ingredient_categories"] or active["tool_tags"]:
+        if rules["ingredient_tags"] or rules["ingredient_categories"] or rules["tool_tags"]:
             texts = load_recipe_texts(client, recipes)
             read_failed = sum(1 for recipe in recipes if recipe.get("slug") and recipe["slug"] not in texts)
 
@@ -265,7 +266,7 @@ class RecipeRuleTagger:
             ("ingredient_categories", _CAT),
             ("tool_tags", _TOOL),
         ):
-            for rule in active[kind]:
+            for rule in rules[kind]:
                 target = str(rule.get(spec.rule_key) or "")
                 matched = self._api_match(kind, rule, recipes, texts)
                 stats[kind][target] = len(matched)
@@ -363,25 +364,24 @@ class RecipeRuleTagger:
         client: MealieApiClient,
         by_slug: dict[str, dict[str, Any]],
         additions: dict[str, dict[str, list[dict]]],
-    ) -> tuple[int, int]:
+    ) -> tuple[int, int, int]:
         """One small PATCH per recipe with just the lists that grew.
 
         Each recipe is read again just before its PATCH, so a tag someone added
         in Mealie during the run is kept, and a recipe edited since the list
         was read is left alone. Returns (saved, failed, changed).
         """
-        changed_marker = "changed"
-
         def ref(item: dict[str, Any]) -> dict[str, Any]:
             return {"id": item.get("id"), "name": item.get("name"), "slug": item.get("slug", "")}
 
-        def save(slug: str) -> tuple[str, str, dict[str, Any] | None]:
+        def save(slug: str) -> tuple[str, str, Any]:
+            """("saved", slug, updated recipe or None), ("changed", slug, None) or ("error", slug, message)."""
             try:
                 recipe = client.get_recipe(slug)
             except _requests.RequestException as exc:
-                return slug, str(exc), None
+                return "error", slug, str(exc)
             if stamp(recipe) != stamp(by_slug[slug]):
-                return slug, changed_marker, None
+                return "changed", slug, None
             have = {field: {item.get("id") for item in recipe.get(field) or []} for field in additions[slug]}
             body = {
                 field: [ref(item) for item in recipe.get(field) or []]
@@ -392,39 +392,34 @@ class RecipeRuleTagger:
             try:
                 updated = client.patch_recipe(slug, body)
             except _requests.HTTPError as exc:
-                return slug, str(getattr(exc.response, "status_code", None) or exc), None
+                return "error", slug, str(getattr(exc.response, "status_code", None) or exc)
             except _requests.RequestException as exc:
-                return slug, str(exc), None
-            return slug, "", updated if isinstance(updated, dict) else None
+                return "error", slug, str(exc)
+            return "saved", slug, updated if isinstance(updated, dict) else None
 
         progress = Progress("Saving tags, categories and tools", len(additions))
-        saved = failed = changed = 0
-        fulls: list[dict[str, Any]] = []
-        retry: list[str] = []
-
-        def record(slug: str, error: str, updated: dict[str, Any] | None, *, last_try: bool) -> None:
-            nonlocal saved, failed, changed
-            if error == changed_marker:
-                changed += 1
-                print(f"[skip] '{slug}' changed in Mealie during the run; left as it is.", flush=True)
-            elif error and not last_try:
-                retry.append(slug)
-            elif error:
-                failed += 1
-                print(f"[warn] Couldn't save '{slug}': {error}", flush=True)
-            else:
-                saved += 1
-                if updated:
-                    fulls.append(updated)
-
         with ThreadPoolExecutor(max_workers=_SAVE_WORKERS) as pool:
-            for slug, error, updated in pool.map(save, list(additions)):
+            results = []
+            for result in pool.map(save, list(additions)):
                 progress.advance()
-                record(slug, error, updated, last_try=False)
+                results.append(result)
         # Mealie occasionally rejects one of many parallel saves (a duplicate-key
         # error on a link that isn't there yet). Try those again one at a time.
-        for slug in list(retry):
-            record(*save(slug), last_try=True)
+        results = [save(slug) if status == "error" else (status, slug, detail) for status, slug, detail in results]
+
+        saved = failed = changed = 0
+        fulls: list[dict[str, Any]] = []
+        for status, slug, detail in results:
+            if status == "changed":
+                changed += 1
+                print(f"[skip] '{slug}' changed in Mealie during the run; left as it is.", flush=True)
+            elif status == "error":
+                failed += 1
+                print(f"[warn] Couldn't save '{slug}': {detail}", flush=True)
+            else:
+                saved += 1
+                if detail:
+                    fulls.append(detail)
         # Saving moved each recipe's updatedAt; keep the text cache in step.
         remember_recipe_texts(fulls)
         return saved, failed, changed
@@ -505,9 +500,6 @@ class RecipeRuleTagger:
                 verb = "would fix" if self.dry_run else "fixed"
                 print(f"[info] {verb} {legacy} tag, category or tool id(s) an older CookDex wrote in a form Mealie can't read", flush=True)
             stats["legacy_ids_repaired"] = 0 if self.dry_run else legacy
-
-            # Rules switched off in the rules file don't run, as in API mode.
-            rules = {kind: [r for r in rules.get(kind, []) if self._rule_enabled(r)] for kind in _RULE_KINDS}
 
             for rule in rules.get("ingredient_tags", []):
                 name = rule.get("tag", "")
@@ -598,8 +590,6 @@ class RecipeRuleTagger:
         rule: dict[str, Any],
         spec: _OrgSpec,
     ) -> int:
-        if not self._rule_enabled(rule):
-            return 0
         name: str = rule[spec.rule_key]
         match_on = self._rule_match_on(rule)
         resolve = self._db_resolve_tag_id if spec is _TAG else self._db_resolve_category_id

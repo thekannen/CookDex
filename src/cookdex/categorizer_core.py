@@ -1021,8 +1021,10 @@ Recipes:
         if self.replace_existing:
             # A changed list replaces the recipe's whole list; say what that takes off.
             def taken_off(before, after, changed):
+                if not changed:
+                    return []
                 kept = {item.get("slug") for item in after}
-                return [item.get("name") for item in before if changed and item.get("slug") not in kept]
+                return [item.get("name") for item in before if item.get("slug") not in kept]
 
             removed = (
                 taken_off(recipe.get("recipeCategory") or [], updated_categories, cats_changed),

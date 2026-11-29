@@ -4,13 +4,17 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.1-beta.2] - 2026-11-29
+
+The second 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.2` only; `latest` stays on 2026.11.4. It brings the follow-ups from testing the first beta against a real Mealie library, mostly in Direct database mode and Settings.
+
 ### Security
 - **Detect no longer sends the database password to the browser** — In 2026.11.4 and the 2026.12.1 beta, Detect (Settings, Direct database) answered with the whole connection string, password included, and the page held it until it was saved. Detect, now "Find and save over SSH", saves what it finds straight away, on the server and encrypted like any other key, with the SSH host, user and key it came through. It replaces a connection string saved before, and says so when it does. It shows only the host, port, database, user and whether a password was found. Use Test connection afterwards to check it.
 - **The SSH key is no longer copied into the container's `/tmp`** — The container copied the mounted key to `/tmp/.ssh-app` so CookDex could read it. A key CookDex can read is now used where it is mounted; one it can't (owned by root, mode 600) is kept in memory only (`/dev/shm`), gone when the container stops. A copy left in `/tmp/.ssh-app` by an earlier version is removed at startup.
 
 ### Fixed
 - **Database mode doesn't stop or slow down silently** — Since the 2026.12.1 beta the database tunnel refused a host until Detect had been run, so an install set up with 2026.11.4 lost database mode on upgrading. The tunnel now trusts the host on first connect, as Detect always has. A job that can't use the database for any reason now says why under "Worth a look" and in Settings, Direct database, instead of quietly using Mealie's API.
-- **Test DB and Detect say why a connection was refused** — the host key changed, the host isn't trusted yet (run Detect), the key file can't be read, the login was refused, or the host didn't answer, instead of an error's class name or "SSH connection failed".
+- **Test DB and Detect say why a connection was refused** — the host key changed, the key file can't be read, the login was refused, or the host didn't answer, instead of an error's class name or "SSH connection failed".
 - **Settings refuse values jobs can't use** — A language or yes/no value outside its list, a number setting that isn't a number or is out of range (like Requests to Mealie at once), and an address that isn't http or https with a host name are refused when saved. Values saved earlier keep working. Pasted keys are trimmed when saved through the API too, not only on the Settings page.
 - **The Automations page says when an automation's approval was withdrawn,** so its scheduled runs are skipped, and how to approve it again.
 - **A parser preview capped to a few recipes counts only those** in "Parsed", and a parsed line keeps its original text as written ("1 ½ cups milk" stayed "1 ½", not "1 1/2").

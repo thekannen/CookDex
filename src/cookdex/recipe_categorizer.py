@@ -19,6 +19,7 @@ from .config import (
     secret,
     to_bool,
 )
+from .url_security import validate_service_url
 
 
 def require_str(value: object, field: str) -> str:
@@ -152,6 +153,13 @@ def _http_error_detail(response) -> str:
 
 def _raise_for_non_retryable_provider_error(provider: str, response, credential_name: str | None = None) -> None:
     status = response.status_code
+    if 300 <= status < 400:
+        # Redirects aren't followed, so the key isn't sent on to another host.
+        raise ProviderUnavailableError(
+            f"{provider}: the provider address answered with a redirect (HTTP {status}"
+            f"{' to ' + response.headers.get('Location') if response.headers.get('Location') else ''}). "
+            "Enter the final address in Settings."
+        )
     if status == 429 or status < 400 or status >= 500:
         return
 
@@ -234,6 +242,18 @@ def _set_response_format(payload: dict, kind: str) -> None:
         payload.pop("response_format", None)
 
 
+# (base URL, model) pairs whose API refused "temperature" (OpenAI's reasoning
+# models take only the default), so a run asks without it after the first refusal.
+_chatgpt_no_temperature: set[tuple[str, str]] = set()
+
+
+def _rejects_parameter(response, name: str) -> bool:
+    """True when a 400 names *name* as the parameter it won't take."""
+    if response.status_code != 400:
+        return False
+    return name in f"{_http_error_detail(response)} {getattr(response, 'text', '') or ''}".lower()
+
+
 def _rejects_response_format(response) -> bool:
     """True when a 400/422 says the provider won't take the response_format asked for."""
     if response.status_code not in (400, 422):
@@ -254,13 +274,14 @@ def query_chatgpt(
     formats = _CHATGPT_FORMATS[_chatgpt_format_index.get(key, 0):]
     payload = {
         "model": model,
-        "temperature": 0,
         "messages": [
             {"role": "system", "content": "You are a precise JSON-only assistant."},
             {"role": "user", "content": prompt_text + "\n\nRespond only with valid JSON."},
         ],
     }
     _set_response_format(payload, formats[0])
+    if key not in _chatgpt_no_temperature:
+        payload["temperature"] = 0
     url = f"{base_url.rstrip('/')}/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -272,7 +293,7 @@ def query_chatgpt(
 
     while attempt < http_retries:
         try:
-            response = requests.post(url, headers=headers, json=payload, timeout=request_timeout)
+            response = requests.post(url, headers=headers, json=payload, timeout=request_timeout, allow_redirects=False)
             if response.status_code == 429:
                 if rate_limit_hits >= _MAX_RATE_LIMIT_RETRIES:
                     raise ProviderUnavailableError(
@@ -292,6 +313,11 @@ def query_chatgpt(
                 attempt += 1
                 continue
 
+            if "temperature" in payload and _rejects_parameter(response, "temperature"):
+                print(f"[warn] ChatGPT: model {model!r} doesn't take a temperature; asking without one.", flush=True)
+                _chatgpt_no_temperature.add(key)
+                payload.pop("temperature")
+                continue
             if len(formats) > 1 and _rejects_response_format(response):
                 # Some OpenAI-compatible providers dropped json_object (or never
                 # had structured output). Try the next format, and keep using
@@ -397,6 +423,7 @@ def query_ollama(
                 headers={"Content-Type": "application/json"},
                 json={**payload, "stream": False},
                 timeout=request_timeout,
+                allow_redirects=False,
             )
             if response.status_code == 429:
                 if rate_limit_hits >= _MAX_RATE_LIMIT_RETRIES:
@@ -455,10 +482,8 @@ def query_anthropic(
     payload = {
         "model": model,
         "max_tokens": max_tokens,
-        "messages": [
-            {"role": "user", "content": prompt_text + "\n\nRespond only with valid JSON."},
-            {"role": "assistant", "content": "["},
-        ],
+        # No assistant prefill: Claude 4.6 and later answer one with a 400.
+        "messages": [{"role": "user", "content": prompt_text + "\n\nRespond only with valid JSON."}],
         "system": "You are a precise JSON-only assistant. Always respond with a raw JSON array.",
     }
     url = f"{base_url.rstrip('/')}/messages"
@@ -473,7 +498,7 @@ def query_anthropic(
 
     while attempt < http_retries:
         try:
-            response = requests.post(url, headers=headers, json=payload, timeout=request_timeout)
+            response = requests.post(url, headers=headers, json=payload, timeout=request_timeout, allow_redirects=False)
             if response.status_code == 429:
                 if rate_limit_hits >= _MAX_RATE_LIMIT_RETRIES:
                     raise ProviderUnavailableError(
@@ -497,12 +522,11 @@ def query_anthropic(
             response.raise_for_status()
             data = response.json()
             content = data.get("content") if isinstance(data, dict) else None
-            first = content[0] if isinstance(content, list) and content else None
-            text = first.get("text") if isinstance(first, dict) else None
+            blocks = content if isinstance(content, list) else []
+            text = next((b.get("text") for b in blocks if isinstance(b, dict) and b.get("type", "text") == "text"), None)
             if not isinstance(text, str) or not text.strip():
                 return None
-            # Prepend the "[" from the prefilled assistant turn.
-            return "[" + text.strip()
+            return text.strip()
         except requests.RequestException as exc:
             last_error = exc
             attempt += 1
@@ -522,6 +546,15 @@ def query_anthropic(
     return None
 
 
+def _checked_url(url: str, setting: str) -> str:
+    """The provider address, checked once when the job starts. LAN addresses
+    are allowed: Ollama and AI gateways usually run there."""
+    try:
+        return validate_service_url(url, allow_private=True)
+    except ValueError as exc:
+        raise ValueError(f"{setting} can't be used: {exc}") from exc
+
+
 def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], str]:
     if provider == "anthropic":
         api_key = secret("ANTHROPIC_API_KEY", required=True)
@@ -529,6 +562,7 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
             env_or_config("ANTHROPIC_BASE_URL", "providers.anthropic.base_url", "https://api.anthropic.com/v1"),
             "providers.anthropic.base_url",
         )
+        base_url = _checked_url(base_url, "ANTHROPIC_BASE_URL")
         model = require_str(
             env_or_config("ANTHROPIC_MODEL", "providers.anthropic.model", ""),
             "providers.anthropic.model",
@@ -562,6 +596,7 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
             env_or_config("OPENAI_BASE_URL", "providers.chatgpt.base_url", "https://api.openai.com/v1"),
             "providers.chatgpt.base_url",
         )
+        base_url = _checked_url(base_url, "OPENAI_BASE_URL")
         model = require_str(
             env_or_config("OPENAI_MODEL", "providers.chatgpt.model", "gpt-4o-mini"),
             "providers.chatgpt.model",
@@ -596,6 +631,7 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
         env_or_config("OLLAMA_URL", "providers.ollama.url", "http://localhost:11434/api"),
         "providers.ollama.url",
     )
+    url = _checked_url(normalize_ollama_url(url), "OLLAMA_URL")
     request_timeout = require_int(
         env_or_config("OLLAMA_REQUEST_TIMEOUT", "providers.ollama.request_timeout", OLLAMA_DEFAULT_REQUEST_TIMEOUT, int),
         "providers.ollama.request_timeout",

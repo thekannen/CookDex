@@ -102,6 +102,13 @@ class ImportManager:
         Returns (success, error_message, is_transient_error).
         """
         if self.dry_run:
+            # The run read the source list before starting, or turned the
+            # check off when it couldn't; a preview never stops over it.
+            try:
+                if self._is_duplicate_source(url):
+                    return False, "duplicate", False
+            except DuplicateCheckUnavailable:
+                pass
             logger.debug(f"[DRY RUN] Would import: {url}")
             return True, None, False
 

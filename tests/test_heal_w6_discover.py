@@ -122,3 +122,32 @@ def test_a_page_too_big_is_not_read_whole(monkeypatch):
     )
     assert (ok, transient) == (False, False)
     assert error.startswith("Page larger than")
+
+
+
+def _preview_found(store, monkeypatch, provider):  # noqa: F811
+    """Run a preview over one site with one recipe page; return what it lists."""
+    if not store.get_enabled_sites():
+        store.add_site("https://example.com")
+    _patch_dredger_runtime(monkeypatch, store, _RecipeVerifier)
+    monkeypatch.setattr(dredger_main, "ImportManager", ImportManager)
+    monkeypatch.setattr(dredger_main, "build_import_provider", lambda _env: provider)
+    listed: list[dict] = []
+    monkeypatch.setattr(dredger_main, "emit_items", lambda _kind, items: listed.extend(items))
+    assert dredger_main.run(_dredger_args(dry_run=True)) == 0
+    return [item["url"] for item in listed]
+
+
+def test_a_preview_doesnt_list_recipes_already_in_mealie(store, monkeypatch):  # noqa: F811
+    """#241: a live run skips them, so the preview must too."""
+    assert _preview_found(store, monkeypatch, _Provider([])) == ["https://example.com/recipe"]
+    provider = _Provider(["https://example.com/recipe"])
+    assert _preview_found(store, monkeypatch, provider) == []
+    assert provider.imported == []
+
+
+def test_a_preview_still_runs_when_mealie_cant_be_read(store, monkeypatch, capsys):  # noqa: F811
+    provider = _Provider(TimeoutError("slow"), TimeoutError("still slow"))
+    assert _preview_found(store, monkeypatch, provider) == ["https://example.com/recipe"]
+    assert "may list recipes that are already in Mealie" in capsys.readouterr().out
+    assert provider.imported == []

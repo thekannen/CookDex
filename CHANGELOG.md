@@ -4,6 +4,13 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Fixed
+Upgrading from 2026.11.4 needs nothing from you:
+- **The old Mealie variable names are saved in Settings** — An install that still sets `MEALIE_BASE_URL` or `MEALIE_API_TOKEN` in its compose file gets them saved once, under `MEALIE_URL` and `MEALIE_API_KEY` (the token encrypted), unless the new name is already set. The startup log and Settings say so, and that the old line can go. The old names are still not read when a job runs.
+- **A Data Maintenance automation CookDex repaired keeps its approval** — An automation made from an old Data Maintenance schedule is changed so it no longer deletes, renames or merges. It does less than before, so it stays approved. On the 2026.12.1 betas the repair withdrew the approval; it is given back once where the database shows the repair did it and nobody has changed or decided on the automation since. The Automations page notes what CookDex changed until an owner dismisses it or edits the automation.
+- **A schedule set to run more often than every 5 minutes is slowed, not switched off** — Older versions allowed any interval on the schedules page. It now runs every 5 minutes and stays on, with a note on the automation. New ones under 5 minutes are still refused.
+- **`DRY_RUN=false` still writes from the command line** — A job run as a module previews unless given `--apply`; an explicitly set `DRY_RUN=false` (or 0, no, off) now writes too, as it did in 2026.11.4. `DRY_RUN=true` and `--dry-run` still keep a preview. A job that previews only because it was given neither says so at the start and the end. Jobs started from the web app are unchanged.
+
 ## [2026.12.1-beta.2] - 2026-11-29
 
 The second 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.2` only; `latest` stays on 2026.11.4. It brings the follow-ups from testing the first beta against a real Mealie library, mostly in Direct database mode and Settings.

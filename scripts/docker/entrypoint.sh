@@ -19,15 +19,35 @@ if [ "$(id -u)" = "0" ]; then
     fi
   done
 
-  # SSH keys for Direct DB are usually mounted read-only; copy them somewhere
-  # the app user owns, with the permissions ssh insists on.
+  # Earlier versions copied the SSH keys to /tmp/.ssh-app, in the
+  # container's writable layer. Remove any copy left behind.
+  rm -rf /tmp/.ssh-app
+
+  # SSH keys for Direct DB are mounted read-only at /app/.ssh. CookDex reads
+  # them where they are when the app user can. When it can't (a key owned by
+  # root with mode 600 is the usual case), they are copied to a memory-only
+  # folder the app user owns, gone when the container stops; nothing is
+  # written to disk. Python's SSH_KEY_DIRS (db_client.py) lists both.
   if [ -d /app/.ssh ]; then
-    SSH_DIR="/tmp/.ssh-app"
-    mkdir -p "$SSH_DIR"
-    cp -a /app/.ssh/. "$SSH_DIR/" 2>/dev/null || true
-    chown -R app:app "$SSH_DIR" 2>/dev/null || true
-    find "$SSH_DIR" -type f -exec chmod 600 {} \; 2>/dev/null || true
-    find "$SSH_DIR" -type d -exec chmod 700 {} \; 2>/dev/null || true
+    SSH_DIR="/app/.ssh"
+    UNREADABLE=""
+    for key in /app/.ssh/*; do
+      [ -f "$key" ] || continue
+      gosu app test -r "$key" || UNREADABLE="yes"
+    done
+    if [ -n "$UNREADABLE" ]; then
+      SSH_DIR="/dev/shm/cookdex-ssh"
+      rm -rf "$SSH_DIR"
+      if (umask 077 && mkdir -p "$SSH_DIR" && cp -a /app/.ssh/. "$SSH_DIR/") 2>/dev/null; then
+        chown -R app:app "$SSH_DIR" 2>/dev/null || true
+        find "$SSH_DIR" -type f -exec chmod 600 {} \; 2>/dev/null || true
+        chmod 700 "$SSH_DIR"
+      else
+        rm -rf "$SSH_DIR"
+        SSH_DIR="/app/.ssh"
+        echo "[warn] CookDex can't read the SSH key in /app/.ssh. Make it readable by uid $(id -u app), for example with chmod 644."
+      fi
+    fi
     export HOME="/tmp/app-home"
     mkdir -p "$HOME"
     chown app:app "$HOME"

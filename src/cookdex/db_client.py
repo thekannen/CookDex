@@ -170,6 +170,12 @@ def wants_db(requested: bool) -> bool:
 # DBWrapper — thin abstraction over psycopg2 / sqlite3
 # ---------------------------------------------------------------------------
 
+# Where an SSH key may be, besides ~/.ssh: the documented Docker mount, and
+# the memory-only copy the entrypoint makes when the app user can't read
+# the mount (see scripts/docker/entrypoint.sh).
+SSH_KEY_DIRS = ("/app/.ssh", "/dev/shm/cookdex-ssh")
+
+
 def _known_hosts_path() -> str:
     """Where CookDex keeps the SSH host keys it trusts.
 
@@ -325,7 +331,7 @@ class DBWrapper:
         if not os.path.isfile(ssh_key) or not os.access(ssh_key, os.R_OK):
             # Try documented Docker mount and entrypoint copy locations
             key_name = os.path.basename(ssh_key)
-            for alt_dir in ["/app/.ssh", "/tmp/.ssh-app"]:
+            for alt_dir in SSH_KEY_DIRS:
                 alt = os.path.join(alt_dir, key_name)
                 if os.path.isfile(alt) and os.access(alt, os.R_OK):
                     ssh_key = alt

@@ -10,15 +10,18 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from io import StringIO
 from urllib.parse import unquote, urlparse
 
 import yaml
 from dotenv import dotenv_values
 
-from ..db_client import _known_hosts_path, check_or_trust_host_key
+from ..db_client import SSH_KEY_DIRS, _known_hosts_path, check_or_trust_host_key
 
 
 _MEALIE_ENV_MAP: dict[str, str] = {
@@ -174,8 +177,8 @@ def _validated_ssh_key_path(raw_path: str) -> str:
 
     Allowed directories (checked in order):
       1. ``~/.ssh/``          — standard SSH key location
-      2. ``/app/.ssh/``       — documented Docker volume mount path
-      3. ``/tmp/.ssh-app/``   — entrypoint copy destination
+      2. ``db_client.SSH_KEY_DIRS`` — the Docker mount, and the entrypoint's
+         memory-only copy when the app user can't read the mount
     """
     candidate = str(raw_path or "").strip()
     if not candidate:
@@ -188,11 +191,7 @@ def _validated_ssh_key_path(raw_path: str) -> str:
         raise ValueError("Invalid SSH key filename.")
 
     # Search allowed directories for the key file.
-    allowed_dirs = [
-        os.path.realpath(os.path.expanduser("~/.ssh")),
-        "/app/.ssh",
-        "/tmp/.ssh-app",
-    ]
+    allowed_dirs = [os.path.realpath(os.path.expanduser("~/.ssh")), *SSH_KEY_DIRS]
 
     for ssh_dir in allowed_dirs:
         try:
@@ -230,6 +229,32 @@ class _HostKeyChangedError(Exception):
     """Raised when a host presents a key that differs from the stored one."""
 
 
+@contextmanager
+def _key_ssh_accepts(key_path: str) -> Iterator[str]:
+    """*key_path*, or a private copy of it while the block runs.
+
+    The ssh binary refuses a key others can read or that isn't the user's
+    own, as a read-only mount often is. paramiko doesn't mind, so only this
+    fallback needs a copy: owner-only, in a fresh temporary folder, removed
+    when the block ends, error or not.
+    """
+    info = os.stat(key_path)
+    own_uid = os.getuid() if hasattr(os, "getuid") else info.st_uid
+    if info.st_uid == own_uid and not info.st_mode & 0o077:
+        yield key_path
+        return
+    folder = tempfile.mkdtemp(prefix="cookdex_ssh_key_")
+    try:
+        copy = os.path.join(folder, "key")
+        with open(key_path, "rb") as source:
+            fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as target:
+                shutil.copyfileobj(source, target)
+        yield copy
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _subprocess_ssh(
     host: str, user: str, key_path: str, command: str, timeout: int,
 ) -> tuple[str, str, int]:
@@ -240,36 +265,38 @@ def _subprocess_ssh(
     preventing command-line injection.  The remote command is delivered via
     stdin to a remote ``sh`` process.
     """
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".ssh_config", delete=False, prefix="cookdex_ssh_",
-    ) as cfg:
-        cfg.write(f"Host target\n")
-        cfg.write(f"  Hostname {host}\n")
-        cfg.write(f"  User {user}\n")
-        cfg.write(f"  IdentityFile {key_path}\n")
-        cfg.write(f"  BatchMode yes\n")
-        cfg.write(f"  ConnectTimeout {max(3, timeout)}\n")
-        cfg.write(f"  StrictHostKeyChecking accept-new\n")
-        # The same persisted file the paramiko path uses (see db_client).
-        cfg.write(f'  UserKnownHostsFile "{_known_hosts_path()}"\n')
-        cfg.write(f"  PasswordAuthentication no\n")
-        config_path = cfg.name
+    with _key_ssh_accepts(key_path) as usable_key:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".ssh_config", delete=False, prefix="cookdex_ssh_",
+        ) as cfg:
+            cfg.write("Host target\n")
+            cfg.write(f"  Hostname {host}\n")
+            cfg.write(f"  User {user}\n")
+            cfg.write(f'  IdentityFile "{usable_key}"\n')
+            cfg.write("  IdentitiesOnly yes\n")
+            cfg.write("  BatchMode yes\n")
+            cfg.write(f"  ConnectTimeout {max(3, timeout)}\n")
+            cfg.write("  StrictHostKeyChecking accept-new\n")
+            # The same persisted file the paramiko path uses (see db_client).
+            cfg.write(f'  UserKnownHostsFile "{_known_hosts_path()}"\n')
+            cfg.write("  PasswordAuthentication no\n")
+            config_path = cfg.name
 
-    try:
-        completed = subprocess.run(
-            ["ssh", "-F", config_path, "target", "sh"],
-            input=command,
-            capture_output=True,
-            text=True,
-            timeout=timeout + 5,
-            check=False,
-        )
-        return completed.stdout, completed.stderr, int(completed.returncode)
-    finally:
         try:
-            os.unlink(config_path)
-        except OSError:
-            pass
+            completed = subprocess.run(
+                ["ssh", "-F", config_path, "target", "sh"],
+                input=command,
+                capture_output=True,
+                text=True,
+                timeout=timeout + 5,
+                check=False,
+            )
+            return completed.stdout, completed.stderr, int(completed.returncode)
+        finally:
+            try:
+                os.unlink(config_path)
+            except OSError:
+                pass
 
 
 def _ssh_exec(

@@ -5,6 +5,7 @@ import pytest
 import requests
 
 from cookdex.categorizer_core import MealieCategorizer, parse_json_response
+from tests.fakes import FakeResponse
 
 
 def test_parse_json_response_handles_json_fence():
@@ -503,11 +504,7 @@ def test_process_batch_does_not_skip_cached_when_tags_missing(monkeypatch, tmp_p
 
 
 def test_update_recipe_metadata_cache_write_permission_error_does_not_crash(monkeypatch, tmp_path, capsys):
-    class _PatchResponse:
-        status_code = 200
-        text = ""
-
-    monkeypatch.setattr("cookdex.categorizer_core.MealieCategorizer._patch_recipe", lambda self, *_a, **_k: _PatchResponse())
+    monkeypatch.setattr("cookdex.categorizer_core.MealieCategorizer._patch_recipe", lambda self, *_a, **_k: FakeResponse())
 
     categorizer = MealieCategorizer(
         mealie_url="http://example/api",
@@ -590,11 +587,7 @@ def test_plan_line_uses_colon_separator(monkeypatch, tmp_path, capsys):
 
 def test_ok_line_has_idx_total(monkeypatch, tmp_path, capsys):
     """[ok] lines must have idx/total format for frontend progress bar."""
-    class _PatchResponse:
-        status_code = 200
-        text = ""
-
-    monkeypatch.setattr("cookdex.categorizer_core.MealieCategorizer._patch_recipe", lambda self, *_a, **_k: _PatchResponse())
+    monkeypatch.setattr("cookdex.categorizer_core.MealieCategorizer._patch_recipe", lambda self, *_a, **_k: FakeResponse())
 
     categorizer = MealieCategorizer(
         mealie_url="http://example/api",
@@ -732,19 +725,13 @@ def test_run_counts_crashed_batch_recipes_and_exits_nonzero(monkeypatch, tmp_pat
     assert summary["Recipes In Crashed Batches"] == 2
 
 
-class _Status:
-    def __init__(self, status_code):
-        self.status_code = status_code
-        self.text = ""
-
-
 def test_run_exits_nonzero_when_updates_fail(monkeypatch, tmp_path):
     """The tag pipeline reads the exit code; failed PATCHes must not look like a finished layer."""
     categorizer = _live_categorizer(
         tmp_path, query_text=lambda _p: '[{"slug":"r0","categories":["Dinner"],"tags":[],"tools":[]}]'
     )
     _stub_library(monkeypatch, categorizer, [_recipe("r0")])
-    monkeypatch.setattr(categorizer, "_patch_recipe", lambda *_a, **_k: _Status(500))
+    monkeypatch.setattr(categorizer, "_patch_recipe", lambda *_a, **_k: FakeResponse(500))
 
     with pytest.raises(SystemExit) as exc_info:
         categorizer.run()
@@ -758,7 +745,7 @@ def test_run_exits_zero_when_everything_succeeds(monkeypatch, tmp_path):
         tmp_path, query_text=lambda _p: '[{"slug":"r0","categories":["Dinner"],"tags":[],"tools":[]}]'
     )
     _stub_library(monkeypatch, categorizer, [_recipe("r0")])
-    monkeypatch.setattr(categorizer, "_patch_recipe", lambda *_a, **_k: _Status(200))
+    monkeypatch.setattr(categorizer, "_patch_recipe", lambda *_a, **_k: FakeResponse(200))
 
     categorizer.run()  # no SystemExit
     assert categorizer.stats_snapshot()["recipes_updated"] == 1

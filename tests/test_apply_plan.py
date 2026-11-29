@@ -10,31 +10,7 @@ from cookdex.recipe_deduplicator import RecipeDeduplicator
 from cookdex.recipe_junk_filter import RecipeJunkFilter
 from cookdex.recipe_name_normalizer import RecipeNameNormalizer
 from cookdex.reporting import read_results
-
-
-class FakeClient:
-    def __init__(self, recipes: list[dict]) -> None:
-        self.recipes = {r["slug"]: r for r in recipes}
-        self.deleted: list[str] = []
-        self.patched: dict[str, dict] = {}
-
-    def get_recipes(self):
-        return list(self.recipes.values())
-
-    def get_recipe(self, slug):
-        return self.recipes[slug]
-
-    def delete_recipe(self, slug):
-        self.deleted.append(slug)
-
-    def patch_recipe(self, slug, payload):
-        self.patched[slug] = payload
-
-    def recipe_export_formats(self):
-        return {}
-
-    def get_recipe_image(self, recipe_id):
-        return None
+from tests.fakes import FakeMealie as FakeClient
 
 
 def _full(slug, name, *, ingredients=True, steps=True, url=None):

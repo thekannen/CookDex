@@ -9,6 +9,7 @@ from cookdex import kept_recipes
 from tests.webapp import CSRF as _CSRF
 from tests.webapp import login as _login
 from tests.webapp import make_app as _make_app
+from tests.fakes import FakeMealie as _Recipes
 
 
 def test_a_kept_recipe_stays_kept_until_it_changes():
@@ -31,14 +32,6 @@ def test_load_reads_the_job_environment(tmp_path):
     assert kept_recipes.load({}) == {}
 
 
-class _Recipes:
-    def __init__(self, recipes):
-        self.recipes = recipes
-
-    def get_recipes(self):
-        return [dict(r) for r in self.recipes]
-
-
 def test_junk_filter_leaves_kept_recipes_alone(tmp_path, monkeypatch):
     from cookdex.recipe_junk_filter import RecipeJunkFilter
 
@@ -47,7 +40,6 @@ def test_junk_filter_leaves_kept_recipes_alone(tmp_path, monkeypatch):
         {"slug": "about-us", "name": "About Us", "updatedAt": "t1", "recipeIngredient": [], "recipeInstructions": []},
     ]
     client = _Recipes(recipes)
-    client.get_recipe = lambda slug: next(dict(r) for r in recipes if r["slug"] == slug)
     monkeypatch.setenv(kept_recipes.ENV_KEY, json.dumps({"forked-uat-batch-1": "t1"}))
     report = RecipeJunkFilter(client, apply=False, dry_run=True, report_file=tmp_path / "r.json").run()
     assert [a["slug"] for a in report["actions"]] == ["about-us"]

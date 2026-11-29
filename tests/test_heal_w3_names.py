@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from cookdex.recipe_name_normalizer import RecipeNameNormalizer, normalize_recipe_name
+from tests.fakes import FakeMealie as _Client
 
 
 @pytest.mark.parametrize(("raw", "expected"), [
@@ -25,18 +26,6 @@ def test_trailing_number_stays_unless_the_base_slug_is_taken():
     assert normalize_recipe_name("french-75", taken_slugs={"french-75"}) == "French 75"
     assert normalize_recipe_name("banana-bread-2") == "Banana Bread 2"
     assert normalize_recipe_name("banana-bread-2", taken_slugs={"banana-bread"}) == "Banana Bread"
-
-
-class _Client:
-    def __init__(self, recipes):
-        self.recipes = recipes
-        self.patched = {}
-
-    def get_recipes(self):
-        return list(self.recipes)
-
-    def patch_recipe(self, slug, payload):
-        self.patched[slug] = payload
 
 
 def test_run_uses_the_library_slugs_for_the_collision_check(tmp_path):

@@ -12,6 +12,7 @@ from cookdex.recipe_categorizer import (
     query_ollama,
     resolve_provider,
 )
+from tests.fakes import FakeResponse
 
 
 def test_resolve_provider_prefers_forced_provider():
@@ -72,21 +73,6 @@ def test_query_chatgpt_auth_error_fails_fast(monkeypatch):
     assert len(calls) == 1
 
 
-class _JsonResponse:
-    status_code = 200
-    headers = {}
-    text = ""
-
-    def __init__(self, data):
-        self._data = data
-
-    def json(self):
-        return self._data
-
-    def raise_for_status(self):
-        return None
-
-
 @pytest.mark.parametrize(
     "call, body",
     [
@@ -108,7 +94,7 @@ class _JsonResponse:
     ],
 )
 def test_provider_odd_response_shapes_mean_no_answer(monkeypatch, call, body):
-    monkeypatch.setattr("cookdex.recipe_categorizer.requests.post", lambda *a, **k: _JsonResponse(body))
+    monkeypatch.setattr("cookdex.recipe_categorizer.requests.post", lambda *a, **k: FakeResponse(200, body))
     assert call() is None
 
 
@@ -174,22 +160,22 @@ def _ollama(monkeypatch, replies):
 
 
 def test_ollama_asks_reasoning_models_not_to_think(monkeypatch):
-    answer, sent = _ollama(monkeypatch, [_JsonResponse({"response": '[{"slug": "soup"}]'})])
+    answer, sent = _ollama(monkeypatch, [FakeResponse(200, {"response": '[{"slug": "soup"}]'})])
     assert sent[0]["think"] is False
     assert answer == '[{"slug": "soup"}]'
 
 
 def test_ollama_reply_drops_an_inline_think_block(monkeypatch):
-    reply = _JsonResponse({"response": '<think>\nThe soup is a main course...\n</think>\n[{"slug": "soup"}]'})
+    reply = FakeResponse(200, {"response": '<think>\nThe soup is a main course...\n</think>\n[{"slug": "soup"}]'})
     answer, _ = _ollama(monkeypatch, [reply])
     assert answer == '[{"slug": "soup"}]'
 
 
 def test_ollama_retries_without_think_when_the_server_rejects_it(monkeypatch):
-    rejected = _JsonResponse({"error": "invalid option: think"})
+    rejected = FakeResponse(200, {"error": "invalid option: think"})
     rejected.status_code = 400
     rejected.text = '{"error": "invalid option: think"}'
-    answer, sent = _ollama(monkeypatch, [rejected, _JsonResponse({"response": "[]"})])
+    answer, sent = _ollama(monkeypatch, [rejected, FakeResponse(200, {"response": "[]"})])
     assert answer == "[]"
     assert "think" in sent[0] and "think" not in sent[1]
 
@@ -203,7 +189,7 @@ def test_ollama_posts_to_the_api_whatever_address_form_was_entered(monkeypatch, 
 
     def post(url, json=None, **kwargs):
         called.append(url)
-        return _JsonResponse({"response": "[]"})
+        return FakeResponse(200, {"response": "[]"})
 
     monkeypatch.setattr("cookdex.recipe_categorizer.requests.post", post)
     query_ollama("{}", "qwen3", address, request_timeout=1, http_retries=1, options={})
@@ -211,7 +197,7 @@ def test_ollama_posts_to_the_api_whatever_address_form_was_entered(monkeypatch, 
 
 
 def _not_found(body):
-    response = _JsonResponse(body)
+    response = FakeResponse(200, body)
     response.status_code = 404
     return response
 
@@ -264,7 +250,7 @@ def test_chatgpt_falls_back_to_structured_output_when_json_object_is_refused(mon
         sent.append(json.get("response_format"))
         if json["response_format"]["type"] == "json_object":
             return _RejectFormatResponse(_INFOMANIAK)
-        return _JsonResponse(_ANSWER)
+        return FakeResponse(200, _ANSWER)
 
     monkeypatch.setattr("cookdex.recipe_categorizer.requests.post", fake_post)
 
@@ -289,7 +275,7 @@ def test_chatgpt_drops_response_format_when_no_format_is_accepted(monkeypatch, f
         sent.append(json.get("response_format"))
         if "response_format" in json:
             return _RejectFormatResponse("response_format is not supported by this server")
-        return _JsonResponse(_ANSWER)
+        return FakeResponse(200, _ANSWER)
 
     monkeypatch.setattr("cookdex.recipe_categorizer.requests.post", fake_post)
 

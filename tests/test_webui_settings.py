@@ -4,6 +4,7 @@ import pytest
 
 from cookdex.webui_server.routers import settings_api
 from cookdex.webui_server.settings import _int_env
+from tests.fakes import FakeResponse
 
 
 def test_int_env_clamps_below_minimum(monkeypatch):
@@ -188,21 +189,13 @@ def test_ollama_connection_checks_the_api_jobs_use(monkeypatch, address):
     assert called == ["http://ollama.test:11434/api/tags"]
 
 
-class _Answer:
-    def __init__(self, status_code: int):
-        self.status_code = status_code
-
-    def close(self) -> None:
-        pass
-
-
 def _site_answers(monkeypatch, outcome):
     monkeypatch.setattr(settings_api, "_validate_service_url", lambda url, **_: url)
 
     def fake_request(session, method, url, **kwargs):
         if isinstance(outcome, Exception):
             raise outcome
-        return _Answer(outcome)
+        return FakeResponse(outcome)
 
     monkeypatch.setattr(settings_api, "request_with_url_validation", fake_request)
 

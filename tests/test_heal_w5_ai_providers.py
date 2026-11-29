@@ -4,25 +4,7 @@ import pytest
 
 from cookdex import recipe_categorizer
 from cookdex.categorizer_core import ProviderUnavailableError, parse_json_response
-
-
-class _Response:
-    def __init__(self, status_code, body=None, text="", headers=None):
-        self.status_code = status_code
-        self._body = body
-        self.text = text
-        self.headers = headers or {}
-
-    def json(self):
-        if self._body is None:
-            raise ValueError("no json")
-        return self._body
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            import requests
-
-            raise requests.HTTPError(response=self)
+from tests.fakes import FakeResponse as _Response
 
 
 _CHAT_OK = {"choices": [{"message": {"content": '[{"slug": "a"}]'}}]}

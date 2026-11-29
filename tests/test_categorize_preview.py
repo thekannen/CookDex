@@ -7,15 +7,11 @@ from cookdex.categorize_preview import load_preview
 from cookdex.categorizer_core import MealieCategorizer
 from cookdex.reporting import read_results
 from cookdex.webui_server.tasks import TaskRegistry
+from tests.fakes import FakeResponse
 
 RUN_ID = "11111111-2222-3333-4444-555555555555"
 CATEGORIES = [{"id": "1", "name": "Dinner", "slug": "dinner"}, {"id": "2", "name": "Lunch", "slug": "lunch"}]
 TAGS = [{"id": "t1", "name": "Quick", "slug": "quick"}, {"id": "t2", "name": "Spicy", "slug": "spicy"}]
-
-
-class _Ok:
-    status_code = 200
-    text = ""
 
 
 def _recipe(slug, **overrides):
@@ -75,7 +71,7 @@ class _Library:
         def patch(slug, payload):
             self.patches.append((slug, payload))
             self.recipes[slug].update(payload)
-            return _Ok()
+            return FakeResponse()
 
         monkeypatch.setattr(cat, "_patch_recipe", patch)
         return cat

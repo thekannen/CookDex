@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from cookdex.recipe_name_normalizer import RecipeNameNormalizer, normalize_recipe_name
+from tests.fakes import FakeMealie
 
 
 class _DummyClient:
@@ -115,13 +116,9 @@ def test_renames_that_repeat_another_recipes_name_are_flagged() -> None:
 def test_applied_renames_never_reuse_a_taken_slug() -> None:
     from cookdex.recipe_name_normalizer import NameAction
 
-    patched: dict[str, dict] = {}
-
-    class Client:
-        def patch_recipe(self, slug, data):
-            patched[slug] = data
-
-    normalizer = RecipeNameNormalizer(Client(), dry_run=False, apply=True, workers=1)
+    client = FakeMealie()
+    patched = client.patched
+    normalizer = RecipeNameNormalizer(client, dry_run=False, apply=True, workers=1)
     actions = [
         NameAction("plum-jam-recipe-no-peel", "Plum Jam Recipe (No Peel!)", "Plum Jam"),
         NameAction("plum-jam-2019", "plum jam 2019", "Plum Jam"),
@@ -132,22 +129,15 @@ def test_applied_renames_never_reuse_a_taken_slug() -> None:
 
 
 def test_live_run_skips_names_another_recipe_already_has(tmp_path: Path) -> None:
-    patched: dict[str, dict] = {}
-
-    class Client:
-        def get_recipes(self):
-            return [
-                {"slug": "plum-jam", "name": "Plum Jam"},
-                {"slug": "plum-jam-recipe-no-peel", "name": "Plum Jam Recipe (No Peel!)"},
-                {"slug": "onion-rings-recipe-crispy", "name": "Onion Rings Recipe | Crispy Onion Rings"},
-                {"slug": "onion-rings-recipe-stuffed", "name": "Onion Rings Recipe | Stuffed Onion Rings"},
-            ]
-
-        def patch_recipe(self, slug, data):
-            patched[slug] = data
-
+    client = FakeMealie([
+        {"slug": "plum-jam", "name": "Plum Jam"},
+        {"slug": "plum-jam-recipe-no-peel", "name": "Plum Jam Recipe (No Peel!)"},
+        {"slug": "onion-rings-recipe-crispy", "name": "Onion Rings Recipe | Crispy Onion Rings"},
+        {"slug": "onion-rings-recipe-stuffed", "name": "Onion Rings Recipe | Stuffed Onion Rings"},
+    ])
+    patched = client.patched
     normalizer = RecipeNameNormalizer(
-        Client(), dry_run=False, apply=True, workers=1, report_file=tmp_path / "names.json"
+        client, dry_run=False, apply=True, workers=1, report_file=tmp_path / "names.json"
     )
     report = normalizer.run()
 

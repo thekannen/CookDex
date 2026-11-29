@@ -840,17 +840,6 @@ import requests  # noqa: E402
 from cookdex.recipe_dredger.importer import ImportManager, build_import_provider  # noqa: E402
 
 
-class _Resp:
-    def __init__(self, status_code, payload=None, text=""):
-        self.status_code = status_code
-        self._payload = payload
-        self.text = text
-        self.url = ""
-
-    def json(self):
-        return self._payload
-
-
 def _importer(monkeypatch, store, handler, *, precheck=False, url="http://mealie:9000"):
     calls = []
 
@@ -1266,6 +1255,7 @@ def test_unreadable_source_is_not_a_successful_empty_run(store, monkeypatch):
 from bs4 import BeautifulSoup
 
 from cookdex.recipe_dredger.verifier import TAG_FILTER_PREFIX, normalize_tag
+from tests.fakes import FakeResponse as _Resp
 
 
 def _recipe_page(**fields) -> str:

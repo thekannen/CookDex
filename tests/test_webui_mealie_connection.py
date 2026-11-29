@@ -4,6 +4,7 @@ import pytest
 
 from cookdex.config import normalize_mealie_url, require_mealie_url
 from cookdex.webui_server.routers import settings_api
+from tests.fakes import FakeResponse as _Response
 
 
 @pytest.mark.parametrize(
@@ -26,20 +27,6 @@ def test_require_mealie_url_appends_api() -> None:
     assert require_mealie_url("http://mealie:9000/") == "http://mealie:9000/api"
 
 
-class _Response:
-    text = ""
-
-    def __init__(self, status_code: int, payload=None, *, html: bool = False) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        self._html = html
-
-    def json(self):
-        if self._html:
-            raise ValueError("not json")
-        return self._payload
-
-
 def _patch(monkeypatch, responses: dict[str, _Response]) -> list[str]:
     seen: list[str] = []
 
@@ -58,7 +45,7 @@ def _patch(monkeypatch, responses: dict[str, _Response]) -> list[str]:
 def test_mealie_test_rejects_html_frontend(monkeypatch) -> None:
     # Mealie's web UI answers any path with 200 and an HTML page.
     monkeypatch.setattr(settings_api, "normalize_mealie_url", lambda url: url)
-    _patch(monkeypatch, {"/users/self": _Response(200, html=True)})
+    _patch(monkeypatch, {"/users/self": _Response(200, text="<!doctype html>")})
     ok, detail, _ = settings_api._test_mealie_connection("http://mealie:9000", "token")
     assert ok is False
     assert "isn't the Mealie API" in detail

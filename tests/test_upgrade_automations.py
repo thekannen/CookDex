@@ -18,9 +18,10 @@ API = "/cookdex/api/v1"
 def _maintenance(doc, name="Old maintenance", **extra):
     """A Data Maintenance schedule as earlier releases adopted it: apply_cleanups dropped."""
     record = store.new_record(
-        {"name": name}, mode="apply", description=store.ADOPTED, enabled=True,
-        trigger={"type": "interval", "seconds": 3600, "start_at": START},
-        steps=[{"task_id": "data-maintenance", "options": {}}], **extra,
+        {"name": name},
+        **{"mode": "apply", "description": store.ADOPTED, "enabled": True,
+           "trigger": {"type": "interval", "seconds": 3600, "start_at": START},
+           "steps": [{"task_id": "data-maintenance", "options": {}}], **extra},
     )
     doc["items"][record["id"]] = record
     doc["order"].append(record["id"])

@@ -7,15 +7,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cookdex.webui_server.app import MAX_API_BODY_BYTES
-from tests.test_heal_w2_auth_routes import BASE, make_app
-from tests.test_webui_app import _CSRF
+from tests.webapp import BASE, make_app
+from tests.webapp import CSRF as _CSRF
 
 LOGIN = f"{BASE}/auth/login"
 
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    with TestClient(make_app(tmp_path, monkeypatch, WEB_SSL="false")) as client:
+    with TestClient(make_app(tmp_path, monkeypatch, WEB_SSL="false")[0]) as client:
         yield client
 
 
@@ -50,6 +50,6 @@ def test_csp_and_no_hsts_without_tls(client) -> None:
 
 
 def test_hsts_when_tls_is_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with TestClient(make_app(tmp_path, monkeypatch, WEB_SSL="true")) as client:
+    with TestClient(make_app(tmp_path, monkeypatch, WEB_SSL="true")[0]) as client:
         response = client.get(f"{BASE}/health")
     assert response.headers["strict-transport-security"].startswith("max-age=")

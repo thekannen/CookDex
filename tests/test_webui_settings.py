@@ -151,8 +151,8 @@ def test_unhandled_errors_answer_without_internals(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from cookdex.webui_server.routers import library
-    from tests.test_webui_app import _login
-    from tests.test_webui_library import _make_app
+    from tests.webapp import login as _login
+    from tests.webapp import make_app as _make_app
 
     app, _ = _make_app(tmp_path, monkeypatch)
 

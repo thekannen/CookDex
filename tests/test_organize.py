@@ -621,7 +621,8 @@ def test_last_backup_comes_from_cookdexs_own_ledger(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from cookdex import mealie_backup
-    from tests.test_webui_library import _login, _make_app
+    from tests.webapp import login as _login
+    from tests.webapp import make_app as _make_app
 
     ledger = tmp_path / "backup_ledger.json"
     monkeypatch.setattr(mealie_backup, "default_ledger_path", lambda: ledger)

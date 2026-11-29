@@ -1,38 +1,14 @@
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
 
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from tests.test_webui_app import _CSRF, _login, _seed_config_root, _write_json
-
-
-def _make_app(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-    for key, value in {
-        "MO_WEBUI_MASTER_KEY": Fernet.generate_key().decode("utf-8"),
-        "WEB_BOOTSTRAP_PASSWORD": "Secret-pass1",
-        "WEB_BOOTSTRAP_USER": "admin",
-        "WEB_STATE_DB_PATH": str(tmp_path / "state.db"),
-        "WEB_BASE_PATH": "/cookdex",
-        "WEB_CONFIG_ROOT": str(config_root),
-        "WEB_COOKIE_SECURE": "false",
-        "MEALIE_URL": "http://127.0.0.1:9000/api",
-        "MEALIE_API_KEY": "placeholder",
-    }.items():
-        monkeypatch.setenv(key, value)
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    return app_module.create_app(), config_root
-
-
-def _finished_run(state, run_id, task_id, options, results, tmp_path):
-    state.create_run(run_id, task_id, options, "admin", None, str(tmp_path / f"{run_id}.log"))
-    state.update_run_status(run_id, status="succeeded", finished_at="2026-09-26T10:00:00Z")
-    state.set_run_results(run_id, results)
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import finished_run as _finished_run
+from tests.webapp import login as _login
+from tests.webapp import make_app as _make_app
+from tests.webapp import write_json as _write_json
 
 
 def test_library_builds_findings_from_latest_scan(tmp_path: Path, monkeypatch):

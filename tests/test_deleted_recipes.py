@@ -496,8 +496,10 @@ def _saved_copy(root, entry_id=None, **extra):
 def test_recently_deleted_api_lists_restores_and_clears(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from tests.test_webui_app import _CSRF, _login, _login_as
-    from tests.test_webui_library import _make_app
+    from tests.webapp import CSRF as _CSRF
+    from tests.webapp import login as _login
+    from tests.webapp import login_as as _login_as
+    from tests.webapp import make_app as _make_app
 
     app, _ = _make_app(tmp_path, monkeypatch)
     root = tmp_path / "deleted-recipes"
@@ -559,7 +561,7 @@ def test_restore_task_runs_in_the_light_lane():
 def test_housekeeping_removes_expired_copies(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from tests.test_webui_library import _make_app
+    from tests.webapp import make_app as _make_app
 
     app, _ = _make_app(tmp_path, monkeypatch)
     root = tmp_path / "deleted-recipes"

@@ -6,8 +6,9 @@ import json
 from fastapi.testclient import TestClient
 
 from cookdex import kept_recipes
-from tests.test_webui_app import _CSRF
-from tests.test_webui_library import _login, _make_app
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import login as _login
+from tests.webapp import make_app as _make_app
 
 
 def test_a_kept_recipe_stays_kept_until_it_changes():

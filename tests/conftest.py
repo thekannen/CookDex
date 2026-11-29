@@ -1,6 +1,9 @@
+import functools
 import sys
 
 import pytest
+
+from tests import webapp
 
 
 @pytest.fixture(autouse=True)
@@ -36,3 +39,9 @@ def isolated_state_dir(tmp_path, monkeypatch):
     """Jobs keep files next to state.db (deleted-recipe copies, dredger.db); keep them out of the repo."""
     if not __import__("os").environ.get("WEB_STATE_DB_PATH"):
         monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state-dir" / "state.db"))
+
+
+@pytest.fixture
+def make_app(tmp_path, monkeypatch):
+    """``make_app(**env)`` builds a fresh app and returns it with its config root; see tests/webapp.py."""
+    return functools.partial(webapp.make_app, tmp_path, monkeypatch)

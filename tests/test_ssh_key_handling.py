@@ -13,6 +13,9 @@ from cookdex.webui_server import db_detect
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# ssh's own key checks, and these tests of them, rely on POSIX file modes.
+POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX only")
+
 
 def _record_ssh(monkeypatch: pytest.MonkeyPatch, *, fail: bool = False) -> list[dict]:
     seen: list[dict] = []
@@ -29,6 +32,7 @@ def _record_ssh(monkeypatch: pytest.MonkeyPatch, *, fail: bool = False) -> list[
     return seen
 
 
+@POSIX_ONLY
 def test_a_key_others_can_read_gets_a_private_copy_that_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     key = tmp_path / "cookdex_mealie"
     key.write_text("PRIVATE KEY")
@@ -40,6 +44,7 @@ def test_a_key_others_can_read_gets_a_private_copy_that_is_removed(tmp_path: Pat
     assert not Path(call["key"]).parent.exists()
 
 
+@POSIX_ONLY
 def test_the_copy_is_removed_when_ssh_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     key = tmp_path / "cookdex_mealie"
     key.write_text("PRIVATE KEY")
@@ -50,6 +55,7 @@ def test_the_copy_is_removed_when_ssh_fails(tmp_path: Path, monkeypatch: pytest.
     assert not Path(seen[0]["key"]).parent.exists()
 
 
+@POSIX_ONLY
 def test_a_private_key_is_used_where_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     key = tmp_path / "cookdex_mealie"
     key.write_text("PRIVATE KEY")
@@ -59,6 +65,18 @@ def test_a_private_key_is_used_where_it_is(tmp_path: Path, monkeypatch: pytest.M
     assert seen[0]["key"] == str(key)
 
 
+def test_a_private_copy_never_outlives_the_call(tmp_path: Path) -> None:
+    """On every platform: a copy made for the ssh binary is gone once the block ends."""
+    key = tmp_path / "cookdex_mealie"
+    key.write_text("PRIVATE KEY")
+    key.chmod(0o644)  # on Windows this only clears read-only; there a copy is always made
+    with db_detect._key_ssh_accepts(str(key)) as used:
+        assert Path(used).read_text() == "PRIVATE KEY"
+    if used != str(key):
+        assert not Path(used).exists() and not Path(used).parent.exists()
+    assert key.read_text() == "PRIVATE KEY"
+
+
 def test_keys_are_looked_for_in_the_mount_and_the_memory_copy_not_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "/tmp/.ssh-app" not in db_client.SSH_KEY_DIRS
     assert db_client.SSH_KEY_DIRS == ("/app/.ssh", "/dev/shm/cookdex-ssh")
@@ -66,6 +84,7 @@ def test_keys_are_looked_for_in_the_mount_and_the_memory_copy_not_tmp(tmp_path: 
     mount.mkdir()
     (mount / "cookdex_mealie").write_text("PRIVATE KEY")
     monkeypatch.setenv("HOME", str(tmp_path / "nonexistent"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "nonexistent"))  # what expanduser reads on Windows
     monkeypatch.setattr(db_detect, "SSH_KEY_DIRS", (str(mount),))
     assert db_detect._validated_ssh_key_path("/app/.ssh/cookdex_mealie") == os.path.realpath(mount / "cookdex_mealie")
 

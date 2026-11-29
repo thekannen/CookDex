@@ -74,6 +74,7 @@ def known_hosts(tmp_path, monkeypatch):
     pytest.importorskip("paramiko")
     path = tmp_path / "known_hosts"
     monkeypatch.setattr(db_client, "_known_hosts_path", lambda: str(path))
+    monkeypatch.setattr(db_client, "_personal_known_hosts", lambda: "")  # never your own ~/.ssh
     return path
 
 

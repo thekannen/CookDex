@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "setup-db-tunnel.sh"
 
-pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+# The script runs on the Linux or macOS machine that hosts Docker.
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None, reason="needs bash on Linux or macOS"
+)
 
 
 def _run(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:

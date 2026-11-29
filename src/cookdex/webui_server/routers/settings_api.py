@@ -791,10 +791,16 @@ def detect_db_settings(
         # The SSH host, user and key it came through are saved with it, by
         # the same save Settings uses: a saved URL belongs to the SSH host
         # it was found through.
+        found_url = build_db_url(fields)
+        before = services.state.list_encrypted_secrets().get(_DB_URL_KEY)
+        try:
+            replaced = before is not None and services.cipher.decrypt(before) != found_url
+        except ValueError:
+            replaced = True  # unreadable, so it's replaced either way
         saved = put_settings(
             SettingsUpdateRequest(
                 settings={_SSH_HOST_KEY: ssh_host, "MEALIE_DB_SSH_USER": ssh_user, "MEALIE_DB_SSH_KEY": ssh_key},
-                secrets={_DB_URL_KEY: build_db_url(fields)},
+                secrets={_DB_URL_KEY: found_url},
             ),
             _session,
             services,
@@ -810,7 +816,11 @@ def detect_db_settings(
         password = "with its password" if found["password_found"] else "but no password was found"
         return {
             "ok": True,
-            "detail": f"{detail} Saved {where}, {password}. Use Test DB to check it.",
+            "detail": (
+                f"{detail} Saved {where}, {password}"
+                + (", replacing the connection string saved before" if replaced else "")
+                + ". Use Test connection to check it."
+            ),
             "detected": found,
             "saved": True,
             "settings": saved,

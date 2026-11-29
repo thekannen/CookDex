@@ -261,7 +261,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       setCheck("dbDetect", {
         loading: false,
         ok: found,
-        detail: String(result.detail || (found ? "Found and saved it. Use Test DB to check it." : "Couldn't find it.")),
+        detail: String(result.detail || (found ? "Found and saved it. Use Test connection to check it." : "Couldn't find it.")),
       });
     } catch (exc) {
       setCheck("dbDetect", { loading: false, ok: false, detail: normalizeErrorMessage(exc?.message || exc) });
@@ -351,7 +351,12 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     ],
     database: [
       { id: "db", label: "Test connection", hint: "Connects and counts the recipes it finds." },
-      { id: "dbDetect", label: "Find it over SSH", hint: "Reads Mealie's database settings from its container.", requiresSsh: true },
+      {
+        id: "dbDetect",
+        label: "Find and save over SSH",
+        hint: "Reads Mealie's database settings from its container and saves them, replacing a connection string saved before.",
+        requiresSsh: true,
+      },
     ],
   };
 

@@ -5,7 +5,7 @@ All notable changes to CookDex are documented here.
 ## [Unreleased]
 
 ### Security
-- **Detect no longer sends the database password to the browser** — In 2026.11.4 and the 2026.12.1 beta, Detect (Settings, Direct database) answered with the whole connection string, password included, and the page held it until it was saved. Detect now saves what it finds on the server, encrypted like any other key, with the SSH host, user and key it came through, and shows only the host, port, database, user and whether a password was found. Use Test DB afterwards to check it.
+- **Detect no longer sends the database password to the browser** — In 2026.11.4 and the 2026.12.1 beta, Detect (Settings, Direct database) answered with the whole connection string, password included, and the page held it until it was saved. Detect, now "Find and save over SSH", saves what it finds straight away, on the server and encrypted like any other key, with the SSH host, user and key it came through. It replaces a connection string saved before, and says so when it does. It shows only the host, port, database, user and whether a password was found. Use Test connection afterwards to check it.
 - **The SSH key is no longer copied into the container's `/tmp`** — The container copied the mounted key to `/tmp/.ssh-app` so CookDex could read it. A key CookDex can read is now used where it is mounted; one it can't (owned by root, mode 600) is kept in memory only (`/dev/shm`), gone when the container stops. A copy left in `/tmp/.ssh-app` by an earlier version is removed at startup.
 
 ### Fixed

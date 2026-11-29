@@ -68,3 +68,16 @@ def test_a_failed_detect_saves_nothing(tmp_path: Path, monkeypatch: pytest.Monke
     assert body["ok"] is False and body["detected"] == {}
     assert "MEALIE_DB_URL" not in app.state.services.state.list_encrypted_secrets()
     assert app.state.services.state.list_settings() == before
+
+
+def test_detect_says_when_it_replaced_a_saved_connection_string(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    found = {"MEALIE_PG_HOST": "localhost", "MEALIE_PG_USER": "mealie", "MEALIE_PG_PASS": PASSWORD, "MEALIE_PG_DB": "mealie"}
+    monkeypatch.setattr(settings_api, "_detect_db_credentials", lambda *_a: (True, "Detected postgres credentials.", found))
+    app = make_app(tmp_path, monkeypatch)[0]
+    with _owner(app) as client:
+        typed = {"MEALIE_DB_URL": "postgresql://other:typed-pw@db.lan:5432/mealie", "MEALIE_DB_SSH_HOST": "mealie.lan"}
+        assert client.put(f"{BASE}/settings", json={"env": typed}, headers=_CSRF).status_code == 200
+        first = client.post(f"{BASE}/settings/detect/db", json={"ssh_host": "mealie.lan"}, headers=_CSRF).json()
+        assert "replacing the connection string saved before" in first["detail"]
+        again = client.post(f"{BASE}/settings/detect/db", json={"ssh_host": "mealie.lan"}, headers=_CSRF).json()
+        assert "replacing" not in again["detail"]

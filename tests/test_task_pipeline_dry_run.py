@@ -86,7 +86,7 @@ def test_dry_run_defaults_are_safe(task_id: str) -> None:
     assert not any(flag in execution.command for flag in _APPLY_FLAGS)
 
 
-def test_only_jobs_without_a_preview_always_write() -> None:
+def test_only_these_jobs_have_no_preview() -> None:
     assert ALWAYS_WRITES <= _NO_DRY_RUN
     assert _NO_DRY_RUN - ALWAYS_WRITES == {"health-check", "workflow"}
 
@@ -204,7 +204,7 @@ def test_no_task_offers_a_direct_db_switch() -> None:
 
 
 @pytest.mark.parametrize("task_id", DRY_RUN_OPTION_TASKS)
-def test_every_non_audit_task_has_dry_run_option(task_id: str) -> None:
+def test_described_options_still_include_dry_run(task_id: str) -> None:
     descriptions = {d["task_id"]: d for d in REGISTRY.describe_tasks()}
     option_keys = {o["key"] for o in descriptions[task_id]["options"]}
     assert "dry_run" in option_keys

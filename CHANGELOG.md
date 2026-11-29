@@ -4,6 +4,50 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+Fixes from a whole-repo review of security, data safety, correctness, tests and upkeep.
+
+**Before you upgrade:**
+- `MEALIE_BASE_URL` and `MEALIE_API_TOKEN` are no longer read. Use `MEALIE_URL` and `MEALIE_API_KEY`, or the Settings page.
+- An automation needs an owner's approval again whenever its steps or settings change. An automation that was made from an old Data Maintenance schedule has its approval withdrawn once, so an owner can check what it does.
+- Plain schedules can run at most every 5 minutes, and a backup started by an editor needs an owner's approval.
+- Jobs run from the command line preview unless given `--apply`. The web app is unchanged.
+
+### Fixed: keeping recipes safe
+- **An old schedule can't start deleting on its own** — A Data Maintenance schedule that only parsed and tagged became an automation that also deleted duplicates, renamed and merged. It now does only what the schedule did.
+- **Duplicates are only recipes from the same web page** — Recipes whose source was the same plain text, like "Grandma", or the same page with a different `#section`, were treated as copies. A recipe Mealie lists twice is no longer both the copy kept and the one deleted.
+- **Units that differ only by case stay apart** — `T` (tablespoon) and `t` (teaspoon) were merged as duplicates.
+- **The ingredient parser keeps every line** — Short lines like "To serve: lime wedges" were dropped as headers. A real header becomes the next ingredient's section title. Lines with ½ and other fraction characters parse again.
+- **Nothing is sent to Mealie twice** — A slow or failed answer made CookDex repeat a create, import or merge, which could duplicate a recipe or report a merge that worked as failed.
+- **Edits made in Mealie during a long run aren't overwritten** — The parser and rule tagger check the recipe again just before saving.
+- **Cookbooks keep working after a merge** — A cookbook's filter is repointed straight after each merge, and a run that was stopped in between finishes the job next time.
+- **Restoring a deleted recipe** — A failed restore no longer leaves a stub recipe, a retried one can't make a second copy, and a recipe's own files are now kept with it. The restore screen lists what can't come back, such as comments and ratings.
+- **Cleanup is more careful** — Recipes in other languages go to review instead of being deleted as "not a recipe". Names keep "Make-Ahead", hyphens and trailing numbers like "French 75". Yields like "One 9-inch pie" or "500 ml" are left for review instead of becoming a servings count, and "1 1/2 dozen" is 18.
+- **Re-import leaves a recipe alone when the page gives much less than the recipe has,** skips recipes you chose to leave as they are, and no longer marks an empty page as done.
+- **Discover stops when it can't check for duplicates** instead of importing anyway, and looks past the first 1,000 pages of a large site.
+- **A preview automation skips steps that can't be previewed** (a backup, a restore) and says so.
+
+### Fixed: sign-in, approvals and settings
+- **Automations only start from the Automations page** — An editor could run or schedule different steps under an automation an owner had already approved. Approval now belongs to the automation's exact steps.
+- **A saved key only goes to the address it was saved for** — in the debug report, the connection tests, and a settings save that was rejected halfway.
+- **Sign-in attempts are counted before the password is checked,** so parallel guesses can't get past the limit.
+- **The database tunnel checks the Mealie host's key,** and the setup script now makes a key limited to the database port for a user of its own instead of root.
+- Requests over 2 MB are refused, HTTPS installs send a strict-transport header, and the key files are created private from the start.
+
+### Fixed: the web app
+- **Cancelling the approval prompt no longer locks the Automations page.**
+- **"Run now" on an automation that changes Mealie asks first,** and a finished run that changed Mealie no longer reads "Nothing in Mealie has changed yet."
+- **An expired session shows the sign-in screen** instead of repeating errors, and a page that fails to load offers Reload instead of going blank.
+- **Tools no longer shows hidden jobs.** Organize's "Delete all unused" and "Merge all suggested" act only on the rows you can see.
+- **The classic Tasks page** no longer lists or deletes the schedules behind automations, labels runs correctly, and shows a long log whole.
+- **Re-categorize All shows what it removes.** It replaces a recipe's tags, categories and tools, and the preview now lists the ones that would go.
+- **Accessibility** — The forced password reset and the phone menu are proper dialogs, every setting has a label, warning and success text and the keyboard focus ring meet contrast guidelines, and danger buttons are visible in the light theme.
+- Settings no longer swaps a model name you typed, shows why models couldn't be loaded, and trims pasted keys. Copy buttons work without HTTPS.
+
+### Changed
+- **The Library keeps its findings** after a narrower preview, such as a names-only cleanup.
+- **Removed:** three API routes no page used (`GET /metrics/quality`, and updating or seeding Discover sources through Settings), about 690 lines of unused styles, and four old scripts, now in `docs/archive/scripts/`.
+- **For contributors:** the image builds with `npm ci`; CI checks dependency advisories; third-party licenses are listed in `THIRD_PARTY_LICENSES.md`; `docs/API.md` lists every route and a test keeps it that way.
+
 ## [2026.11.4] - 2026-11-28
 
 The stable release of everything in the 2026.11.4 betas: published as `latest` and `v2026.11.4`. Coming from 2026.11.3, it brings:

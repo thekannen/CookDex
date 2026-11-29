@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -132,6 +133,23 @@ _YIELD_PATTERNS: list[re.Pattern[str]] = [
 ]
 
 
+# A number that measures an amount or a pan, not how many it serves:
+# "1 1/2 cups", "500 ml", "350g", "One 9-inch pie", "9x13 pan".
+_MEASURE_RE = re.compile(
+    r"\d\s*(?:-\s*)?(?:inch(?:es)?\b|in\.|[\"\u201d]|cm\b|mm\b)"
+    r"|\d\s*[x\u00d7]\s*\d"
+    r"|\d\s*(?:cups?|c\.|ml|millilit(?:er|re)s?|l|lit(?:er|re)s?|dl|g|grams?|kg|kilograms?|oz|ounces?|fl\.?\s*oz"
+    r"|lbs?|pounds?|qts?|quarts?|pints?|pt|gallons?|gal|tbsps?|tablespoons?|tsps?|teaspoons?)\b",
+    re.IGNORECASE,
+)
+_DOZEN_RE = re.compile(r"((?:\d+\s+)?\d+/\d+|\d+(?:\.\d+)?)\s*dozen", re.IGNORECASE)
+
+
+def _is_measure(text: str) -> bool:
+    """Whether a yield reads as an amount or pan size rather than a count."""
+    return bool(_MEASURE_RE.search(_normalize_unicode_fractions(text)))
+
+
 def _parse_yield_text(text: str) -> float | None:
     """Parse a yield string into a numeric value.
 
@@ -145,11 +163,15 @@ def _parse_yield_text(text: str) -> float | None:
 
     # Normalise Unicode fractions for pattern matching.
     normalized = _normalize_unicode_fractions(text)
+    # "2 cups" or "One 9-inch pie" isn't a servings count; guessing one would
+    # write a wrong number, so it's left for review.
+    if _is_measure(text):
+        return None
 
-    # "1 dozen", "2 dozen cookies" -> multiply
-    m = re.search(r"(\d+)\s+dozen", normalized, re.IGNORECASE)
+    # "1 dozen", "1 1/2 dozen", "½ dozen" -> multiply
+    m = _DOZEN_RE.search(normalized)
     if m:
-        return int(m.group(1)) * _DOZEN
+        return _extract_number(m.group(1)) * _DOZEN
     if re.search(r"\bdozen\b", normalized, re.IGNORECASE):
         return float(_DOZEN)
 
@@ -165,7 +187,7 @@ def _parse_yield_text(text: str) -> float | None:
 
 
 def _build_yield_text(n: float) -> str:
-    count = int(n)
+    count = math.ceil(n)  # half a serving is still one, never "0 servings"
     return f"{count} serving" if count == 1 else f"{count} servings"
 
 
@@ -323,7 +345,21 @@ class YieldNormalizer:
         # large batches).
         safe_print(f"[ok] 1/1 db-transaction applied={applied} failed={failed}")
 
+        # The bulk update only counts failures, so when there are any, read
+        # the rows back: a recipe that still has its gap wasn't updated.
+        not_done: set[str] = set()
+        if failed:
+            by_slug = {str(r.get("slug") or ""): r for r in db_client.get_recipe_rows(group_id)}
+            not_done = {
+                a.slug for a in actions
+                if a.slug not in by_slug or _analyze_recipe(by_slug[a.slug]) is not None
+            }
+            for slug in sorted(not_done):
+                safe_print(f"[error] {slug}: the database update didn't apply")
+
         action_log: list[dict] = [
+            {"status": "error", "slug": a.slug, "error": "The database update didn't apply.", "mode": "db"}
+            if a.slug in not_done else
             {
                 "status": "ok",
                 "slug": a.slug,
@@ -373,6 +409,10 @@ class YieldNormalizer:
                     skipped.append({
                         "slug": str(r.get("slug") or ""),
                         "yield_text": yield_text,
+                        "reason": (
+                            "an amount or pan size, not a servings count; left for review"
+                            if _is_measure(yield_text) else "unparseable yield text"
+                        ),
                     })
 
         set_text = sum(1 for a in actions if a.action == "set_text")
@@ -384,6 +424,8 @@ class YieldNormalizer:
         )
         if skipped:
             safe_print(f"[info] {len(skipped)} recipes have yield text but couldn't be parsed")
+            for s in skipped:
+                safe_print(f"[skip] {s['slug']}: {s['reason']} '{s['yield_text']}'")
 
         action_log: list[dict] = []
         applied = 0
@@ -415,8 +457,6 @@ class YieldNormalizer:
                     f"[plan] {idx}/{ntotal} {action.slug} "
                     f"{action.action}='{action.new_yield}' servings={action.new_servings}"
                 )
-            for s in skipped:
-                safe_print(f"[skip] {s['slug']}: unparseable yield text '{s['yield_text']}'")
 
         report: dict[str, Any] = {
             "summary": {
@@ -426,6 +466,7 @@ class YieldNormalizer:
                 "set_servings_actions": set_servings,
                 "sync_qty_actions": sync_qty,
                 "skipped_unparseable": len(skipped),
+                "skipped": skipped,
                 "applied": applied,
                 "failed": failed,
                 "mode": "apply" if executable else "audit",

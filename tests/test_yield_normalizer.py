@@ -99,7 +99,10 @@ class TestParseYieldText:
         assert _parse_yield_text("dozen") == 12.0
 
     def test_decimal_yield(self) -> None:
-        assert _parse_yield_text("2.5 cups") is not None
+        assert _parse_yield_text("2.5 servings") == 2.5
+
+    def test_volume_is_not_a_servings_count(self) -> None:
+        assert _parse_yield_text("2.5 cups") is None
 
     def test_fraction_yield(self) -> None:
         # "1/2 batch" — fallback to _extract_number
@@ -137,8 +140,8 @@ class TestBuildYieldText:
     def test_plural(self) -> None:
         assert _build_yield_text(6.0) == "6 servings"
 
-    def test_truncates_float(self) -> None:
-        assert _build_yield_text(4.7) == "4 servings"
+    def test_rounds_up_float(self) -> None:
+        assert _build_yield_text(4.7) == "5 servings"
 
 
 # ---------------------------------------------------------------------------

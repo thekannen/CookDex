@@ -206,3 +206,52 @@ def test_new_saves_under_five_minutes_are_still_refused(tmp_path: Path, monkeypa
             refused = client.post(f"{API}/{path}", json=payload, headers=CSRF)
             assert refused.status_code == 422
             assert "every 5 minutes" in refused.text
+
+
+# ── Schedules with no start time ───────────────────────────────────────────
+
+
+def test_a_plain_schedule_with_no_start_keeps_its_rhythm_and_stays_on(tmp_path: Path):
+    """2026.11.4's schedules page made start times optional; adopting one used to switch it off."""
+    state, registry, _rid = _from_2026_11_4(tmp_path, approved=False)
+    state.create_schedule(
+        schedule_id="hourly", name="hourly", task_id="health-check", schedule_kind="interval",
+        schedule_data={"seconds": 3600, "run_if_missed": False}, options={}, enabled=True, validation_error=None,
+    )
+    made_at = state.get_schedule("hourly")["created_at"]
+    scheduler = FakeScheduler(state)
+    store.migrate(state, scheduler, registry)
+
+    hourly = next(r for r in store.load(state)["items"].values() if r["name"] == "hourly")
+    assert hourly["enabled"] is True
+    assert hourly["trigger"]["start_at"] == made_at  # counted from when it was made, as before
+    assert [p.schedule_data["start_at"] for p in scheduler.created if p.name == "hourly"] == [made_at]
+
+    again = FakeScheduler(state)
+    store.migrate(state, again, registry)
+    assert next(r for r in store.load(state)["items"].values() if r["name"] == "hourly") == hourly
+    assert not [p for p in again.created if p.name == "hourly"]
+
+
+def test_one_that_ran_counts_from_its_last_run(tmp_path: Path):
+    state, registry, _rid = _from_2026_11_4(tmp_path, approved=False)
+    state.create_schedule(
+        schedule_id="hourly", name="hourly", task_id="health-check", schedule_kind="interval",
+        schedule_data={"seconds": 3600}, options={}, enabled=True, validation_error=None,
+    )
+    with sqlite3.connect(tmp_path / "state.db") as conn:
+        conn.execute("UPDATE schedules SET last_enqueued_at = ? WHERE schedule_id = 'hourly'", ("2026-11-28T10:15:00Z",))
+    store.migrate(state, FakeScheduler(state), registry)
+    hourly = next(r for r in store.load(state)["items"].values() if r["name"] == "hourly")
+    assert (hourly["enabled"], hourly["trigger"]["start_at"]) == (True, "2026-11-28T10:15:00Z")
+
+
+def test_a_new_automation_with_no_start_is_still_refused(tmp_path: Path, monkeypatch):
+    app = make_app(tmp_path, monkeypatch)[0]
+    with TestClient(app) as client:
+        login_as(client, *OWNER)
+        body = {"name": "No start", "enabled": True, "trigger": {"type": "interval", "seconds": 3600},
+                "mode": "preview", "steps": [{"task_id": "health-check", "options": {}}]}
+        refused = client.post(f"{API}/automations", json=body, headers=CSRF)
+        assert refused.status_code == 422
+        assert "Choose when" in refused.text

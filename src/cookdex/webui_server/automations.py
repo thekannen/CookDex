@@ -272,13 +272,18 @@ def _sync_kept_on(scheduler, record: dict[str, Any]) -> None:
 
     One that is on and runs more often than every 5 minutes (allowed by
     earlier releases' plain schedules) is slowed to that and stays on, with
-    a note saying so. One that still doesn't validate is switched off.
+    a note saying so. One with no start time counts from when it was made
+    (or now), as the scheduler would have. One that still doesn't validate
+    is switched off. Saves still refuse both.
     """
     trigger = record.get("trigger") or {}
-    seconds = int(trigger.get("seconds") or 0) if trigger.get("type") == "interval" else 0
-    if record.get("enabled") and 0 < seconds < MIN_INTERVAL_SECONDS:
-        record["trigger"] = {**trigger, "seconds": MIN_INTERVAL_SECONDS}
+    interval = record.get("enabled") and trigger.get("type") == "interval"
+    seconds = int(trigger.get("seconds") or 0) if interval else 0
+    if 0 < seconds < MIN_INTERVAL_SECONDS:
+        trigger = record["trigger"] = {**trigger, "seconds": MIN_INTERVAL_SECONDS}
         add_notice(record, NOTICE_SLOWED)
+    if interval and not str(trigger.get("start_at") or "").strip():
+        record["trigger"] = {**trigger, "start_at": record.get("created_at") or utc_now_iso()}
     try:
         sync_schedule(scheduler, record)
     except ValueError:
@@ -297,7 +302,11 @@ def _trigger_from_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
     data = schedule.get("schedule_data") or {}
     if schedule.get("schedule_kind") == "once":
         return {"type": "once", "run_at": data.get("run_at")}
-    return {"type": "interval", "seconds": int(data.get("seconds") or DAY), "start_at": data.get("start_at")}
+    # A plain schedule may have no start time: the scheduler counts it from
+    # its last run, or when it was made (SchedulerService._anchored). The
+    # automation keeps that rhythm.
+    start_at = data.get("start_at") or schedule.get("last_enqueued_at") or schedule.get("created_at")
+    return {"type": "interval", "seconds": int(data.get("seconds") or DAY), "start_at": start_at}
 
 
 def migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, int] | None:

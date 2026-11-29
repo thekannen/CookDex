@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import LoadError from "../../components/LoadError";
 import StopRunButton from "../activity/StopRunButton";
@@ -365,28 +365,27 @@ export default function DiscoverPage({ canImport, onConfirm, onNotice, onError }
       </div>
       </div>
 
-      <Dialog.Root open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="sheet-overlay" />
-          <Dialog.Content className="review-sheet review-sheet-small" aria-describedby="discover-confirm-desc">
-            <header className="review-sheet-head">
-              <div>
-                <Dialog.Title className="review-sheet-title">Import up to {amount} new recipes{tagWords.length ? ` tagged ${orList(tagWords)}` : ""}?</Dialog.Title>
-                <Dialog.Description id="discover-confirm-desc" className="muted">
-                  From {enabledCount} source{enabledCount === 1 ? "" : "s"}. Only pages that are real recipes are imported, and
-                  recipes you already have are skipped. You can review and clean them up from the Library afterwards.
-                </Dialog.Description>
-              </div>
-            </header>
-            <footer className="review-sheet-foot">
-              <Dialog.Close className="ghost">Cancel</Dialog.Close>
-              <button type="button" className="primary" disabled={start.isPending} onClick={() => start.mutate({ live: true })}>
-                {start.isPending ? "Starting…" : "Import"}
-              </button>
-            </footer>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <Sheet
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        className="review-sheet-small"
+        title={<>Import up to {amount} new recipes{tagWords.length ? ` tagged ${orList(tagWords)}` : ""}?</>}
+        description={
+          <>
+            From {enabledCount} source{enabledCount === 1 ? "" : "s"}. Only pages that are real recipes are imported, and
+            recipes you already have are skipped. You can review and clean them up from the Library afterwards.
+          </>
+        }
+        closeButton={false}
+        footer={
+          <>
+            <Sheet.Close className="ghost">Cancel</Sheet.Close>
+            <button type="button" className="primary" disabled={start.isPending} onClick={() => start.mutate({ live: true })}>
+              {start.isPending ? "Starting…" : "Import"}
+            </button>
+          </>
+        }
+      />
     </section>
   );
 }

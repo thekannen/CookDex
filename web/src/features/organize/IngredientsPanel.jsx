@@ -1,8 +1,8 @@
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
+import { useOrganizeList } from "./useOrganizeList";
 import { bulkSuggestedMerges, bulkUnusedDeletes, describeChange, isUnused, onShoppingList } from "./model.mjs";
 import { aliasesToText, ingredientEdit, textToAliases } from "./ingredients.mjs";
 
@@ -25,17 +25,8 @@ const COPY = {
 // applied together.
 export default function IngredientsPanel({ kind, withLabels, staged, onStage, onUnstage, canApply, onConfirm, onNotice, onError }) {
   const copy = COPY[kind];
-  const list = useQuery({
-    queryKey: ["organize", kind],
-    queryFn: () => api(`/organize/${kind}`, { timeout: 120000 }),
-    staleTime: 30000,
-  });
-  const labels = useQuery({
-    queryKey: ["organize", "labels"],
-    queryFn: () => api("/organize/labels", { timeout: 60000 }),
-    enabled: withLabels,
-    staleTime: 30000,
-  });
+  const list = useOrganizeList(kind);
+  const labels = useOrganizeList("labels", { enabled: withLabels });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [limit, setLimit] = useState(PAGE);

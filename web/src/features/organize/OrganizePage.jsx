@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import StopRunButton from "../activity/StopRunButton";
 import { api, scrollBehavior } from "../../utils.jsx";
+import { useOrganizeList } from "./useOrganizeList";
 import { useProvider } from "../provider/useProvider";
 import CookbooksPanel from "./CookbooksPanel";
 import ImportExport from "./ImportExport";
@@ -17,15 +18,6 @@ import { applyBackupFirst, applyOutcome, bulkSuggestedMerges, bulkUnusedDeletes,
 const FINISHED = new Set(["succeeded", "failed", "canceled"]);
 
 const INGREDIENT_KINDS = new Set(["foods", "units", "labels"]);
-
-function useOrganizers(kind) {
-  return useQuery({
-    queryKey: ["organize", kind],
-    queryFn: () => api(`/organize/${kind}`, { timeout: 60000 }),
-    enabled: Boolean(kind),
-    staleTime: 30000,
-  });
-}
 
 // Tags, categories, tools, cookbooks, labels, foods and units, edited in Mealie itself. Changes are staged
 // here and applied together as one run, with a backup first when anything
@@ -61,7 +53,7 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
   const isLabels = kind === "labels";
   const isIngredients = kind === "foods" || kind === "units";
   const isPanel = isCookbooks || isLabels || isIngredients;
-  const list = useOrganizers(isPanel ? null : kind);
+  const list = useOrganizeList(isPanel ? null : kind);
   const items = list.data?.items || [];
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const changes = Object.values(staged);
@@ -367,75 +359,70 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
         </div>
       ) : null}
 
-      <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="sheet-overlay" />
-          <Dialog.Content className="review-sheet" aria-describedby="organize-review-desc">
-            <header className="review-sheet-head">
-              <div>
-                <Dialog.Title className="review-sheet-title">Apply {changes.length} change{changes.length === 1 ? "" : "s"} to Mealie?</Dialog.Title>
-                <Dialog.Description id="organize-review-desc" className="muted">
-                  {changes.some((c) => c.op === "merge" && ["tags", "categories", "tools"].includes(c.kind)) ? "Merges move recipes to the kept name and update cookbook filters. " : ""}
-                  {changes.some((c) => c.op === "merge" && (c.kind === "foods" || c.kind === "units")) ? "Food and unit merges repoint every ingredient and keep the old name as an alias. " : ""}
-                  {changes.some((c) => c.op === "merge" && c.kind === "labels") ? "Label merges move foods to the kept label. " : ""}
-                  {!backupNeeded
-                    ? "These only add new entries or remove ones nothing uses, so no backup is needed."
-                    : backupFirst
-                      ? `A ${provider.vocabulary.backend} backup is made first, which can take 15 minutes or more on a large library.`
-                      : `No backup first: these changes can't be undone from CookDex.`}
-                </Dialog.Description>
-              </div>
-              <Dialog.Close className="ghost small" aria-label="Close"><Icon name="x" /></Dialog.Close>
-            </header>
-            <div className="review-sheet-body">
-              {groupChanges(changes).map(([title, group]) => (
-                <section key={title} className="review-group">
-                  <h4>{title} <span className="review-count">{group.length}</span></h4>
-                  <ul className="review-list">
-                    {group.map((change) => (
-                      <li key={change.id} className="review-row">
-                        <Icon name={change.op === "delete" ? "trash" : change.op === "merge" ? "layers" : change.op === "create" ? "plus" : "pencil"} />
-                        <span className="review-row-main">
-                          <strong>{describeChange(change)}</strong>
-                          {change.op !== "rename" && byId.get(change.id)?.count ? (
-                            <span className="muted tiny">
-                              {change.op === "merge"
-                                ? `${byId.get(change.id).count} recipes move to "${change.target_name}"`
-                                : `Removed from ${byId.get(change.id).count} recipes`}
-                            </span>
-                          ) : null}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
-            <footer className="review-sheet-foot">
-              {canApply && backupNeeded && !planProblem ? (
-                <label className="checkbox-field review-backup">
-                  <input type="checkbox" checked={wantBackup} onChange={(e) => setWantBackup(e.target.checked)} />
-                  <span className="muted tiny">
-                    {wantBackup
-                      ? `Back up ${provider.vocabulary.backend} first (recommended).`
-                      : `No backup first. Use this only if you have a recent backup.`}
-                    {lastBackupAt && !Number.isNaN(lastBackupAt.getTime())
-                      ? ` Last backup CookDex made: ${formatDistanceToNow(lastBackupAt, { addSuffix: true })}.`
-                      : ""}
-                  </span>
-                </label>
-              ) : (
+      <Sheet
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        title={<>Apply {changes.length} change{changes.length === 1 ? "" : "s"} to Mealie?</>}
+        description={
+          <>
+            {changes.some((c) => c.op === "merge" && ["tags", "categories", "tools"].includes(c.kind)) ? "Merges move recipes to the kept name and update cookbook filters. " : ""}
+            {changes.some((c) => c.op === "merge" && (c.kind === "foods" || c.kind === "units")) ? "Food and unit merges repoint every ingredient and keep the old name as an alias. " : ""}
+            {changes.some((c) => c.op === "merge" && c.kind === "labels") ? "Label merges move foods to the kept label. " : ""}
+            {!backupNeeded
+              ? "These only add new entries or remove ones nothing uses, so no backup is needed."
+              : backupFirst
+                ? `A ${provider.vocabulary.backend} backup is made first, which can take 15 minutes or more on a large library.`
+                : `No backup first: these changes can't be undone from CookDex.`}
+          </>
+        }
+        footer={
+          <>
+            {canApply && backupNeeded && !planProblem ? (
+              <label className="checkbox-field review-backup">
+                <input type="checkbox" checked={wantBackup} onChange={(e) => setWantBackup(e.target.checked)} />
                 <span className="muted tiny">
-                  {planProblem || (canApply ? "Nothing changes until you apply." : "An owner has to approve changes to Mealie's organizers.")}
+                  {wantBackup
+                    ? `Back up ${provider.vocabulary.backend} first (recommended).`
+                    : `No backup first. Use this only if you have a recent backup.`}
+                  {lastBackupAt && !Number.isNaN(lastBackupAt.getTime())
+                    ? ` Last backup CookDex made: ${formatDistanceToNow(lastBackupAt, { addSuffix: true })}.`
+                    : ""}
                 </span>
-              )}
-              <button type="button" className="primary" disabled={!canApply || apply.isPending || Boolean(planProblem)} onClick={() => apply.mutate()}>
-                {apply.isPending ? "Starting…" : `Apply ${changes.length} change${changes.length === 1 ? "" : "s"}`}
-              </button>
-            </footer>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+              </label>
+            ) : (
+              <span className="muted tiny">
+                {planProblem || (canApply ? "Nothing changes until you apply." : "An owner has to approve changes to Mealie's organizers.")}
+              </span>
+            )}
+            <button type="button" className="primary" disabled={!canApply || apply.isPending || Boolean(planProblem)} onClick={() => apply.mutate()}>
+              {apply.isPending ? "Starting…" : `Apply ${changes.length} change${changes.length === 1 ? "" : "s"}`}
+            </button>
+          </>
+        }
+      >
+        {groupChanges(changes).map(([title, group]) => (
+          <section key={title} className="review-group">
+            <h4>{title} <span className="review-count">{group.length}</span></h4>
+            <ul className="review-list">
+              {group.map((change) => (
+                <li key={change.id} className="review-row">
+                  <Icon name={change.op === "delete" ? "trash" : change.op === "merge" ? "layers" : change.op === "create" ? "plus" : "pencil"} />
+                  <span className="review-row-main">
+                    <strong>{describeChange(change)}</strong>
+                    {change.op !== "rename" && byId.get(change.id)?.count ? (
+                      <span className="muted tiny">
+                        {change.op === "merge"
+                          ? `${byId.get(change.id).count} recipes move to "${change.target_name}"`
+                          : `Removed from ${byId.get(change.id).count} recipes`}
+                      </span>
+                    ) : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </Sheet>
     </section>
   );
 }

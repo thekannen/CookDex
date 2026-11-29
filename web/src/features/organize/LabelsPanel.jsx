@@ -1,8 +1,7 @@
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
-import { api } from "../../utils.jsx";
+import { useOrganizeList } from "./useOrganizeList";
 import { bulkUnusedDeletes, describeChange, isUnused, onShoppingList, unusedOffer } from "./model.mjs";
 import StarterPacks, { SPARSE_BELOW } from "./StarterPacks";
 
@@ -11,11 +10,7 @@ const DEFAULT_COLOR = "#959595";
 // Food labels group ingredients by aisle on shopping lists. Edits are staged
 // with the rest of Organize and applied together.
 export default function LabelsPanel({ staged, onStage, onUnstage }) {
-  const labels = useQuery({
-    queryKey: ["organize", "labels"],
-    queryFn: () => api("/organize/labels", { timeout: 60000 }),
-    staleTime: 30000,
-  });
+  const labels = useOrganizeList("labels");
   const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState("all");
   const items = labels.data?.items || [];

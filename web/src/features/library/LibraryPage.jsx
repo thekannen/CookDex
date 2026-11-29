@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
 import { ReviewSheet, useRunResult } from "../run-results/RunResultPanel";
@@ -321,29 +321,22 @@ function FindingReview({ review, kept, canApply, onClose, onApplied, onError }) 
     // Opened from a finding: say it's coming, or why it can't, never nothing.
     const error = run.error || result.error;
     return (
-      <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="sheet-overlay" />
-          <Dialog.Content className="review-sheet review-sheet-small" aria-describedby={undefined}>
-            <header className="review-sheet-head">
-              <Dialog.Title className="review-sheet-title">Review the changes</Dialog.Title>
-              <Dialog.Close className="ghost small" aria-label="Close"><Icon name="x" /></Dialog.Close>
-            </header>
-            <div className="review-sheet-body">
-              {error ? (
-                <LoadError
-                  what="this review. Its scan may have been cleared; scan again to see what's left"
-                  error={error}
-                  onRetry={() => (run.error ? run.refetch() : result.refetch())}
-                  retrying={run.isFetching || result.isFetching}
-                />
-              ) : (
-                <p className="muted" role="status">Loading the review…</p>
-              )}
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <Sheet
+        onOpenChange={(open) => { if (!open) onClose(); }}
+        className="review-sheet-small"
+        title="Review the changes"
+      >
+        {error ? (
+          <LoadError
+            what="this review. Its scan may have been cleared; scan again to see what's left"
+            error={error}
+            onRetry={() => (run.error ? run.refetch() : result.refetch())}
+            retrying={run.isFetching || result.isFetching}
+          />
+        ) : (
+          <p className="muted" role="status">Loading the review…</p>
+        )}
+      </Sheet>
     );
   }
   return (

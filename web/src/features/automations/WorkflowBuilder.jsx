@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import { fieldFromOption } from "../../utils.jsx";
 import { buildTaskOptionSeed } from "../../pages/tasks/taskLogUtils.jsx";
@@ -77,168 +77,162 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="sheet-overlay" />
-        <Dialog.Content
-          className="review-sheet builder-sheet"
-          aria-describedby="builder-sentence"
-          onInteractOutside={(event) => {
-            if (!dirty) return;
-            event.preventDefault();
-            setKeepNote(true);
-          }}
-        >
-          <header className="review-sheet-head">
-            <div className="builder-head">
-              <Dialog.Title className="review-sheet-title">{workflow ? "Edit automation" : "New automation"}</Dialog.Title>
-              <input
-                className="builder-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Name it, like “Sunday tidy-up”"
-                aria-label="Automation name"
-                maxLength={80}
-              />
-              <p id="builder-sentence" className="builder-sentence">{sentence}</p>
-            </div>
-            <Dialog.Close className="ghost icon-btn" aria-label="Close">
-              <Icon name="x" />
-            </Dialog.Close>
-          </header>
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      className="builder-sheet"
+      head={
+        <div className="builder-head">
+          <Sheet.Title className="review-sheet-title">{workflow ? "Edit automation" : "New automation"}</Sheet.Title>
+          <input
+            className="builder-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Name it, like “Sunday tidy-up”"
+            aria-label="Automation name"
+            maxLength={80}
+          />
+          <p id="builder-sentence" className="builder-sentence">{sentence}</p>
+        </div>
+      }
+      closeButton="icon"
+      aria-describedby="builder-sentence"
+      bodyClassName="builder-body"
+      footer={
+        <>
+          {keepNote ? (
+            <span className="muted tiny" role="status">You have unsaved changes. Save them, or Cancel to discard them.</span>
+          ) : null}
+          <Sheet.Close className="ghost">Cancel</Sheet.Close>
+          <button type="button" className="primary" onClick={save} disabled={busy || !steps.length}>
+            <Icon name="save" /> Save automation
+          </button>
+        </>
+      }
+      onInteractOutside={(event) => {
+        if (!dirty) return;
+        event.preventDefault();
+        setKeepNote(true);
+      }}
+    >
+      <section className="builder-block" aria-labelledby="builder-when">
+        <h4 id="builder-when"><Icon name="clock" /> When it runs</h4>
+        <div className="job-schedule-row">
+          <select aria-label="How often" value={choice.every} onChange={(e) => setChoice((c) => ({ ...c, every: e.target.value }))}>
+            {EVERY_CHOICES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+          {choice.every === "week" ? (
+            <select aria-label="Day" value={choice.weekday} onChange={(e) => setChoice((c) => ({ ...c, weekday: Number(e.target.value) }))}>
+              {WEEKDAYS.map((day, index) => <option key={day} value={index}>on {day}</option>)}
+            </select>
+          ) : null}
+          {choice.every === "hours" ? (
+            <label className="inline-number">
+              every
+              <input type="number" min="1" max="23" value={choice.hours} onChange={(e) => setChoice((c) => ({ ...c, hours: Number(e.target.value) }))} />
+              hours
+            </label>
+          ) : null}
+          {choice.every === "once" ? (
+            <input type="date" aria-label="Date" value={choice.date} onChange={(e) => setChoice((c) => ({ ...c, date: e.target.value }))} />
+          ) : null}
+          {["day", "week", "once"].includes(choice.every) ? (
+            <input type="time" aria-label="Time" value={choice.time} onChange={(e) => setChoice((c) => ({ ...c, time: e.target.value }))} />
+          ) : null}
+        </div>
+        {choice.every !== "manual" ? (
+          <label className="field checkbox-field">
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            <span>Turned on</span>
+          </label>
+        ) : null}
+      </section>
 
-          <div className="review-sheet-body builder-body">
-            <section className="builder-block" aria-labelledby="builder-when">
-              <h4 id="builder-when"><Icon name="clock" /> When it runs</h4>
-              <div className="job-schedule-row">
-                <select aria-label="How often" value={choice.every} onChange={(e) => setChoice((c) => ({ ...c, every: e.target.value }))}>
-                  {EVERY_CHOICES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                </select>
-                {choice.every === "week" ? (
-                  <select aria-label="Day" value={choice.weekday} onChange={(e) => setChoice((c) => ({ ...c, weekday: Number(e.target.value) }))}>
-                    {WEEKDAYS.map((day, index) => <option key={day} value={index}>on {day}</option>)}
-                  </select>
-                ) : null}
-                {choice.every === "hours" ? (
-                  <label className="inline-number">
-                    every
-                    <input type="number" min="1" max="23" value={choice.hours} onChange={(e) => setChoice((c) => ({ ...c, hours: Number(e.target.value) }))} />
-                    hours
-                  </label>
-                ) : null}
-                {choice.every === "once" ? (
-                  <input type="date" aria-label="Date" value={choice.date} onChange={(e) => setChoice((c) => ({ ...c, date: e.target.value }))} />
-                ) : null}
-                {["day", "week", "once"].includes(choice.every) ? (
-                  <input type="time" aria-label="Time" value={choice.time} onChange={(e) => setChoice((c) => ({ ...c, time: e.target.value }))} />
-                ) : null}
-              </div>
-              {choice.every !== "manual" ? (
-                <label className="field checkbox-field">
-                  <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-                  <span>Turned on</span>
-                </label>
-              ) : null}
-            </section>
+      <section className="builder-block" aria-labelledby="builder-each">
+        <h4 id="builder-each"><Icon name="shield" /> Each time it runs</h4>
+        <div className="builder-modes" role="radiogroup" aria-label="Preview or apply">
+          <label className={mode === "preview" ? "is-picked" : ""}>
+            <input type="radio" name="builder-mode" checked={mode === "preview"} onChange={() => setMode("preview")} />
+            <span><strong>Preview</strong><span className="muted tiny">Shows what it would change. You review and apply.</span></span>
+          </label>
+          <label className={mode === "apply" ? "is-picked" : ""}>
+            <input type="radio" name="builder-mode" checked={mode === "apply"} onChange={() => setMode("apply")} />
+            <span><strong>Apply changes</strong><span className="muted tiny">Makes the changes on its own. An owner approves this once.</span></span>
+          </label>
+        </div>
+        <div className="builder-toggles">
+          {mode === "apply" ? (
+            <label className="field checkbox-field">
+              <input type="checkbox" checked={backupFirst} onChange={(e) => setBackupFirst(e.target.checked)} />
+              <span>Back up Mealie before the first step</span>
+            </label>
+          ) : null}
+          <label className="field checkbox-field">
+            <input type="checkbox" checked={stopOnError} onChange={(e) => setStopOnError(e.target.checked)} />
+            <span>Stop if a step doesn't finish</span>
+          </label>
+        </div>
+      </section>
 
-            <section className="builder-block" aria-labelledby="builder-each">
-              <h4 id="builder-each"><Icon name="shield" /> Each time it runs</h4>
-              <div className="builder-modes" role="radiogroup" aria-label="Preview or apply">
-                <label className={mode === "preview" ? "is-picked" : ""}>
-                  <input type="radio" name="builder-mode" checked={mode === "preview"} onChange={() => setMode("preview")} />
-                  <span><strong>Preview</strong><span className="muted tiny">Shows what it would change. You review and apply.</span></span>
-                </label>
-                <label className={mode === "apply" ? "is-picked" : ""}>
-                  <input type="radio" name="builder-mode" checked={mode === "apply"} onChange={() => setMode("apply")} />
-                  <span><strong>Apply changes</strong><span className="muted tiny">Makes the changes on its own. An owner approves this once.</span></span>
-                </label>
-              </div>
-              <div className="builder-toggles">
-                {mode === "apply" ? (
-                  <label className="field checkbox-field">
-                    <input type="checkbox" checked={backupFirst} onChange={(e) => setBackupFirst(e.target.checked)} />
-                    <span>Back up Mealie before the first step</span>
-                  </label>
-                ) : null}
-                <label className="field checkbox-field">
-                  <input type="checkbox" checked={stopOnError} onChange={(e) => setStopOnError(e.target.checked)} />
-                  <span>Stop if a step doesn't finish</span>
-                </label>
-              </div>
-            </section>
-
-            <section className="builder-block" aria-labelledby="builder-steps">
-              <h4 id="builder-steps"><Icon name="list" /> Steps</h4>
-              <ol className="step-list">
-                {steps.map((step, index) => {
-                  const task = byId.get(step.task_id);
-                  const info = task ? jobInfo(task) : { icon: "wrench", title: step.task_id, blurb: "" };
-                  const isOpen = openStep === step.key;
-                  const note = stepNote(step);
-                  return (
-                    <li key={step.key} className={`step-card${isOpen ? " is-open" : ""}`}>
-                      <div className="step-card-head">
-                        <span className="step-number">{index + 1}</span>
-                        <span className="job-icon"><Icon name={info.icon} /></span>
-                        <button type="button" className="step-card-title" onClick={() => setOpenStep(isOpen ? null : step.key)} aria-expanded={isOpen}>
-                          <strong>{task ? stepTitle(step, jobTitle) : info.title}</strong>
-                          <span className="muted tiny">{note || (task ? "Default settings" : "This job isn't available any more")}</span>
-                        </button>
-                        <div className="step-card-tools">
-                          <button type="button" className="ghost icon-btn" aria-label="Move up" disabled={index === 0} onClick={() => move(index, -1)}>
-                            <Icon name="chevron" className="chev-up" />
-                          </button>
-                          <button type="button" className="ghost icon-btn" aria-label="Move down" disabled={index === steps.length - 1} onClick={() => move(index, 1)}>
-                            <Icon name="chevron" className="chev-down" />
-                          </button>
-                          <button type="button" className="ghost icon-btn" aria-label={`Remove ${info.title}`} onClick={() => setSteps((prev) => prev.filter((s) => s.key !== step.key))}>
-                            <Icon name="trash" />
-                          </button>
-                        </div>
-                      </div>
-                      {isOpen && task ? (
-                        <StepDials task={task} options={step.options} onChange={(options) => setSteps((prev) => prev.map((s) => (s.key === step.key ? { ...s, options } : s)))} />
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ol>
-              {picking ? (
-                <div className="step-picker">
-                  {catalog.map((goal) => (
-                    <div key={goal.id} className="step-picker-group">
-                      <p className="muted tiny">{goal.title}</p>
-                      <div className="step-picker-grid">
-                        {goal.jobs.map(({ task, info }) => (
-                          <button key={task.task_id} type="button" className="ghost small step-picker-item" onClick={() => addStep(task.task_id)} disabled={task.available === false}>
-                            <Icon name={info.icon} /> {info.title}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                  {steps.length ? <button type="button" className="ghost small" onClick={() => setPicking(false)}>Cancel</button> : null}
+      <section className="builder-block" aria-labelledby="builder-steps">
+        <h4 id="builder-steps"><Icon name="list" /> Steps</h4>
+        <ol className="step-list">
+          {steps.map((step, index) => {
+            const task = byId.get(step.task_id);
+            const info = task ? jobInfo(task) : { icon: "wrench", title: step.task_id, blurb: "" };
+            const isOpen = openStep === step.key;
+            const note = stepNote(step);
+            return (
+              <li key={step.key} className={`step-card${isOpen ? " is-open" : ""}`}>
+                <div className="step-card-head">
+                  <span className="step-number">{index + 1}</span>
+                  <span className="job-icon"><Icon name={info.icon} /></span>
+                  <button type="button" className="step-card-title" onClick={() => setOpenStep(isOpen ? null : step.key)} aria-expanded={isOpen}>
+                    <strong>{task ? stepTitle(step, jobTitle) : info.title}</strong>
+                    <span className="muted tiny">{note || (task ? "Default settings" : "This job isn't available any more")}</span>
+                  </button>
+                  <div className="step-card-tools">
+                    <button type="button" className="ghost icon-btn" aria-label="Move up" disabled={index === 0} onClick={() => move(index, -1)}>
+                      <Icon name="chevron" className="chev-up" />
+                    </button>
+                    <button type="button" className="ghost icon-btn" aria-label="Move down" disabled={index === steps.length - 1} onClick={() => move(index, 1)}>
+                      <Icon name="chevron" className="chev-down" />
+                    </button>
+                    <button type="button" className="ghost icon-btn" aria-label={`Remove ${info.title}`} onClick={() => setSteps((prev) => prev.filter((s) => s.key !== step.key))}>
+                      <Icon name="trash" />
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                <button type="button" className="ghost builder-add" onClick={() => setPicking(true)} disabled={steps.length >= 12}>
-                  <Icon name="plus" /> Add a step
-                </button>
-              )}
-            </section>
+                {isOpen && task ? (
+                  <StepDials task={task} options={step.options} onChange={(options) => setSteps((prev) => prev.map((s) => (s.key === step.key ? { ...s, options } : s)))} />
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+        {picking ? (
+          <div className="step-picker">
+            {catalog.map((goal) => (
+              <div key={goal.id} className="step-picker-group">
+                <p className="muted tiny">{goal.title}</p>
+                <div className="step-picker-grid">
+                  {goal.jobs.map(({ task, info }) => (
+                    <button key={task.task_id} type="button" className="ghost small step-picker-item" onClick={() => addStep(task.task_id)} disabled={task.available === false}>
+                      <Icon name={info.icon} /> {info.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {steps.length ? <button type="button" className="ghost small" onClick={() => setPicking(false)}>Cancel</button> : null}
           </div>
-
-          <footer className="review-sheet-foot">
-            {keepNote ? (
-              <span className="muted tiny" role="status">You have unsaved changes. Save them, or Cancel to discard them.</span>
-            ) : null}
-            <Dialog.Close className="ghost">Cancel</Dialog.Close>
-            <button type="button" className="primary" onClick={save} disabled={busy || !steps.length}>
-              <Icon name="save" /> Save automation
-            </button>
-          </footer>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        ) : (
+          <button type="button" className="ghost builder-add" onClick={() => setPicking(true)} disabled={steps.length >= 12}>
+            <Icon name="plus" /> Add a step
+          </button>
+        )}
+      </section>
+    </Sheet>
   );
 }
 

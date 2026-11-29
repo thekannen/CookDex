@@ -70,3 +70,51 @@ def test_test_db_doesnt_record_a_job_problem(db_set_up: Path, monkeypatch) -> No
     with pytest.raises(AuthenticationException):
         db_client.MealieDBClient(record=False)
     assert db_client.last_db_problem() is None
+
+
+def test_changing_a_database_setting_clears_the_old_reason(db_set_up: Path, tmp_path: Path, monkeypatch) -> None:
+    """R5: the reason stayed until a later job happened to connect."""
+    from tests.webapp import CSRF as _CSRF
+
+    db_client.record_db_problem("The SSH host refused the login (cookdex@mealie.lan).")
+    app = make_app(tmp_path, monkeypatch, WEB_STATE_DB_PATH=str(db_set_up / "state.db"))[0]
+    with TestClient(app) as client:
+        login(client, *OWNER)
+        assert client.get(f"{BASE}/settings").json()["db_problem"]
+        saved = client.put(f"{BASE}/settings", json={"env": {"MEALIE_DB_SSH_USER": "cookdex-tunnel"}}, headers=_CSRF)
+        assert saved.status_code == 200
+        assert saved.json()["db_problem"] is None
+        assert db_client.last_db_problem() is None
+
+
+def test_a_working_test_connection_clears_it(db_set_up: Path, monkeypatch) -> None:
+    from cookdex.webui_server.routers import settings_api
+
+    class Works:
+        def __init__(self, _config=None, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        @property
+        def _db(self):
+            return type("Cursor", (), {"execute": lambda self, _sql: self, "fetchone": lambda self: (3,)})()
+
+    db_client.record_db_problem("The database refused the login.")
+    monkeypatch.setattr(db_client, "MealieDBClient", Works)
+    ok, _detail = settings_api._test_db_connection({"MEALIE_DB_URL": "postgresql://mealie:pw@localhost:5432/mealie"})
+    assert ok and db_client.last_db_problem() is None
+
+
+def test_no_reason_is_shown_once_database_mode_is_off(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("MEALIE_DB_URL", raising=False)
+    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "data" / "state.db"))
+    db_client.record_db_problem("The SSH host refused the login.")
+    app = make_app(tmp_path, monkeypatch, WEB_STATE_DB_PATH=str(tmp_path / "data" / "state.db"), MEALIE_DB_URL=None)[0]
+    with TestClient(app) as client:
+        login(client, *OWNER)
+        assert client.get(f"{BASE}/settings").json()["db_problem"] is None

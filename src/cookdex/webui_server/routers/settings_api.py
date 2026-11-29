@@ -15,9 +15,11 @@ from ...db_client import (
     build_db_url,
     connection_failure_reason,
     describe_connection_error,
+    is_db_enabled,
     last_db_problem,
     legacy_db_fields,
     parse_db_url,
+    record_db_problem,
 )
 from ...deleted_recipes import MAX_KEEP_DAYS
 from ...mealie_backup import MAX_BACKUP_TIMEOUT_MINUTES
@@ -304,8 +306,8 @@ def get_settings(
         "env": env_payload(services.state, services.cipher),
         # What the one-time move out of the container environment copied.
         "moved_from_environment": services.state.get_document(MIGRATION_DOC),
-        # Why a job last couldn't use the database, if it couldn't.
-        "db_problem": last_db_problem(),
+        # Why a job last couldn't use the database, while it's still set up.
+        "db_problem": last_db_problem() if is_db_enabled(build_runtime_env(services.state, services.cipher)) else None,
     }
 
 
@@ -491,6 +493,10 @@ def put_settings(
             changes.append((spec.secret, key_name, None))
         else:
             changes.append((spec.secret, key_name, _validate_env_value(key_name, str(value))))
+
+    if any(key_name.startswith(("MEALIE_DB_", "MEALIE_PG_")) for _secret, key_name, _value in changes):
+        # A new database setting gets its own chance; the old reason no longer applies.
+        record_db_problem("")
 
     plain_settings: dict[str, str] = {}
     for is_secret, key_name, value_text in changes:
@@ -727,6 +733,7 @@ def _test_db_connection(runtime_env: dict[str, str]) -> tuple[bool, str]:
     except Exception as exc:
         return False, connection_failure_reason(exc, config)
     count = int(row[0]) if row else 0
+    record_db_problem("")  # it works now, so the last job's reason is out of date
     return True, f"Connected to {config.describe()}. It holds {count:,} recipes."
 
 

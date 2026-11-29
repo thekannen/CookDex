@@ -611,9 +611,28 @@ details[open] > summary .log-progress-chevron {
   justify-content: flex-end;
 }
 
-button.danger {
-  background: var(--error);
-  border-color: var(--error);
+/* Filled danger buttons. Ghost ones stay ghosts with red text. */
+button.danger:not(.ghost):not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-danger);
+}
+
+@media (hover: hover) {
+  button.danger:not(.ghost):not(:disabled):hover {
+    background: color-mix(in oklab, var(--danger) 88%, var(--text));
+    border-color: color-mix(in oklab, var(--danger) 88%, var(--text));
+  }
+
+  /* Not the usual accent-soft hover: dark-theme red text is under 4.5:1 on it. */
+  button.ghost.danger:not(:disabled):hover {
+    background: color-mix(in oklab, var(--danger) 12%, var(--surface));
+    border-color: color-mix(in oklab, var(--danger) 35%, var(--line));
+  }
+}
+
+button.ghost.danger:not(:disabled) {
+  color: var(--danger);
 }
 
 .runs-table {

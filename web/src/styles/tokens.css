@@ -47,6 +47,8 @@
   --accent-fill-hover: #8f3817;
   --danger: #a84d3e;
   --danger-soft: #fff1ee;
+  /* Text on a --danger fill. */
+  --on-danger: #fff;
   --warning: #8a6e2a;
   --warning-soft: #fff8e1;
   --success: #2a7d4e;
@@ -74,6 +76,7 @@
   --focus-ring: var(--accent);
   --danger: #e28272;
   --danger-soft: #4b2b25;
+  --on-danger: var(--bg);
   --warning: #e0b84a;
   --warning-soft: #3d3321;
   --success: #88c89f;

@@ -120,8 +120,11 @@ def _serve_key(monkeypatch, key, built=None):
     handshakes: list[tuple] = []
 
     class Transport:
-        def __init__(self, address):
-            handshakes.append(address)
+        def __init__(self, sock):
+            self.options = types.SimpleNamespace(key_types=[])
+
+        def get_security_options(self):
+            return self.options
 
         def start_client(self, timeout=None):
             return None
@@ -132,7 +135,17 @@ def _serve_key(monkeypatch, key, built=None):
         def close(self):
             return None
 
+    class Socket:
+        def close(self):
+            return None
+
+    def connect(address, timeout=None):
+        assert timeout, "the handshake's connect needs a timeout"
+        handshakes.append(address)
+        return Socket()
+
     monkeypatch.setattr(paramiko, "Transport", Transport)
+    monkeypatch.setattr(db_client.socket, "create_connection", connect)
     if built is not None:
         forwarder = sys.modules["sshtunnel"].SSHTunnelForwarder
 
@@ -218,3 +231,22 @@ def test_tunnel_checks_the_saved_host_key(known_hosts, fake_tunnel, monkeypatch,
     assert built[0]["ssh_host_key"].asbytes() == saved.asbytes()
     assert "Trusted" not in capsys.readouterr().out
     assert handshakes == []  # a stored key needs no extra connection
+
+
+def test_a_pinned_host_offering_another_key_type_is_refused(known_hosts) -> None:
+    """R5: lookup was by key type, so a new type for a pinned host was simply added."""
+    import paramiko
+
+    rsa = paramiko.RSAKey.generate(1024)
+    assert db_client.check_or_trust_host_key("mealie.lan", rsa) is False
+
+    class OtherType:
+        def get_name(self):
+            return "ssh-ed25519"
+
+        def asbytes(self):
+            return b"other"
+
+    with pytest.raises(db_client.HostKeyChangedError, match="different key type"):
+        db_client.check_or_trust_host_key("mealie.lan", OtherType())
+    assert set(paramiko.HostKeys(str(known_hosts)).lookup("mealie.lan") or {}) == {rsa.get_name()}

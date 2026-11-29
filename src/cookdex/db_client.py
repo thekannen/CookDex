@@ -28,9 +28,10 @@ Configuration (environment variables)
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
-import logging
+import socket
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -246,6 +247,10 @@ def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
         if stored == key:
             return True
         raise HostKeyChangedError(f"Host key for '{ssh_host}' has changed.")
+    if own.lookup(ssh_host):
+        # CookDex pinned this host with a key of another type. A host that
+        # suddenly offers a new type looks the same as someone in between.
+        raise HostKeyChangedError(f"Host key for '{ssh_host}' has changed (a different key type).")
     own.add(ssh_host, key.get_name(), key)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     # Written beside it, made owner-only, then swapped in: a crash can't
@@ -261,7 +266,9 @@ def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
     return False
 
 
-def _server_host_key(ssh_host: str, *, port: int = 22, timeout: float = 10.0) -> Any:
+def _server_host_key(
+    ssh_host: str, *, port: int = 22, timeout: float = 10.0, key_types: tuple[str, ...] = ()
+) -> Any:
     """The key *ssh_host* shows, read in a key exchange that never logs in.
 
     OpenSSH 9.8+ counts a connection that doesn't log in against the
@@ -270,8 +277,17 @@ def _server_host_key(ssh_host: str, *, port: int = 22, timeout: float = 10.0) ->
     """
     import paramiko  # type: ignore[import]
 
-    transport = paramiko.Transport((ssh_host, port))
+    # Connected here so the connect has a timeout too; paramiko's own
+    # Transport((host, port)) would wait as long as the OS does.
+    sock = socket.create_connection((ssh_host, port), timeout=timeout)
     try:
+        transport = paramiko.Transport(sock)
+    except Exception:
+        sock.close()
+        raise
+    try:
+        if key_types:  # ask for the key type CookDex has, as the tunnel does
+            transport.get_security_options().key_types = list(key_types)
         transport.start_client(timeout=timeout)
         return transport.get_remote_server_key()
     finally:
@@ -307,11 +323,12 @@ def explain_tunnel_failure(ssh_host: str, exc: BaseException) -> None:
     changed key from a refused login or a host that's down. Returns quietly
     when the key still matches or the host can't be reached at all.
     """
+    stored_keys = _stored_host_keys(ssh_host)
     try:
-        shown = _server_host_key(ssh_host)
+        shown = _server_host_key(ssh_host, key_types=tuple(stored_keys))
     except Exception:
         return
-    stored = _stored_host_keys(ssh_host).get(shown.get_name())
+    stored = stored_keys.get(shown.get_name())
     if stored is not None and stored != shown:
         raise HostKeyChangedError(f"Host key for '{ssh_host}' has changed.") from exc
 

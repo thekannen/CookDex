@@ -260,7 +260,7 @@ def _ask(base_url="https://ai.test/v1"):
 def test_chatgpt_falls_back_to_structured_output_when_json_object_is_refused(monkeypatch, fresh_formats):
     sent = []
 
-    def fake_post(url, headers, json, timeout):
+    def fake_post(url, headers, json, timeout, **_kwargs):
         sent.append(json.get("response_format"))
         if json["response_format"]["type"] == "json_object":
             return _RejectFormatResponse(_INFOMANIAK)
@@ -285,7 +285,7 @@ def test_chatgpt_falls_back_to_structured_output_when_json_object_is_refused(mon
 def test_chatgpt_drops_response_format_when_no_format_is_accepted(monkeypatch, fresh_formats):
     sent = []
 
-    def fake_post(url, headers, json, timeout):
+    def fake_post(url, headers, json, timeout, **_kwargs):
         sent.append(json.get("response_format"))
         if "response_format" in json:
             return _RejectFormatResponse("response_format is not supported by this server")
@@ -300,7 +300,7 @@ def test_chatgpt_drops_response_format_when_no_format_is_accepted(monkeypatch, f
 def test_chatgpt_other_bad_requests_still_fail_fast(monkeypatch, fresh_formats):
     calls = []
 
-    def fake_post(url, headers, json, timeout):
+    def fake_post(url, headers, json, timeout, **_kwargs):
         calls.append(1)
         return _RejectFormatResponse("The model 'qwen' does not exist")
 

@@ -1,3 +1,4 @@
+import atexit
 import os
 from pathlib import Path
 
@@ -134,8 +135,6 @@ def _announce_default_preview():
     if _default_preview_announced:
         return
     _default_preview_announced = True
-    import atexit
-
     print(_DEFAULT_PREVIEW_NOTE, flush=True)
     atexit.register(print, _DEFAULT_PREVIEW_NOTE, flush=True)
 
@@ -301,8 +300,21 @@ def resolve_repo_path(path_value):
 RETIRED_MEALIE_ENV = (("MEALIE_BASE_URL", "MEALIE_URL"), ("MEALIE_API_TOKEN", "MEALIE_API_KEY"))
 
 
-def _names(names):
-    return " and ".join(names)
+def _group(pairs, one, many):
+    """*pairs* of (old, new) names as one sentence; {olds}/{news}/{verb} filled in."""
+    olds = " and ".join(old for old, _new in pairs)
+    news = " and ".join(new for _old, new in pairs)
+    return (one if len(pairs) == 1 else many).format(olds=olds, news=news)
+
+
+_HINTS = {
+    "copied": ("{olds} was copied into Settings as {news}; you can remove {olds} from your compose file.",
+               "{olds} were copied into Settings as {news}; you can remove {olds} from your compose file."),
+    "ignored": ("{olds} is ignored because {news} is set; you can remove {olds} from your compose file.",
+                "{olds} are ignored because {news} are set; you can remove {olds} from your compose file."),
+    "unread": ("{olds} is set but no longer read. Use {news} instead, or enter them in Settings.",
+               "{olds} are set but no longer read. Use {news} instead, or enter them in Settings."),
+}
 
 
 def retired_mealie_env_hint(env=None, *, copied=(), saved=()):
@@ -313,32 +325,25 @@ def retired_mealie_env_hint(env=None, *, copied=(), saved=()):
     ignored, and its line can go from the compose file.
     """
     env = os.environ if env is None else env
-    found = [(old, new) for old, new in RETIRED_MEALIE_ENV if str(env.get(old) or "").strip()]
-    moved = [(old, new) for old, new in found if new in copied]
-    ignored = [
-        (old, new) for old, new in found
-        if new not in copied and (new in saved or str(env.get(new) or "").strip())
-    ]
-    unread = [pair for pair in found if pair not in moved and pair not in ignored]
-    sentences = []
-    if moved:
-        olds, news = _names(o for o, _ in moved), _names(n for _, n in moved)
-        sentences.append(f"{olds} {'was' if len(moved) == 1 else 'were'} copied into Settings as {news}; "
-                         f"you can remove {olds} from your compose file.")
-    if ignored:
-        olds, news = _names(o for o, _ in ignored), _names(n for _, n in ignored)
-        sentences.append(f"{olds} {'is' if len(ignored) == 1 else 'are'} ignored because {news} "
-                         f"{'is' if len(ignored) == 1 else 'are'} set; you can remove {olds} from your compose file.")
-    if unread:
-        olds, news = _names(o for o, _ in unread), _names(n for _, n in unread)
-        verb = "is" if len(unread) == 1 else "are"
-        sentences.append(f"{olds} {verb} set but no longer read. Use {news} instead, or enter them in Settings.")
-    return " ".join(sentences)
+    groups = {status: [] for status in _HINTS}
+    for old, new in RETIRED_MEALIE_ENV:
+        if not str(env.get(old) or "").strip():
+            continue
+        if new in copied:
+            groups["copied"].append((old, new))
+        elif new in saved or str(env.get(new) or "").strip():
+            groups["ignored"].append((old, new))
+        else:
+            groups["unread"].append((old, new))
+    return " ".join(_group(pairs, *_HINTS[status]) for status, pairs in groups.items() if pairs)
 
 
-def with_retired_mealie_hint(message):
-    """*message*, followed by the retired-variable hint when there is one."""
-    hint = retired_mealie_env_hint()
+def with_retired_mealie_hint(message, hint=None):
+    """*message*, followed by the retired-variable hint when there is one.
+
+    *hint* defaults to the one read from the environment alone.
+    """
+    hint = retired_mealie_env_hint() if hint is None else hint
     return f"{message} {hint}" if hint else message
 
 

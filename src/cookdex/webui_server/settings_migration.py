@@ -143,6 +143,10 @@ def import_retired_mealie_env(
 
 def retired_mealie_hint(state: StateStore, environ: Mapping[str, str] | None = None) -> str:
     """What to tell the owner about old Mealie names still set, or ""."""
+    environ = os.environ if environ is None else environ
+    if not any(str(environ.get(old, "")).strip() for old, _new in RETIRED_MEALIE_ENV):
+        return ""
     record = state.get_document(RETIRED_MEALIE_DOC) or {}
-    saved = {*state.list_settings(), *state.list_encrypted_secrets()}
+    stored = {*state.list_settings(), *state.list_encrypted_secrets()}
+    saved = {new for _old, new in RETIRED_MEALIE_ENV if new in stored}
     return retired_mealie_env_hint(environ, copied=record.get("imported") or (), saved=saved)

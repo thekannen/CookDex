@@ -10,7 +10,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...api_client import MealieApiClient
-from ...config import normalize_mealie_url, normalize_ollama_url
+from ...config import normalize_mealie_url, normalize_ollama_url, with_retired_mealie_hint
 from ...db_client import (
     HostKeyChangedError,
     build_db_url,
@@ -682,10 +682,10 @@ def test_mealie_settings(
     if not mealie_url or not mealie_api_key:
         return {
             "ok": False,
-            "detail": " ".join(filter(None, (
+            "detail": with_retired_mealie_hint(
                 "Mealie URL and API key are required. To test a different URL, enter its API key too.",
                 retired_mealie_hint(services.state),
-            ))),
+            ),
         }
     ok, detail, capabilities = _test_mealie_connection(mealie_url, mealie_api_key)
     result: dict[str, Any] = {"ok": ok, "detail": detail}

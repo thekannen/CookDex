@@ -96,6 +96,9 @@ def main() -> int:
     started = time.monotonic()
     base_env = dict(os.environ)
     base_env.pop(WORKFLOW_ENV, None)
+    # Each step that previews or applies sets DRY_RUN itself; one that sets
+    # none must not inherit the automation's.
+    base_env.pop("DRY_RUN", None)
 
     # A backup step is a backup already; it doesn't need another one first.
     if apply and spec.get("backup_first", True) and any(
@@ -118,10 +121,6 @@ def main() -> int:
             print(f"[done] Step {step['index']}: {step['title']} skipped, because it can't be previewed.", flush=True)
             continue
         env = {**base_env, **execution.env}
-        if "DRY_RUN" not in execution.env:
-            # The automation's own DRY_RUN says apply or preview for the steps
-            # that take one; a step that sets none must not inherit it.
-            env.pop("DRY_RUN", None)
         code = 0
         for command in [*execution.pre_commands, execution.command]:
             code = _run(command, env)

@@ -212,8 +212,7 @@ def update_automation(
             # What was approved isn't what will run any more.
             store.set_approved(services.state, record, False)
         if _is_owner(session):
-            # An owner has looked at it, so CookDex's notes about its own changes go.
-            record["notices"] = []
+            store.clear_notices(record)
         _save(services, doc, record)
     return _listing(services)
 
@@ -227,7 +226,7 @@ def dismiss_notices(
     """Hide the notes about changes CookDex made to this automation itself."""
     with store.LOCK:
         doc = store.load(services.state)
-        _get(doc, automation_id)["notices"] = []
+        store.clear_notices(_get(doc, automation_id))
         store.save(services.state, doc)
     return _listing(services)
 

@@ -33,6 +33,7 @@ All API routes are prefixed with `/cookdex/api/v1` by default. If `WEB_BASE_PATH
 - `POST /automations`
 - `PUT /automations/{automation_id}`
 - `POST /automations/{automation_id}/enabled`
+- `POST /automations/{automation_id}/notices/dismiss`
 - `POST /automations/{automation_id}/run`
 - `DELETE /automations/{automation_id}`
 

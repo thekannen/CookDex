@@ -179,10 +179,14 @@ def set_approved(state: StateStore, record: dict[str, Any], approved: bool) -> N
 
 
 def add_notice(record: dict[str, Any], code: str) -> None:
-    notices = list(record.get("notices") or [])
+    notices = record.setdefault("notices", [])
     if code not in notices:
         notices.append(code)
-    record["notices"] = notices
+
+
+def clear_notices(record: dict[str, Any]) -> None:
+    """An owner has seen or changed the automation: CookDex's notes about it go."""
+    record["notices"] = []
 
 
 def schedule_definition(trigger: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
@@ -271,7 +275,8 @@ def _sync_kept_on(scheduler, record: dict[str, Any]) -> None:
     a note saying so. One that still doesn't validate is switched off.
     """
     trigger = record.get("trigger") or {}
-    if record.get("enabled") and trigger.get("type") == "interval" and 0 < int(trigger.get("seconds") or 0) < MIN_INTERVAL_SECONDS:
+    seconds = int(trigger.get("seconds") or 0) if trigger.get("type") == "interval" else 0
+    if record.get("enabled") and 0 < seconds < MIN_INTERVAL_SECONDS:
         record["trigger"] = {**trigger, "seconds": MIN_INTERVAL_SECONDS}
         add_notice(record, NOTICE_SLOWED)
     try:
@@ -480,15 +485,7 @@ def _restore_repair_approvals(state: StateStore, doc: dict[str, Any]) -> None:
     """
     policies = state.list_task_policies()
     for record in doc["items"].values():
-        steps = record.get("steps") or []
-        if not (
-            record.get("enabled")
-            and record.get("description") == ADOPTED
-            and record.get("mode") == "apply"
-            and len(steps) == 1
-            and steps[0].get("task_id") == "data-maintenance"
-            and (steps[0].get("options") or {}).get("apply_cleanups") is False
-        ):
+        if not (record.get("enabled") and _repaired_maintenance(record)):
             continue
         if policy_key(WORKFLOW_TASK, workflow_options(record)) in policies:
             continue
@@ -496,15 +493,27 @@ def _restore_repair_approvals(state: StateStore, doc: dict[str, Any]) -> None:
         remade, saved = _when((schedule or {}).get("created_at")), _when(record.get("updated_at"))
         if remade is None or saved is None:
             continue
-        options = {k: v for k, v in (steps[0].get("options") or {}).items() if k != "apply_cleanups"}
-        before = {**record, "steps": [{**steps[0], "options": options}]}
+        step = record["steps"][0]
+        before = {**record, "steps": [{**step, "options": {k: v for k, v in step["options"].items() if k != "apply_cleanups"}}]}
         for key in (_legacy_key(record), policy_key(WORKFLOW_TASK, workflow_options(before))):
-            row = policies.get(key)
-            withdrawn = _when((row or {}).get("updated_at"))
-            if row and not row["allow_dangerous"] and withdrawn and saved < withdrawn and abs((remade - withdrawn).total_seconds()) <= 60:
+            row = policies.get(key) or {}
+            withdrawn = _when(row.get("updated_at"))
+            if row.get("allow_dangerous") is False and withdrawn and saved < withdrawn and abs((remade - withdrawn).total_seconds()) <= 60:
                 set_approved(state, record, True)
                 add_notice(record, NOTICE_NO_CLEANUPS)
                 break
+
+
+def _repaired_maintenance(record: dict[str, Any]) -> bool:
+    """Whether *record* is shaped as the repair leaves an adopted maintenance automation."""
+    steps = record.get("steps") or []
+    return (
+        record.get("description") == ADOPTED
+        and record.get("mode") == "apply"
+        and len(steps) == 1
+        and steps[0].get("task_id") == "data-maintenance"
+        and (steps[0].get("options") or {}).get("apply_cleanups") is False
+    )
 
 
 def adopt_schedules(

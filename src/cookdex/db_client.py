@@ -261,24 +261,35 @@ def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
     return False
 
 
-def tunnel_host_key(ssh_host: str, *, port: int = 22, timeout: float = 10.0) -> Any:
-    """The host key the database tunnel must see, trusting it on first use.
+def _server_host_key(ssh_host: str, *, port: int = 22, timeout: float = 10.0) -> Any:
+    """The key *ssh_host* shows, read in a key exchange that never logs in.
 
-    Detect has always trusted a host the first time it reached it. The
-    tunnel does the same, so an install set up before CookDex checked host
-    keys keeps working: the first connect records the key (and says so,
-    with its fingerprint) and later ones must match it. The key is read
-    in a short handshake first, so a changed key is refused with that
-    reason; the tunnel on its own would only say it couldn't connect.
+    OpenSSH 9.8+ counts a connection that doesn't log in against the
+    client's address (PerSourcePenalties), so the tunnel calls this only
+    on first use and once to explain a failed connect, never on every run.
     """
     import paramiko  # type: ignore[import]
 
     transport = paramiko.Transport((ssh_host, port))
     try:
         transport.start_client(timeout=timeout)
-        key = transport.get_remote_server_key()
+        return transport.get_remote_server_key()
     finally:
         transport.close()
+
+
+def tunnel_host_key(ssh_host: str) -> tuple[Any, bool]:
+    """(the host key the database tunnel must see, whether it was stored before).
+
+    A stored key is handed to the tunnel, which refuses any other, with no
+    extra connection. With none stored, as on an install set up before
+    CookDex checked host keys, the key is read and trusted on first use,
+    the way Detect always has, and the run says so with its fingerprint.
+    """
+    stored = _stored_host_keys(ssh_host)
+    if stored:
+        return next(iter(stored.values())), True
+    key = _server_host_key(ssh_host)
     if not check_or_trust_host_key(ssh_host, key):
         message = (
             f"Trusted {ssh_host}'s SSH host key on first connect: {host_key_fingerprint(key)}. "
@@ -286,7 +297,23 @@ def tunnel_host_key(ssh_host: str, *, port: int = 22, timeout: float = 10.0) -> 
         )
         logger.warning(message)
         print(f"[warn] {message} If that isn't the fingerprint ssh-keygen -l shows on the host, stop and check.", flush=True)
-    return key
+    return key, False
+
+
+def explain_tunnel_failure(ssh_host: str, exc: BaseException) -> None:
+    """After a tunnel with a stored key failed: raise HostKeyChangedError if that's why.
+
+    sshtunnel only says it couldn't connect, so one key exchange tells a
+    changed key from a refused login or a host that's down. Returns quietly
+    when the key still matches or the host can't be reached at all.
+    """
+    try:
+        shown = _server_host_key(ssh_host)
+    except Exception:
+        return
+    stored = _stored_host_keys(ssh_host).get(shown.get_name())
+    if stored is not None and stored != shown:
+        raise HostKeyChangedError(f"Host key for '{ssh_host}' has changed.") from exc
 
 
 def describe_connection_error(exc: BaseException, *, ssh: str = "", database: str = "") -> str:
@@ -418,7 +445,7 @@ class DBWrapper:
                     break
             else:
                 raise PermissionError(f"Can't read the SSH key file {key_name}.")
-        host_key = tunnel_host_key(ssh_host)
+        host_key, was_stored = tunnel_host_key(ssh_host)
         print(f"[db] Opening SSH tunnel -> {ssh_user}@{ssh_host} -> {pg_host}:{pg_port}", flush=True)
         print(f"[db] SSH key: {ssh_key} (exists={os.path.isfile(ssh_key)})", flush=True)
 
@@ -434,7 +461,12 @@ class DBWrapper:
             ssh_host_key=host_key,
             set_keepalive=10,
         )
-        tunnel.start()
+        try:
+            tunnel.start()
+        except Exception as exc:
+            if was_stored:
+                explain_tunnel_failure(ssh_host, exc)
+            raise
         self._tunnel = tunnel
         print(f"[db] Tunnel up on localhost:{tunnel.local_bind_port}", flush=True)
         return "127.0.0.1", tunnel.local_bind_port

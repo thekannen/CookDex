@@ -103,3 +103,82 @@ def test_the_detect_route_passes_the_host_key_reason_on(tmp_path: Path, monkeypa
         body = client.post(f"{BASE}/settings/detect/db", json={"ssh_host": "mealie.lan"}, headers=_CSRF).json()
     assert body["ok"] is False
     assert "key changed since CookDex first trusted it" in body["detail"]
+
+
+def _fake_paramiko_failing(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
+    """paramiko's SSHClient whose connect fails with *error*, without importing paramiko."""
+    import sys
+    import types
+
+    class Client:
+        def set_missing_host_key_policy(self, _policy):
+            pass
+
+        def connect(self, **_kwargs):
+            raise error
+
+        def close(self):
+            pass
+
+    fake = types.SimpleNamespace(SSHClient=Client, MissingHostKeyPolicy=object, PKey=object)
+    monkeypatch.setitem(sys.modules, "paramiko", fake)
+
+
+def _key_on_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh" / "cookdex_mealie").write_text("PRIVATE KEY")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+
+@pytest.mark.parametrize("fallback", ["no-ssh-binary", "ssh-exit-255"])
+def test_detect_keeps_paramikos_reason_when_the_ssh_binary_cant_help(tmp_path, monkeypatch, fallback) -> None:
+    """R5: in the image there is no ssh, and a refused login read 'key not found or path not allowed'."""
+    _key_on_disk(tmp_path, monkeypatch)
+    _fake_paramiko_failing(monkeypatch, _named("AuthenticationException")("Authentication failed."))
+
+    def ssh_binary(*_args, **_kwargs):
+        if fallback == "no-ssh-binary":
+            raise FileNotFoundError("ssh")
+        return "", "Permission denied (publickey).", 255
+
+    monkeypatch.setattr(db_detect, "_subprocess_ssh", ssh_binary)
+    ok, detail, _found = db_detect._detect_db_credentials("mealie.lan", "cookdex", "cookdex_mealie")
+    assert not ok
+    assert detail.startswith("The SSH host refused the login (cookdex@mealie.lan)")
+
+
+def test_detect_still_says_when_the_key_isnt_there(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "nobody"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "nobody"))
+    monkeypatch.setattr(db_detect, "SSH_KEY_DIRS", ())
+    ok, detail, _found = db_detect._detect_db_credentials("mealie.lan", "cookdex", "cookdex_mealie")
+    assert not ok and "key not found or path not allowed" in detail
+
+
+def test_detect_saves_nothing_for_a_sqlite_mealie(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R5: with DB_ENGINE=sqlite Detect saved sqlite:////app/data/mealie.db over the stored string."""
+    from fastapi.testclient import TestClient
+
+    from tests.webapp import BASE, OWNER, make_app
+    from tests.webapp import CSRF as _CSRF
+    from tests.webapp import login_as as login
+
+    monkeypatch.setattr(settings_api, "_detect_db_credentials",
+                        lambda *_a: (True, "Detected sqlite credentials.", {"MEALIE_DB_TYPE": "sqlite"}))
+    app = make_app(tmp_path, monkeypatch)[0]
+    with TestClient(app) as client:
+        login(client, *OWNER)
+        body = client.post(f"{BASE}/settings/detect/db", json={"ssh_host": "mealie.lan"}, headers=_CSRF).json()
+    assert body["ok"] is False and "SQLite" in body["detail"] and "Nothing was saved" in body["detail"]
+    assert "MEALIE_DB_URL" not in app.state.services.state.list_encrypted_secrets()
+
+
+@pytest.mark.skipif(not Path("/dev/shm").is_dir(), reason="no /dev/shm here")
+def test_the_ssh_binarys_key_copy_is_made_in_memory(tmp_path: Path) -> None:
+    key = tmp_path / "cookdex_mealie"
+    key.write_text("PRIVATE KEY")
+    key.chmod(0o644)
+    with db_detect._key_ssh_accepts(str(key)) as used:
+        assert used.startswith("/dev/shm/")

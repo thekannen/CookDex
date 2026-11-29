@@ -786,6 +786,15 @@ def detect_db_settings(
         fields = legacy_db_fields({"MEALIE_DB_TYPE": "postgres", **detected}) if ok else None
         if fields is None:
             return {"ok": ok, "detail": detail, "detected": {}}
+        if fields.get("kind") != "postgres":
+            # Mealie's SQLite file is inside its container, out of the tunnel's
+            # reach; saving it would only replace a working string.
+            return {
+                "ok": False,
+                "detail": "This Mealie keeps its data in SQLite, a file inside its own container that CookDex "
+                "can't reach over SSH. Nothing was saved. Direct database needs Mealie on PostgreSQL.",
+                "detected": {},
+            }
         # The connection string holds the database password, so it is saved
         # here, encrypted like any secret, and never sent to the browser.
         # The SSH host, user and key it came through are saved with it, by

@@ -145,12 +145,16 @@ def _normalize_tunneled_pg_host(result: dict[str, str]) -> None:
         result["MEALIE_PG_HOST"] = "localhost"
 
 
+class SSHSettingError(ValueError):
+    """The SSH host, user or key file in Settings can't be used, before anything is dialled."""
+
+
 def _validated_ssh_host(value: str) -> str:
     """Validate an SSH hostname/IP to prevent argument injection."""
     clean = str(value or "").strip()
     m = re.fullmatch(r"[A-Za-z0-9._:-]+", clean) if clean else None
     if not m:
-        raise ValueError("Invalid SSH host.")
+        raise SSHSettingError("Invalid SSH host.")
     return m.group()
 
 
@@ -159,7 +163,7 @@ def _validated_ssh_user(value: str) -> str:
     clean = str(value or "").strip()
     m = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", clean) if clean else None
     if not m:
-        raise ValueError("Invalid SSH user.")
+        raise SSHSettingError("Invalid SSH user.")
     return m.group()
 
 
@@ -188,13 +192,13 @@ def _validated_ssh_key_path(raw_path: str) -> str:
     """
     candidate = str(raw_path or "").strip()
     if not candidate:
-        raise ValueError("Invalid SSH key path.")
+        raise SSHSettingError("Invalid SSH key path.")
 
     # Extract just the filename; ignore any directory components the
     # caller may have supplied so the result is always inside an allowed dir.
     target_name = os.path.basename(os.path.expanduser(candidate))
     if not target_name or target_name.startswith("."):
-        raise ValueError("Invalid SSH key filename.")
+        raise SSHSettingError("Invalid SSH key filename.")
 
     # Search allowed directories for the key file.
     allowed_dirs = [os.path.realpath(os.path.expanduser("~/.ssh")), *SSH_KEY_DIRS]
@@ -228,7 +232,7 @@ def _validated_ssh_key_path(raw_path: str) -> str:
 
         return safe_path
 
-    raise FileNotFoundError("SSH key not found.")
+    raise SSHSettingError("SSH key not found.")
 
 
 
@@ -247,7 +251,11 @@ def _key_ssh_accepts(key_path: str) -> Iterator[str]:
     if info.st_uid == own_uid and not info.st_mode & 0o077:
         yield key_path
         return
-    folder = tempfile.mkdtemp(prefix="cookdex_ssh_key_")
+    # In memory when there is a /dev/shm (the image has one), so the copy
+    # never reaches a disk.
+    shm = "/dev/shm"  # nosec B108 -- a private folder is made inside it
+    memory = shm if os.path.isdir(shm) and os.access(shm, os.W_OK) else None
+    folder = tempfile.mkdtemp(prefix="cookdex_ssh_key_", dir=memory)
     try:
         copy = os.path.join(folder, "key")
         with open(key_path, "rb") as source:
@@ -359,8 +367,17 @@ def _ssh_exec(
             # A changed host key is a security signal, not a transport
             # problem — retrying over the ssh binary would only hide it.
             raise
-        except Exception:
-            return _subprocess_ssh(host, user, resolved_key, command, timeout)
+        except Exception as paramiko_error:
+            # Try the ssh binary, but keep paramiko's reason when that can't
+            # help: the image has no ssh (FileNotFoundError), and 255 is
+            # ssh's own "couldn't connect or log in".
+            try:
+                out, err, code = _subprocess_ssh(host, user, resolved_key, command, timeout)
+            except FileNotFoundError:
+                raise paramiko_error from None
+            if code == 255:
+                raise paramiko_error
+            return out, err, code
     finally:
         client.close()
 
@@ -577,7 +594,9 @@ def _detect_db_credentials(
     # Strategy 1: find mealie container via docker ps
     try:
         out, _err, code = _ssh_exec(ssh_host, ssh_user, ssh_key, "docker ps --format '{{.Names}}'")
-    except (FileNotFoundError, ValueError):
+    except SSHSettingError as exc:
+        if "key" not in str(exc).lower():
+            return False, f"{exc} Check the SSH fields above.", {}
         return (
             False,
             "Auto-detect uses SSH only: key not found or path not allowed. "

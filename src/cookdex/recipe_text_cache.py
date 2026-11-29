@@ -23,7 +23,7 @@ DEFAULT_WORKERS = 8
 
 
 def default_cache_path() -> Path:
-    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / CACHE_NAME
 
 

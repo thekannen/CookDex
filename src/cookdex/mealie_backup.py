@@ -47,7 +47,7 @@ def _positive_int(raw: str) -> int:
 
 
 def default_ledger_path() -> Path:
-    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / LEDGER_NAME
 
 

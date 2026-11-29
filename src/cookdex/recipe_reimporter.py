@@ -656,7 +656,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
 

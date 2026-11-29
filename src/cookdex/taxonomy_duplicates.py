@@ -47,7 +47,7 @@ def _ids(items: list[dict[str, Any]]) -> set[str]:
 
 
 def default_pending_path() -> Path:
-    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / PENDING_REPOINTS
 
 
@@ -593,7 +593,7 @@ def build_parser() -> argparse.ArgumentParser:
     cleanup.add_argument(
         "--max-actions",
         type=int,
-        default=int(env_or_config("MAX_ACTIONS_PER_STAGE", "maintenance.max_actions_per_stage", 250, int)),
+        default=int(env_or_config("MAX_ACTIONS_PER_STAGE", 250, int)),
     )
     cleanup.add_argument("--report-file", default="reports/taxonomy_duplicates_report.json")
     return parser
@@ -604,7 +604,7 @@ def main() -> int:
     if args.command != "cleanup":
         raise RuntimeError(f"Unsupported command: {args.command}")
 
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
 

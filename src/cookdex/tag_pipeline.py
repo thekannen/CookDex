@@ -39,7 +39,7 @@ from .reporting import fmt_elapsed
 def _resolve_ai_provider(explicit: str = "") -> tuple[str, str]:
     """Return (provider, reason_if_unusable) for the AI layer."""
     provider = str(
-        explicit or env_or_config("CATEGORIZER_PROVIDER", "categorizer.provider", "chatgpt")
+        explicit or env_or_config("CATEGORIZER_PROVIDER", "chatgpt")
     ).strip().lower()
     if not provider or provider in {"none", "off", "false", "0", "disabled"}:
         return "", "AI is turned off in Settings → AI"
@@ -105,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     results: list[tuple[str, int]] = []
 
     # Layer 1: Rule-based tagging

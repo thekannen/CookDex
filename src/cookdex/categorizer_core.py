@@ -382,7 +382,6 @@ class MealieCategorizer:
         if provider_heartbeat_seconds is None:
             provider_heartbeat_seconds = env_or_config(
                 "AI_BATCH_HEARTBEAT_SECONDS",
-                "categorizer.provider_heartbeat_seconds",
                 30,
                 float,
             )
@@ -393,12 +392,12 @@ class MealieCategorizer:
         self.query_retries = max(
             1,
             require_int(
-                env_or_config("QUERY_RETRIES", "categorizer.query_retries", 3, int),
+                env_or_config("QUERY_RETRIES", 3, int),
                 "categorizer.query_retries",
             ),
         )
         self.query_retry_base_seconds = require_float(
-            env_or_config("QUERY_RETRY_BASE_SECONDS", "categorizer.query_retry_base_seconds", 1.25, float),
+            env_or_config("QUERY_RETRY_BASE_SECONDS", 1.25, float),
             "categorizer.query_retry_base_seconds",
         )
         # All Mealie traffic goes through the shared client (auth, retries,

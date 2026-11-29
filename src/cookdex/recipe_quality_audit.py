@@ -349,13 +349,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Audit recipe gold medallion completeness.")
     parser.add_argument(
         "--output",
-        default=env_or_config("QUALITY_AUDIT_OUTPUT", "quality.audit_report", DEFAULT_REPORT),
+        default=env_or_config("QUALITY_AUDIT_OUTPUT", DEFAULT_REPORT),
         help="Output path for the JSON report.",
     )
     parser.add_argument(
         "--nutrition-sample",
         type=int,
-        default=int(env_or_config("QUALITY_NUTRITION_SAMPLE", "quality.nutrition_sample", DEFAULT_NUTRITION_SAMPLE)),
+        default=int(env_or_config("QUALITY_NUTRITION_SAMPLE", DEFAULT_NUTRITION_SAMPLE)),
         help="Number of full recipes to fetch for nutrition (ignored with --use-db).",
     )
     parser.add_argument(

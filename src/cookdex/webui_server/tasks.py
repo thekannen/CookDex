@@ -489,7 +489,7 @@ def _ingredient_parse_writes(_options: dict[str, Any], env: dict[str, str]) -> f
     # and tags recipes it isn't sure about with one review tag.
     from ..config import env_or_config
 
-    review_tag = env.get("PARSER_REVIEW_TAG") or env_or_config("PARSER_REVIEW_TAG", "parser.review_tag_name", "Parser: Needs Review")
+    review_tag = env.get("PARSER_REVIEW_TAG") or env_or_config("PARSER_REVIEW_TAG", "Parser: Needs Review")
     return lanes.scope("recipes", "foods", "units", lanes.item("tags", review_tag))
 
 

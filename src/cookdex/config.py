@@ -102,12 +102,11 @@ def require_mealie_url(value):
     return normalize_mealie_url(url)
 
 
-def env_or_config(env_key, config_path=None, default=None, cast=None):
+def env_or_config(env_key, default=None, cast=None):
     """Resolve a setting from env var, falling back to *default*.
 
-    The *config_path* parameter is accepted for backward compatibility but
-    is **ignored** — all runtime configuration comes from the UI / env vars,
-    never from config files.
+    All runtime configuration comes from the UI / env vars, never from config
+    files.
     """
     raw_env = os.environ.get(env_key)
     if raw_env is not None and raw_env != "":

@@ -175,7 +175,7 @@ def stage_command(
 
 
 def default_stage_string() -> str:
-    raw = env_or_config("MAINTENANCE_STAGES", "maintenance.default_stages", DEFAULT_STAGE_ORDER)
+    raw = env_or_config("MAINTENANCE_STAGES", DEFAULT_STAGE_ORDER)
     if isinstance(raw, str):
         return raw
     if isinstance(raw, list):

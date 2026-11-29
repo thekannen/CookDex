@@ -13,7 +13,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Audit Mealie category/tag quality and usage.")
     parser.add_argument(
         "--output",
-        default=env_or_config("TAXONOMY_AUDIT_OUTPUT", "taxonomy.audit_report", "reports/taxonomy_audit_report.json"),
+        default=env_or_config("TAXONOMY_AUDIT_OUTPUT", "reports/taxonomy_audit_report.json"),
         help="Output file path for audit report JSON.",
     )
     parser.add_argument("--long-tag-threshold", type=int, default=24)

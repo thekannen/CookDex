@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 from typing import Any, NamedTuple
@@ -341,6 +342,8 @@ class _Range(NamedTuple):
     smallest: float
     largest: float | None = None
     whole: bool = True
+    # A value below the range that still means something, and what.
+    special: tuple[int, str] | None = None
 
 
 # Number settings and the range a save accepts. Jobs read stored values
@@ -353,9 +356,9 @@ _NUMBER_RANGES: dict[str, _Range] = {
     "DELETED_RECIPES_KEEP_DAYS": _Range(1, MAX_KEEP_DAYS),
     "MEALIE_BACKUP_TIMEOUT_MINUTES": _Range(1, MAX_BACKUP_TIMEOUT_MINUTES),
     "OLLAMA_NUM_CTX": _Range(1),
-    "OLLAMA_NUM_PREDICT": _Range(1),
+    "OLLAMA_NUM_PREDICT": _Range(1, special=(-1, "no limit")),
     "OLLAMA_BATCH_SIZE": _Range(1),
-    "OLLAMA_NUM_THREAD": _Range(1),
+    "OLLAMA_NUM_THREAD": _Range(1, special=(0, "Ollama decides")),
     "OLLAMA_REQUEST_TIMEOUT": _Range(1),
     "AI_BATCH_HEARTBEAT_SECONDS": _Range(0),
     "DREDGER_CACHE_EXPIRY_DAYS": _Range(0),
@@ -378,15 +381,20 @@ def _label(key_name: str) -> str:
 
 
 def _number_value(key_name: str, value: str) -> str:
-    smallest, largest, whole = _NUMBER_RANGES[key_name]
+    smallest, largest, whole, special = _NUMBER_RANGES[key_name]
     kind = "a whole number" if whole else "a number"
     bounds = f"from {smallest:g} to {largest:g}" if largest is not None else f"of {smallest:g} or more"
+    if special:
+        bounds += f", or {special[0]} ({special[1]})"
     message = f"{_label(key_name)} must be {kind} {bounds}."
     try:
         number = int(value) if whole else float(value)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=message) from exc
-    if number != number or number < smallest or (largest is not None and number > largest):  # NaN too
+    if special and number == special[0]:
+        return str(number)
+    # isfinite also refuses NaN, inf and 1e999 (which float() reads as inf).
+    if not math.isfinite(number) or number < smallest or (largest is not None and number > largest):
         raise HTTPException(status_code=422, detail=message)
     return str(number) if whole else value
 

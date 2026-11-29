@@ -34,6 +34,10 @@ def _owner(app) -> Iterator[TestClient]:
         ("OLLAMA_NUM_CTX", "2k"),
         ("DREDGER_CRAWL_DELAY", "-1"),
         ("DREDGER_CRAWL_DELAY", "nan"),
+        ("DREDGER_CRAWL_DELAY", "inf"),
+        ("DREDGER_CRAWL_DELAY", "1e999"),
+        ("OLLAMA_NUM_PREDICT", "-2"),
+        ("OLLAMA_NUM_THREAD", "-1"),
         ("OLLAMA_URL", "host.docker.internal:11434"),
         ("OLLAMA_URL", "http://ollama:port/api"),
         ("OLLAMA_URL", "http://metadata.google.internal/api"),
@@ -62,6 +66,9 @@ def test_good_values_are_saved_trimmed(tmp_path: Path, monkeypatch: pytest.Monke
                     "MEALIE_MAX_PARALLEL_REQUESTS": " 4\n",
                     "DREDGER_CRAWL_DELAY": "1.5",
                     "AI_BATCH_HEARTBEAT_SECONDS": "0",
+                    # Ollama reads these as "no limit" and "decide yourself".
+                    "OLLAMA_NUM_PREDICT": "-1",
+                    "OLLAMA_NUM_THREAD": "0",
                     # Saved without a DNS lookup: Ollama may be off, or only
                     # resolvable from inside the container.
                     "OLLAMA_URL": " http://ollama.invalid:11434 ",
@@ -76,6 +83,7 @@ def test_good_values_are_saved_trimmed(tmp_path: Path, monkeypatch: pytest.Monke
     assert stored["MEALIE_MAX_PARALLEL_REQUESTS"] == "4"
     assert stored["DREDGER_CRAWL_DELAY"] == "1.5"
     assert stored["AI_BATCH_HEARTBEAT_SECONDS"] == "0"
+    assert (stored["OLLAMA_NUM_PREDICT"], stored["OLLAMA_NUM_THREAD"]) == ("-1", "0")
     assert stored["OLLAMA_URL"] == "http://ollama.invalid:11434"
     assert stored["OPENAI_MODEL"] == "gpt-4o-mini"
 

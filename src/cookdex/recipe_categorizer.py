@@ -198,6 +198,75 @@ def _rate_limit_wait(provider: str, response, rate_limit_hits: int) -> float:
     return wait
 
 
+def _send_with_retries(
+    provider: str,
+    send: Callable[[], requests.Response],
+    read: Callable[[requests.Response], str | None],
+    http_retries: int,
+    backoff_base: float,
+    *,
+    adjust: Callable[[requests.Response], bool] | None = None,
+    credential_name: str | None = None,
+    quota_hint: bool = True,
+) -> str | None:
+    """Send one provider request, retrying 429s, 5xx answers and connection errors.
+
+    ``adjust(response)`` sees every other answer first; it returns True when
+    it changed the request (dropping an option the provider refused) so it is
+    sent again without using an attempt, and may raise for an answer it
+    recognises. ``read(response)`` turns a good answer into the reply text.
+    Returns None when the retries run out or the answer can't be read; the
+    categorizer retries only replies that aren't valid JSON.
+    """
+    last_error: Exception | None = None
+    attempt = 0
+    rate_limit_hits = 0
+    while attempt < http_retries:
+        try:
+            response = send()
+            if response.status_code == 429:
+                if rate_limit_hits >= _MAX_RATE_LIMIT_RETRIES:
+                    raise ProviderUnavailableError(
+                        f"{provider}: {_MAX_RATE_LIMIT_RETRIES} consecutive rate-limit (429) retries exhausted"
+                        + (" — API quota likely exceeded" if quota_hint else "")
+                    )
+                time.sleep(_rate_limit_wait(provider, response, rate_limit_hits))
+                rate_limit_hits += 1
+                continue  # rate limits don't use an attempt
+            if 500 <= response.status_code < 600:
+                wait_for = (backoff_base * (2 ** attempt)) + random.uniform(0, 0.5)
+                print(
+                    f"[retry] {provider} HTTP {response.status_code} "
+                    f"(attempt {attempt + 1}/{http_retries}), sleeping {wait_for:.1f}s"
+                )
+                time.sleep(wait_for)
+                attempt += 1
+                continue
+            if adjust is not None and adjust(response):
+                continue
+            _raise_for_non_retryable_provider_error(provider, response, credential_name)
+            response.raise_for_status()
+            return read(response)
+        except requests.RequestException as exc:
+            last_error = exc
+            attempt += 1
+            if attempt < http_retries:
+                wait_for = (backoff_base * (2 ** (attempt - 1))) + random.uniform(0, 0.5)
+                print(
+                    f"[retry] {provider} request exception (attempt {attempt}/{http_retries}): {exc}. "
+                    f"Sleeping {wait_for:.1f}s"
+                )
+                time.sleep(wait_for)
+            continue
+        except (ValueError, KeyError, TypeError) as exc:
+            # The categorizer retries and falls back, so this isn't the run's outcome.
+            print(f"[retry] {provider} response parse error: {exc}")
+            return None
+
+    print(f"{provider} request error: {last_error or 'exhausted retries'}")
+    return None
+
+
 # Response formats to ask an OpenAI-compatible API for, in order. json_object
 # works almost everywhere; some providers (Infomaniak, #199) dropped it for
 # structured output; a few local servers take neither, and the prompt already
@@ -287,74 +356,43 @@ def query_chatgpt(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    last_error = None
-    attempt = 0
-    rate_limit_hits = 0
 
-    while attempt < http_retries:
-        try:
-            response = requests.post(url, headers=headers, json=payload, timeout=request_timeout, allow_redirects=False)
-            if response.status_code == 429:
-                if rate_limit_hits >= _MAX_RATE_LIMIT_RETRIES:
-                    raise ProviderUnavailableError(
-                        f"ChatGPT: {_MAX_RATE_LIMIT_RETRIES} consecutive rate-limit (429) retries exhausted — "
-                        "API quota likely exceeded"
-                    )
-                time.sleep(_rate_limit_wait("ChatGPT", response, rate_limit_hits))
-                rate_limit_hits += 1
-                continue  # don't increment attempt for rate limits
-            if 500 <= response.status_code < 600:
-                wait_for = (1.5 * (2 ** attempt)) + random.uniform(0, 0.5)
-                print(
-                    f"[retry] ChatGPT HTTP {response.status_code} "
-                    f"(attempt {attempt + 1}/{http_retries}), sleeping {wait_for:.1f}s"
-                )
-                time.sleep(wait_for)
-                attempt += 1
-                continue
+    def adjust(response) -> bool:
+        nonlocal formats
+        if "temperature" in payload and _rejects_parameter(response, "temperature"):
+            print(f"[warn] ChatGPT: model {model!r} doesn't take a temperature; asking without one.", flush=True)
+            _chatgpt_no_temperature.add(key)
+            payload.pop("temperature")
+            return True
+        if len(formats) > 1 and _rejects_response_format(response):
+            # Some OpenAI-compatible providers dropped json_object (or never
+            # had structured output). Try the next format, and keep using
+            # whichever one works for the rest of the run.
+            print(
+                f"[warn] ChatGPT: the provider doesn't accept response format {formats[0]!r} "
+                f"({_http_error_detail(response)}); trying {formats[1]!r}.",
+                flush=True,
+            )
+            formats = formats[1:]
+            _chatgpt_format_index[key] = len(_CHATGPT_FORMATS) - len(formats)
+            _set_response_format(payload, formats[0])
+            return True
+        return False
 
-            if "temperature" in payload and _rejects_parameter(response, "temperature"):
-                print(f"[warn] ChatGPT: model {model!r} doesn't take a temperature; asking without one.", flush=True)
-                _chatgpt_no_temperature.add(key)
-                payload.pop("temperature")
-                continue
-            if len(formats) > 1 and _rejects_response_format(response):
-                # Some OpenAI-compatible providers dropped json_object (or never
-                # had structured output). Try the next format, and keep using
-                # whichever one works for the rest of the run.
-                print(
-                    f"[warn] ChatGPT: the provider doesn't accept response format {formats[0]!r} "
-                    f"({_http_error_detail(response)}); trying {formats[1]!r}.",
-                    flush=True,
-                )
-                formats = formats[1:]
-                _chatgpt_format_index[key] = len(_CHATGPT_FORMATS) - len(formats)
-                _set_response_format(payload, formats[0])
-                continue
-            _raise_for_non_retryable_provider_error("ChatGPT", response, "OPENAI_API_KEY")
-            response.raise_for_status()
-            data = response.json()
-            content = data["choices"][0]["message"]["content"]
-            # A refusal or tool-call reply carries no text content.
-            return content.strip() if isinstance(content, str) else None
-        except requests.RequestException as exc:
-            last_error = exc
-            attempt += 1
-            if attempt < http_retries:
-                wait_for = (1.5 * (2 ** (attempt - 1))) + random.uniform(0, 0.5)
-                print(
-                    f"[retry] ChatGPT request exception (attempt {attempt}/{http_retries}): {exc}. "
-                    f"Sleeping {wait_for:.1f}s"
-                )
-                time.sleep(wait_for)
-            continue
-        except (ValueError, KeyError, TypeError) as exc:
-            # The categorizer retries and falls back, so this isn't the run's outcome.
-            print(f"[retry] ChatGPT response parse error: {exc}")
-            return None
+    def read(response) -> str | None:
+        content = response.json()["choices"][0]["message"]["content"]
+        # A refusal or tool-call reply carries no text content.
+        return content.strip() if isinstance(content, str) else None
 
-    print(f"ChatGPT request error: {last_error or 'exhausted retries'}")
-    return None
+    return _send_with_retries(
+        "ChatGPT",
+        lambda: requests.post(url, headers=headers, json=payload, timeout=request_timeout, allow_redirects=False),
+        read,
+        http_retries,
+        1.5,
+        adjust=adjust,
+        credential_name="OPENAI_API_KEY",
+    )
 
 
 OLLAMA_ARRAY_SCHEMA: dict = {
@@ -412,62 +450,36 @@ def query_ollama(
         "think": False,
     }
     generate_url = f"{normalize_ollama_url(url)}/generate"
-    last_error = None
-    attempt = 0
-    rate_limit_hits = 0
 
-    while attempt < http_retries:
-        try:
-            response = requests.post(
-                generate_url,
-                headers={"Content-Type": "application/json"},
-                json={**payload, "stream": False},
-                timeout=request_timeout,
-                allow_redirects=False,
-            )
-            if response.status_code == 429:
-                if rate_limit_hits >= _MAX_RATE_LIMIT_RETRIES:
-                    raise ProviderUnavailableError(
-                        f"Ollama: {_MAX_RATE_LIMIT_RETRIES} consecutive rate-limit (429) retries exhausted"
-                    )
-                time.sleep(_rate_limit_wait("Ollama", response, rate_limit_hits))
-                rate_limit_hits += 1
-                continue
-            if 500 <= response.status_code < 600:
-                wait_for = (1.25 * (2 ** attempt)) + random.uniform(0, 0.5)
-                print(
-                    f"[retry] Ollama HTTP {response.status_code} "
-                    f"(attempt {attempt + 1}/{http_retries}), sleeping {wait_for:.1f}s"
-                )
-                time.sleep(wait_for)
-                attempt += 1
-                continue
+    def adjust(response) -> bool:
+        if response.status_code == 400 and "think" in payload and "think" in response.text.lower():
+            # A server or model that doesn't know the option: ask without it.
+            payload.pop("think")
+            return True
+        if response.status_code == 404:
+            _raise_ollama_not_found(response, model, generate_url)
+        return False
 
-            if response.status_code == 400 and "think" in payload and "think" in response.text.lower():
-                # A server or model that doesn't know the option: ask without it.
-                payload.pop("think")
-                continue
-            if response.status_code == 404:
-                _raise_ollama_not_found(response, model, generate_url)
-            _raise_for_non_retryable_provider_error("Ollama", response)
-            response.raise_for_status()
-            data = response.json()
-            text = data.get("response") if isinstance(data, dict) else None
-            return _without_thinking(text) if isinstance(text, str) else None
-        except requests.RequestException as exc:
-            last_error = exc
-            attempt += 1
-            if attempt < http_retries:
-                wait_for = (1.25 * (2 ** (attempt - 1))) + random.uniform(0, 0.5)
-                print(
-                    f"[retry] Ollama request exception (attempt {attempt}/{http_retries}): {exc}. "
-                    f"Sleeping {wait_for:.1f}s"
-                )
-                time.sleep(wait_for)
-            continue
+    def read(response) -> str | None:
+        data = response.json()
+        text = data.get("response") if isinstance(data, dict) else None
+        return _without_thinking(text) if isinstance(text, str) else None
 
-    print(f"Ollama request error: {last_error or 'exhausted retries'}")
-    return None
+    return _send_with_retries(
+        "Ollama",
+        lambda: requests.post(
+            generate_url,
+            headers={"Content-Type": "application/json"},
+            json={**payload, "stream": False},
+            timeout=request_timeout,
+            allow_redirects=False,
+        ),
+        read,
+        http_retries,
+        1.25,
+        adjust=adjust,
+        quota_hint=False,
+    )
 
 
 def query_anthropic(
@@ -492,58 +504,22 @@ def query_anthropic(
         "anthropic-version": "2023-06-01",
         "Content-Type": "application/json",
     }
-    last_error = None
-    attempt = 0
-    rate_limit_hits = 0
 
-    while attempt < http_retries:
-        try:
-            response = requests.post(url, headers=headers, json=payload, timeout=request_timeout, allow_redirects=False)
-            if response.status_code == 429:
-                if rate_limit_hits >= _MAX_RATE_LIMIT_RETRIES:
-                    raise ProviderUnavailableError(
-                        f"Anthropic: {_MAX_RATE_LIMIT_RETRIES} consecutive rate-limit (429) retries exhausted — "
-                        "API quota likely exceeded"
-                    )
-                time.sleep(_rate_limit_wait("Anthropic", response, rate_limit_hits))
-                rate_limit_hits += 1
-                continue  # don't increment attempt for rate limits
-            if 500 <= response.status_code < 600:
-                wait_for = (1.5 * (2 ** attempt)) + random.uniform(0, 0.5)
-                print(
-                    f"[retry] Anthropic HTTP {response.status_code} "
-                    f"(attempt {attempt + 1}/{http_retries}), sleeping {wait_for:.1f}s"
-                )
-                time.sleep(wait_for)
-                attempt += 1
-                continue
+    def read(response) -> str | None:
+        data = response.json()
+        content = data.get("content") if isinstance(data, dict) else None
+        blocks = content if isinstance(content, list) else []
+        text = next((b.get("text") for b in blocks if isinstance(b, dict) and b.get("type", "text") == "text"), None)
+        return text.strip() if isinstance(text, str) and text.strip() else None
 
-            _raise_for_non_retryable_provider_error("Anthropic", response, "ANTHROPIC_API_KEY")
-            response.raise_for_status()
-            data = response.json()
-            content = data.get("content") if isinstance(data, dict) else None
-            blocks = content if isinstance(content, list) else []
-            text = next((b.get("text") for b in blocks if isinstance(b, dict) and b.get("type", "text") == "text"), None)
-            if not isinstance(text, str) or not text.strip():
-                return None
-            return text.strip()
-        except requests.RequestException as exc:
-            last_error = exc
-            attempt += 1
-            if attempt < http_retries:
-                wait_for = (1.5 * (2 ** (attempt - 1))) + random.uniform(0, 0.5)
-                print(
-                    f"[retry] Anthropic request exception (attempt {attempt}/{http_retries}): {exc}. "
-                    f"Sleeping {wait_for:.1f}s"
-                )
-                time.sleep(wait_for)
-            continue
-        except (ValueError, KeyError, TypeError) as exc:
-            print(f"[retry] Anthropic response parse error: {exc}")
-            return None
-
-    print(f"Anthropic request error: {last_error or 'exhausted retries'}")
-    return None
+    return _send_with_retries(
+        "Anthropic",
+        lambda: requests.post(url, headers=headers, json=payload, timeout=request_timeout, allow_redirects=False),
+        read,
+        http_retries,
+        1.5,
+        credential_name="ANTHROPIC_API_KEY",
+    )
 
 
 def _checked_url(url: str, setting: str) -> str:

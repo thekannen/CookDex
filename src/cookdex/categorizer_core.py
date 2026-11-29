@@ -776,24 +776,24 @@ Recipes:
             self._last_request_time = time.monotonic()
 
     def safe_query_with_retry(self, prompt_text, retries=None):
+        """Ask the provider and parse its JSON, asking again only when the reply
+        isn't valid JSON. The provider call already retried rate limits, server
+        errors and dropped connections, so no reply at all isn't asked again."""
         attempts = retries if retries is not None else self.query_retries
         for attempt in range(attempts):
             self._throttle()
-            try:
-                result = self.query_text(prompt_text)
-            except ProviderUnavailableError:
-                raise  # propagate immediately — no point retrying a hard quota limit
-            if result:
-                parsed = parse_json_response(result)
-                if parsed is not None:
-                    return parsed
-                snippet = result[:200].replace("\n", "\\n")
-                if len(result) > 200:
-                    snippet += f"... ({len(result)} chars total)"
-                reason = f"invalid JSON in response: {snippet}"
-            else:
-                reason = "empty or error response from provider"
-            self.log(f"[retry] Retry {attempt + 1}/{attempts} failed: {reason}")
+            # ProviderUnavailableError propagates: no point retrying a hard quota limit.
+            result = self.query_text(prompt_text)
+            if not result:
+                self.log("[warn] No answer from the provider after its retries.")
+                break
+            parsed = parse_json_response(result)
+            if parsed is not None:
+                return parsed
+            snippet = result[:200].replace("\n", "\\n")
+            if len(result) > 200:
+                snippet += f"... ({len(result)} chars total)"
+            self.log(f"[retry] Retry {attempt + 1}/{attempts} failed: invalid JSON in response: {snippet}")
             self.increment_stat("query_retry_warnings")
             if attempt < attempts - 1:
                 sleep_for = (self.query_retry_base_seconds * (2**attempt)) + random.uniform(0, 0.75)

@@ -105,3 +105,33 @@ def test_lan_address_is_allowed(monkeypatch):
     monkeypatch.setenv("OLLAMA_URL", "http://127.0.0.1:11434")
     _query, name = recipe_categorizer.build_provider_query("ollama")
     assert name == "Ollama (m)"
+
+
+def _bare_categorizer(query_text):
+    from cookdex.categorizer_core import MealieCategorizer
+
+    categorizer = MealieCategorizer.__new__(MealieCategorizer)
+    categorizer.query_text = query_text
+    categorizer.query_retries = 3
+    categorizer.query_retry_base_seconds = 0
+    categorizer._throttle = lambda: None
+    categorizer.log = lambda message: None
+    categorizer.increment_stat = lambda name, amount=1: None
+    return categorizer
+
+
+def test_a_provider_that_keeps_failing_is_asked_three_times_per_batch_not_nine(monkeypatch):
+    monkeypatch.setattr("cookdex.recipe_categorizer.time.sleep", lambda _s: None)
+    sent = _record(monkeypatch, [_Response(503) for _ in range(9)])
+    categorizer = _bare_categorizer(
+        lambda prompt: recipe_categorizer.query_chatgpt(prompt, "m", "https://api.openai.com/v1", "key", 5, 3)
+    )
+    assert categorizer.safe_query_with_retry("prompt") is None
+    assert len(sent) == 3
+
+
+def test_a_reply_that_is_not_json_is_still_asked_again(monkeypatch):
+    replies = ["not json", "still not", '[{"slug": "a"}]']
+    categorizer = _bare_categorizer(lambda prompt: replies.pop(0))
+    assert categorizer.safe_query_with_retry("prompt") == [{"slug": "a"}]
+    assert replies == []

@@ -118,6 +118,10 @@ def main() -> int:
             print(f"[done] Step {step['index']}: {step['title']} skipped, because it can't be previewed.", flush=True)
             continue
         env = {**base_env, **execution.env}
+        if "DRY_RUN" not in execution.env:
+            # The automation's own DRY_RUN says apply or preview for the steps
+            # that take one; a step that sets none must not inherit it.
+            env.pop("DRY_RUN", None)
         code = 0
         for command in [*execution.pre_commands, execution.command]:
             code = _run(command, env)

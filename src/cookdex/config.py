@@ -101,11 +101,43 @@ def env_float(name, default, *, strict, env=None, warn=None):
     return _env_number(name, default, float, strict=strict, env=env, warn=warn)
 
 
+_DEFAULT_PREVIEW_NOTE = (
+    "[info] Preview only: neither --apply nor DRY_RUN was given, so nothing is changed. "
+    "Add --apply (or set DRY_RUN=false) to write the changes."
+)
+_default_preview_announced = False
+
+
 def preview_only(apply, forced=False):
-    """Whether a job run as a module only previews. It writes only when told to
-    with --apply; DRY_RUN=true, or *forced* (a --dry-run flag), keeps a preview.
+    """Whether a job run as a module only previews.
+
+    It writes when told to: with --apply, or with DRY_RUN set to false (until
+    2026.12.1 a job wrote unless DRY_RUN was true, so a compose file or script
+    that says DRY_RUN=false still writes). DRY_RUN=true, or *forced* (a
+    --dry-run flag), keeps a preview. A job that previews only because it was
+    given neither says so when it starts and when it ends.
+
+    The web app always sets DRY_RUN for the jobs it runs, so this default only
+    meets people running a module themselves.
     """
-    return bool(env_or_config("DRY_RUN", False, to_bool)) or bool(forced) or not apply
+    dry_run = env_or_config("DRY_RUN", None, to_bool)
+    if dry_run or forced:
+        return True
+    if apply or dry_run is False:
+        return False
+    _announce_default_preview()
+    return True
+
+
+def _announce_default_preview():
+    global _default_preview_announced
+    if _default_preview_announced:
+        return
+    _default_preview_announced = True
+    import atexit
+
+    print(_DEFAULT_PREVIEW_NOTE, flush=True)
+    atexit.register(print, _DEFAULT_PREVIEW_NOTE, flush=True)
 
 
 def normalize_mealie_url(value):

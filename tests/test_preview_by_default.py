@@ -131,6 +131,12 @@ def test_apply_writes_unless_something_asks_for_a_preview(monkeypatch, module):
     assert RUNNERS[module](monkeypatch, ["--apply"]) is True
 
 
+@pytest.mark.parametrize("module", sorted(RUNNERS))
+def test_an_explicit_dry_run_false_applies_as_in_2026_11_4(monkeypatch, module):
+    monkeypatch.setenv("DRY_RUN", "false")
+    assert RUNNERS[module](monkeypatch, []) is False
+
+
 @pytest.mark.parametrize("module", ["cookdex.ingredient_parser", "cookdex.recipe_dredger"])
 def test_dry_run_flag_is_still_accepted_and_wins(monkeypatch, module):
     assert RUNNERS[module](monkeypatch, ["--apply", "--dry-run"]) is True

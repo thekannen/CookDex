@@ -12,7 +12,7 @@
 
 .activity-row:hover { background: var(--surface-soft); }
 
-.activity-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.activity-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 .activity-main { display: grid; gap: 0.1rem; min-width: 0; }
 

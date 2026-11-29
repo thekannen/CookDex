@@ -109,10 +109,6 @@ a {
   min-width: 0;
 }
 
-.tone-soft {
-  background: linear-gradient(180deg, var(--surface), var(--surface-soft));
-}
-
 .page-header {
   display: flex;
   justify-content: space-between;
@@ -252,8 +248,7 @@ a {
 .sidebar.collapsed .sidebar-actions span,
 .sidebar.collapsed .user-chip div,
 .sidebar.collapsed .user-chip .role-badge,
-.sidebar.collapsed .sidebar-nav > p,
-.sidebar.collapsed .sidebar-section > p {
+.sidebar.collapsed .sidebar-nav > p {
   display: none;
 }
 
@@ -510,7 +505,7 @@ select {
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(244, 122, 42, 0.16);
@@ -546,21 +541,9 @@ textarea {
   min-width: 0;
 }
 
-.tasks-start-column.full-width {
-  grid-column: 1 / -1;
-}
-
 .tasks-schedule-column {
   grid-column: 2;
   min-width: 0;
-}
-
-.tasks-monitor-grid {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.72rem;
-  align-items: start;
 }
 
 .tasks-schedule-column > .running-banner {
@@ -653,11 +636,6 @@ textarea {
 
 .settings-grid {
   grid-template-columns: minmax(0, 1fr) minmax(360px, 430px);
-  align-items: start;
-}
-
-.users-grid {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
   align-items: start;
 }
 
@@ -975,7 +953,6 @@ textarea {
 
 .badge-db-pill svg { width: 0.75rem; height: 0.75rem; }
 
-
 .task-pill-desc {
   font-size: var(--text-xs);
   font-weight: 500;
@@ -1235,7 +1212,6 @@ textarea {
   font-size: var(--text-xs);
   color: var(--muted);
 }
-
 
 /* ── Enhanced action button ── */
 .action-hero-btn {
@@ -1578,7 +1554,7 @@ textarea {
 }
 
 .tag-add:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -1598,10 +1574,6 @@ textarea {
 .tag-selector-body:focus-within {
   border-color: var(--accent);
   outline: 2px solid color-mix(in oklab, var(--accent) 25%, transparent);
-}
-
-.option-grid.two {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .card-head {
@@ -1740,16 +1712,6 @@ th {
 
 .status-pill.neutral {
   color: var(--muted);
-}
-
-.status-pill.dry-run {
-  color: var(--muted);
-  border-color: var(--line);
-}
-
-.status-pill.live-run {
-  color: var(--accent-strong);
-  border-color: color-mix(in oklab, var(--accent) 35%, var(--line));
 }
 
 .status-pill.warning {

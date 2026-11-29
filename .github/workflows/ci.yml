@@ -120,6 +120,10 @@ jobs:
       - name: Python dependency advisories
         run: python -m pip_audit --skip-editable --ignore-vuln PYSEC-2026-2858
 
+      # The exact versions the Docker image installs (constraints.txt).
+      - name: Image dependency advisories
+        run: python -m pip_audit -r constraints.txt --no-deps --ignore-vuln PYSEC-2026-2858
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:

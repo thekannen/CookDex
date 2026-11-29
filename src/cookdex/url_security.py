@@ -11,6 +11,13 @@ _BLOCKED_METADATA_IPS = {
     ipaddress.ip_address("168.63.129.16"),  # Azure metadata
     ipaddress.ip_address("100.100.100.200"),  # Alibaba Cloud metadata
 }
+# Carrier-grade NAT, also Tailscale's range. Python doesn't count it as private.
+_SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def is_private(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """An address on a local or internal network, never the public internet."""
+    return ip.is_private or ip.is_loopback or ip.is_reserved or ip in _SHARED_ADDRESS_SPACE
 
 
 def validate_service_url(url: str, *, allow_private: bool = False) -> str:
@@ -31,11 +38,13 @@ def validate_service_url(url: str, *, allow_private: bool = False) -> str:
 
     for _family, _socktype, _proto, _canonname, sockaddr in addr_info:
         ip = ipaddress.ip_address(sockaddr[0])
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped  # ::ffff:a.b.c.d is a.b.c.d
         if ip in _BLOCKED_METADATA_IPS:
             raise ValueError("Requests to cloud metadata endpoints are not allowed.")
         if ip.is_link_local:
             raise ValueError("Requests to link-local addresses are not allowed.")
-        if not allow_private and (ip.is_private or ip.is_loopback or ip.is_reserved):
+        if not allow_private and is_private(ip):
             raise ValueError("Requests to private/internal addresses are not allowed.")
 
     return urlunparse(parsed)

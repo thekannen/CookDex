@@ -78,6 +78,18 @@ def _normalize_fernet_key(raw: str) -> str:
         return base64.urlsafe_b64encode(digest).decode("utf-8")
 
 
+def _write_private_file(path: Path, data: bytes) -> None:
+    """Write a key file readable only by its owner from the moment it exists
+    (writing first and chmod-ing after leaves a window where others can read it)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    try:
+        path.chmod(0o600)  # the file may have existed with wider permissions
+    except OSError:
+        pass
+
+
 def _load_master_key(state_db_path: Path) -> tuple[str, bool]:
     # Priority 1: explicit env var
     value = os.environ.get("MO_WEBUI_MASTER_KEY", "").strip()
@@ -115,11 +127,7 @@ def _load_master_key(state_db_path: Path) -> tuple[str, bool]:
     except OSError:
         pass
     new_key = Fernet.generate_key().decode("utf-8")
-    auto_key_path.write_text(new_key, encoding="utf-8")
-    try:
-        auto_key_path.chmod(0o600)
-    except OSError:
-        pass
+    _write_private_file(auto_key_path, new_key.encode("utf-8"))
     print("[webui] auto-generated encryption key", flush=True)
     return new_key, False
 
@@ -191,19 +199,15 @@ def _ensure_ssl_cert(state_db_path: Path) -> tuple[Path, Path]:
         .sign(private_key, hashes.SHA256())
     )
 
-    key_path.write_bytes(
+    _write_private_file(
+        key_path,
         private_key.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
-        )
+        ),
     )
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-
-    try:
-        key_path.chmod(0o600)
-    except OSError:
-        pass
 
     print(f"[webui] auto-generated self-signed TLS certificate at {cert_path}", flush=True)
     return cert_path, key_path

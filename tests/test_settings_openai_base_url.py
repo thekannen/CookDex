@@ -39,7 +39,8 @@ def test_openai_defaults_to_openai(calls: list[str]) -> None:
     ok, detail = settings_api._test_openai_connection("sk-test", "gpt-4o-mini", "")
     assert ok
     assert detail == "OpenAI API key validated."
-    assert settings_api._list_openai_models("sk-test") == ["gpt-4o-mini"]
+    # Everything the key can chat with, the default first.
+    assert settings_api._list_openai_models("sk-test") == ["gpt-4o-mini", "llama3.1:8b", "qwen3"]
     assert calls == ["https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/models"]
 
 
@@ -109,3 +110,26 @@ def test_connection_test_falls_back_to_max_tokens_when_a_gateway_refuses(monkeyp
     assert ok
     assert len(bodies) == 2
     assert "max_completion_tokens" not in bodies[1] and bodies[1]["max_tokens"] > 0
+
+
+def test_load_models_lists_what_the_key_can_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    """UAT 2026-11-29: a fixed list missed newer models and offered ones a key couldn't use."""
+    listed = ["text-embedding-3-small", "whisper-1", "tts-1", "dall-e-3", "omni-moderation-latest",
+              "gpt-4o-realtime-preview", "model-b", "gpt-4o-mini", "model-a"]
+    monkeypatch.setattr(settings_api.requests, "get", lambda url, **_kw: FakeResponse(200, {"data": [{"id": m} for m in listed]}))
+    assert settings_api._list_openai_models("sk-test") == ["gpt-4o-mini", "model-a", "model-b"]
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        ("", "The model some-model isn't available to this key (HTTP 404). Load models lists the ones it can use."),
+        ("http://litellm:4000/v1", "litellm:4000 has no model some-model, or this isn't its OpenAI-compatible address"),
+    ],
+)
+def test_a_404_says_the_model_isnt_available(monkeypatch: pytest.MonkeyPatch, base_url: str, expected: str) -> None:
+    monkeypatch.setattr(settings_api.requests, "post", lambda url, **_kw: FakeResponse(404, {"error": {"message": "nope"}}))
+    monkeypatch.setattr(settings_api, "_validate_service_url", lambda url, allow_private=False: url)
+    ok, detail = settings_api._test_openai_connection("sk-test", "some-model", base_url)
+    assert not ok
+    assert detail.startswith(expected)

@@ -149,6 +149,7 @@ def _test_mealie_connection(url: str, api_key: str) -> tuple[bool, str, dict[str
 
 
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
+OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
 
 
 def _openai_base_url(url: str) -> str:
@@ -186,7 +187,7 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
     # gateways only know max_tokens, so fall back to it once if refused.
     # A few tokens of room: reasoning models spend some before answering.
     body: dict[str, Any] = {
-        "model": model or "gpt-4o-mini",
+        "model": model or OPENAI_DEFAULT_MODEL,
         "messages": [{"role": "user", "content": "ping"}],
         "max_completion_tokens": 16,
     }
@@ -207,6 +208,16 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
             return True, f"{urlsplit(base_url).netloc} answered with model {body['model']}."
         return True, "OpenAI API key validated."
     except requests.RequestException as exc:
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            if base_url == OPENAI_DEFAULT_BASE_URL:
+                return False, (
+                    f"The model {body['model']} isn't available to this key (HTTP 404). "
+                    "Load models lists the ones it can use."
+                )
+            return False, (
+                f"{urlsplit(base_url).netloc} has no model {body['model']}, or this isn't its "
+                "OpenAI-compatible address (HTTP 404). Load models lists what it offers."
+            )
         return False, _safe_request_error(exc)
 
 
@@ -526,20 +537,15 @@ def _ssh_endpoint_changed(before: dict[str, str], after: dict[str, str], keys: t
     return any(not key_follows_address(key, before.get(key), after.get(key)) for key in keys)
 
 
-# Recommended chat-capable models for recipe categorization tasks.
-# Kept as an ordered list: best value first. The API response is
-# cross-referenced so only models the key can actually access appear.
-_OPENAI_RECOMMENDED = (
-    "gpt-4o-mini",
-    "gpt-4o",
-    "gpt-4.1-nano",
-    "gpt-4.1-mini",
-    "gpt-4.1",
-    "gpt-4-turbo",
-    "o4-mini",
-    "o3-mini",
-    "gpt-3.5-turbo",
-)
+# Load models lists what OpenAI says the key can use, rather than a list
+# kept here that goes stale as models come and go. Only kinds that can't
+# answer a chat request are left out; the default model goes first.
+_OPENAI_NOT_CHAT = ("embedding", "moderation", "whisper", "tts", "transcribe", "dall-e", "image", "audio", "realtime")
+
+
+def _openai_chat_models(available: set[str]) -> list[str]:
+    chat = sorted(m for m in available if m and not any(word in m.lower() for word in _OPENAI_NOT_CHAT))
+    return sorted(chat, key=lambda m: m != OPENAI_DEFAULT_MODEL)
 
 def _list_openai_models(api_key: str, base_url: str = "") -> list[str]:
     if not api_key:
@@ -558,7 +564,7 @@ def _list_openai_models(api_key: str, base_url: str = "") -> list[str]:
         if base_url != OPENAI_DEFAULT_BASE_URL:
             # A gateway's model names are its own; list them all.
             return sorted(m for m in available if m)
-        return [m for m in _OPENAI_RECOMMENDED if m in available]
+        return _openai_chat_models(available)
     except (requests.RequestException, ValueError, AttributeError):
         return []
 
@@ -666,7 +672,7 @@ def test_openai_settings(
 ) -> dict[str, Any]:
     runtime_env = build_runtime_env(services.state, services.cipher)
     openai_api_key = stored_key_for(runtime_env, "OPENAI_API_KEY", payload.openai_api_key, payload.openai_base_url)
-    openai_model = resolve_runtime_value(runtime_env, "OPENAI_MODEL", payload.openai_model) or "gpt-4o-mini"
+    openai_model = resolve_runtime_value(runtime_env, "OPENAI_MODEL", payload.openai_model) or OPENAI_DEFAULT_MODEL
     openai_base_url = resolve_runtime_value(runtime_env, "OPENAI_BASE_URL", payload.openai_base_url)
     ok, detail = _test_openai_connection(openai_api_key, openai_model, openai_base_url)
     return {"ok": ok, "detail": detail, "model": openai_model}

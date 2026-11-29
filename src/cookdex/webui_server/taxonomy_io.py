@@ -61,41 +61,23 @@ def _string_list(value: Any) -> list[str]:
     return out
 
 
-def _normalize_named_entries(items: Any) -> list[dict[str, Any]]:
+def _normalize_named_entries(items: Any, *, default_color: str | None = None) -> list[dict[str, Any]]:
+    """One ``{"name"}`` entry per distinct name; with *default_color* (labels), a color too."""
     if not isinstance(items, list):
         return []
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in items:
-        if isinstance(item, dict):
-            name = normalize_name(item.get("name"))
-        else:
-            name = normalize_name(item)
+        fields = item if isinstance(item, dict) else {"name": item}
+        name = normalize_name(fields.get("name"))
         key = name_key(name)
         if not name or key in seen:
             continue
         seen.add(key)
-        out.append({"name": name})
-    return out
-
-
-def _normalize_label_entries(items: Any) -> list[dict[str, Any]]:
-    if not isinstance(items, list):
-        return []
-    out: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in items:
-        if isinstance(item, dict):
-            name = normalize_name(item.get("name"))
-            color = normalize_name(item.get("color")) or "#959595"
-        else:
-            name = normalize_name(item)
-            color = "#959595"
-        key = name_key(name)
-        if not name or key in seen:
-            continue
-        seen.add(key)
-        out.append({"name": name, "color": color})
+        entry = {"name": name}
+        if default_color is not None:
+            entry["color"] = normalize_name(fields.get("color")) or default_color
+        out.append(entry)
     return out
 
 
@@ -237,7 +219,7 @@ def _normalize_payload(file_name: str, content: Any) -> list[dict[str, Any]]:
     if file_name in {"categories", "tags"}:
         return _normalize_named_entries(content)
     if file_name == "labels":
-        return _normalize_label_entries(content)
+        return _normalize_named_entries(content, default_color="#959595")
     if file_name == "tools":
         return _normalize_tool_entries(content)
     if file_name == "cookbooks":
@@ -347,6 +329,22 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
     changes: list[dict[str, Any]] = []
     summary: dict[str, dict[str, int]] = {}
     skipped = [section for section in sections if section not in supported]
+    notes: list[str] = []
+
+    first_names: dict[tuple[str, str], str] = {}
+
+    def collided(kind: str, name: str, kept: str) -> None:
+        notes.append(
+            f"{kind}: \"{name}\" was left out because it reads as the same entry as \"{kept}\", "
+            "also in this file. Rename one of them if they're different."
+        )
+
+    def repeated(kind: str, name: str) -> bool:
+        """True (and noted) when an earlier entry in this file has the same key."""
+        kept = first_names.setdefault((kind, duplicate_key(name)), name)
+        if kept != name:
+            collided(kind, name, kept)
+        return kept != name
 
     def tally(kind: str, key: str) -> None:
         summary.setdefault(kind, {"new": 0, "updated": 0, "unchanged": 0})[key] += 1
@@ -355,7 +353,13 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
         if kind not in sections or kind not in supported:
             continue
         existing = [t.name for t in provider.list_terms(kind)]
+        from_file: list[str] = []
         for entry in sections[kind]:
+            kept = next((name for name in from_file if _same_name(name, entry["name"])), None)
+            if kept is not None:
+                collided(kind, entry["name"], kept)
+                continue
+            from_file.append(entry["name"])
             if any(_same_name(name, entry["name"]) for name in existing):
                 tally(kind, "unchanged")
                 continue
@@ -366,13 +370,10 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
 
     if "labels" in sections and "labels" in supported:
         by_key = {duplicate_key(label.name): label for label in provider.list_labels(counts=False)}
-        seen: set[str] = set()
         for entry in sections["labels"]:
-            key = duplicate_key(entry["name"])
-            label = by_key.get(key)
-            if key in seen:
+            if repeated("labels", entry["name"]):
                 continue
-            seen.add(key)
+            label = by_key.get(duplicate_key(entry["name"]))
             if label is None:
                 changes.append({"op": "create", "kind": "labels", "id": _slug("labels", entry["name"]), "name": entry["name"],
                                 "to": {"name": entry["name"], "color": entry["color"]}})
@@ -386,13 +387,10 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
 
     if "units_aliases" in sections and "units_aliases" in supported:
         units = {duplicate_key(unit.name): unit for unit in provider.list_units()}
-        seen = set()
         for entry in sections["units_aliases"]:
-            key = duplicate_key(entry["name"])
-            unit = units.get(key)
-            if key in seen:
+            if repeated("units", entry["name"]):
                 continue
-            seen.add(key)
+            unit = units.get(duplicate_key(entry["name"]))
             abbreviation = str(entry.get("abbreviation") or "")
             plural = str(entry.get("pluralName") or "")
             if unit is None:
@@ -421,6 +419,8 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
             names_by_id["labels"] = {label.id.lower(): label.name for label in provider.list_labels(counts=False)}
         by_key = {duplicate_key(c.name): c for c in collections}
         for entry in sections["cookbooks"]:
+            if repeated("cookbooks", entry["name"]):
+                continue
             fields = {
                 "name": entry["name"],
                 "description": str(entry.get("description") or ""),
@@ -434,7 +434,10 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
                                 "name": entry["name"], "to": fields})
                 tally("cookbooks", "new")
                 continue
+            # Like units: an empty filter or description in the file never clears the live one.
             live_rule = _filter_ids_to_names(current.rule, names_by_id) if current.rule else ""
+            fields["rule"] = fields["rule"] or live_rule
+            fields["description"] = fields["description"] or current.description
             if (live_rule, current.description, current.public) != (fields["rule"], fields["description"], fields["public"]):
                 changes.append({"op": "update", "kind": "cookbooks", "id": current.id, "name": current.name,
                                 "to": {**fields, "name": current.name, "position": current.position}})
@@ -442,4 +445,4 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
             else:
                 tally("cookbooks", "unchanged")
 
-    return {"changes": changes, "summary": summary, "skipped_sections": skipped}
+    return {"changes": changes, "summary": summary, "skipped_sections": skipped, "notes": notes}

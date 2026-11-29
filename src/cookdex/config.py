@@ -55,6 +55,58 @@ def to_bool(value):
     raise ValueError(f"Invalid boolean value: {value}")
 
 
+def env_bool(name, default, *, on_unknown):
+    """An on/off environment variable.
+
+    Unset or blank gives *default*. A value that is neither an on word
+    (1, true, yes, on) nor an off word (0, false, no, off) gives *on_unknown*.
+    """
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return on_unknown
+
+
+def _env_number(name, default, cast, *, strict, env, warn):
+    raw = str((os.environ if env is None else env).get(name, "") or "").strip()
+    if not raw:
+        return default
+    try:
+        return cast(raw)
+    except ValueError:
+        if strict:
+            raise
+        if warn is not None:
+            warn(f"{name}={raw!r} isn't a valid number; using {default}.")
+        return default
+
+
+def env_int(name, default, *, strict, env=None, warn=None):
+    """A whole-number environment variable; unset or blank gives *default*.
+
+    A value that isn't a whole number raises ValueError when *strict*, and
+    otherwise gives *default*, telling *warn* about it if given. Ranges are the
+    caller's business.
+    """
+    return _env_number(name, default, int, strict=strict, env=env, warn=warn)
+
+
+def env_float(name, default, *, strict, env=None, warn=None):
+    """Like :func:`env_int`, for a number that may have decimals."""
+    return _env_number(name, default, float, strict=strict, env=env, warn=warn)
+
+
+def preview_only(apply, forced=False):
+    """Whether a job run as a module only previews. It writes only when told to
+    with --apply; DRY_RUN=true, or *forced* (a --dry-run flag), keeps a preview.
+    """
+    return bool(env_or_config("DRY_RUN", False, to_bool)) or bool(forced) or not apply
+
+
 def normalize_mealie_url(value):
     """Return the Mealie API base URL for a user-entered address.
 
@@ -102,12 +154,11 @@ def require_mealie_url(value):
     return normalize_mealie_url(url)
 
 
-def env_or_config(env_key, config_path=None, default=None, cast=None):
+def env_or_config(env_key, default=None, cast=None):
     """Resolve a setting from env var, falling back to *default*.
 
-    The *config_path* parameter is accepted for backward compatibility but
-    is **ignored** — all runtime configuration comes from the UI / env vars,
-    never from config files.
+    All runtime configuration comes from the UI / env vars, never from config
+    files.
     """
     raw_env = os.environ.get(env_key)
     if raw_env is not None and raw_env != "":
@@ -211,24 +262,12 @@ def resolve_repo_path(path_value):
 
 
 def resolve_mealie_url():
-    primary = os.environ.get("MEALIE_URL")
-    legacy = os.environ.get("MEALIE_BASE_URL")
-    if primary and primary.strip():
-        return require_mealie_url(primary)
-    if legacy and legacy.strip():
-        print("[warn] MEALIE_BASE_URL is deprecated; prefer MEALIE_URL.", flush=True)
-        return require_mealie_url(legacy)
-    return require_mealie_url(MEALIE_URL_PLACEHOLDER)
+    primary = os.environ.get("MEALIE_URL", "")
+    return require_mealie_url(primary if primary.strip() else MEALIE_URL_PLACEHOLDER)
 
 
 def resolve_mealie_api_key(required=True):
-    primary = os.environ.get("MEALIE_API_KEY", "").strip()
-    if primary:
-        return primary
-    legacy = os.environ.get("MEALIE_API_TOKEN", "").strip()
-    if legacy:
-        print("[warn] MEALIE_API_TOKEN is deprecated; prefer MEALIE_API_KEY.", flush=True)
-        return legacy
-    if required:
-        raise RuntimeError("MEALIE_API_KEY is empty. Set MEALIE_API_KEY (or legacy MEALIE_API_TOKEN).")
-    return ""
+    key = os.environ.get("MEALIE_API_KEY", "").strip()
+    if not key and required:
+        raise RuntimeError("MEALIE_API_KEY is empty. Set MEALIE_API_KEY.")
+    return key

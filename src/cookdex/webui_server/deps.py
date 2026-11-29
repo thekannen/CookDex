@@ -277,6 +277,14 @@ def enforce_safety(
         )
 
 
+def refuse_workflow(task_id: str) -> None:
+    """Automations start only from the Automations routes, from what is saved there."""
+    from .tasks import WORKFLOW_TASK
+
+    if task_id == WORKFLOW_TASK:
+        raise HTTPException(status_code=403, detail="Automations are run and scheduled from the Automations page.")
+
+
 def task_unavailable_reason(services: Services, task_id: str) -> str:
     """Why the connected backend can't run this task, or '' if it can."""
     from ..providers import ProviderError, describe_backend

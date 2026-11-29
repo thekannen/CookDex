@@ -168,6 +168,63 @@ function errorMessageFromPayload(payload, status) {
   return `Request failed (${status})`;
 }
 
+// Called when a request outside /auth/ comes back 401: the session ended
+// (expired, or signed out elsewhere). The app shows sign-in again.
+let _onUnauthorized = null;
+export function setUnauthorizedHandler(handler) {
+  _onUnauthorized = handler;
+}
+
+// Copy text, also on plain-HTTP installs where navigator.clipboard is missing.
+// Resolves true when it worked.
+export async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the older way.
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
+}
+
+// Browser storage can be blocked (private modes, strict settings); what it
+// remembers is a convenience, so a failure reads as nothing stored.
+export function readStored(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+export function writeStored(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // The choice still applies for this visit.
+  }
+}
+
+// "smooth", unless the person asked for reduced motion.
+export function scrollBehavior() {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
 // ETag cache: stores { etag, data } per GET path for 304 handling.
 const _etagCache = new Map();
 
@@ -228,6 +285,7 @@ export async function api(path, options = {}) {
     }
 
     if (!response.ok) {
+      if (response.status === 401 && !path.startsWith("/auth/")) _onUnauthorized?.();
       if (jsonPayload !== null) {
         throw new Error(errorMessageFromPayload(jsonPayload, response.status));
       }
@@ -269,7 +327,9 @@ export function fieldFromOption(option, value, onChange, allValues = {}) {
       const add = (v) => { if (v) onChange(option.key, [...selected, v]); };
       const remaining = option.choices.filter((c) => !selected.includes(c.value));
       return (
-        <div key={option.key} className="chip-select tag-selector">
+        // The group and the picker carry the label's text, so a screen reader
+        // names both (the same option can show twice, so no shared id).
+        <div key={option.key} className="chip-select tag-selector" role="group" aria-label={option.label}>
           <span className={labelClass} style={{ fontSize: "0.82rem", fontWeight: 600 }}>{option.label}</span>
           <div className="tag-selector-body">
             {selected.map((v) => {
@@ -277,13 +337,13 @@ export function fieldFromOption(option, value, onChange, allValues = {}) {
               return (
                 <span key={v} className="tag-item">
                   {choice?.label ?? v}
-                  <button type="button" onClick={() => remove(v)} title={`Remove ${choice?.label ?? v}`}>×</button>
+                  <button type="button" onClick={() => remove(v)} title={`Remove ${choice?.label ?? v}`} aria-label={`Remove ${choice?.label ?? v}`}>×</button>
                 </span>
               );
             })}
             {remaining.length > 0 && (
-              <select className="tag-add" value="" onChange={(e) => add(e.target.value)}>
-                <option value="">{selected.length === 0 ? "Add stages to limit pipeline…" : "Add stage…"}</option>
+              <select className="tag-add" aria-label={`Add to ${option.label}`} value="" onChange={(e) => add(e.target.value)}>
+                <option value="">{selected.length === 0 ? "Pick to narrow it down…" : "Add another…"}</option>
                 {remaining.map((c) => (
                   <option key={c.value} value={c.value}>{c.label}</option>
                 ))}
@@ -291,7 +351,7 @@ export function fieldFromOption(option, value, onChange, allValues = {}) {
             )}
           </div>
           {selected.length === 0 && (
-            <p className="muted tiny" style={{ margin: 0 }}>All stages will run. Select stages above to run a subset.</p>
+            <p className="muted tiny" style={{ margin: 0 }}>None picked, so all of them are included.</p>
           )}
           {selected.length > 0 && hint}
         </div>

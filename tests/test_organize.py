@@ -10,6 +10,12 @@ from cookdex import organize_apply
 from cookdex.reporting import read_results
 
 
+@pytest.fixture(autouse=True)
+def _pending_repoints_in_tmp(tmp_path, monkeypatch):
+    """Keep the pending-repoint notes out of the repo's cache folder."""
+    monkeypatch.setenv("CHECKPOINT_DIR", str(tmp_path / "checkpoints"))
+
+
 class FakeMealie:
     def __init__(self) -> None:
         self.items = {
@@ -89,8 +95,8 @@ def test_applies_renames_merges_and_deletes(monkeypatch, tmp_path):
     result = organize_apply.run(client, dry_run=False)
 
     assert result["applied"] == 3
-    # Renames run first, then merges, then deletes.
-    assert [c[0] for c in client.calls[:3]] == ["rename", "merge", "delete"]
+    # Merges run first, then deletes, then renames.
+    assert [c[0] for c in client.calls if c[0] != "cookbook"] == ["merge", "delete", "rename"]
     assert ("cookbook", 'tags.id IN ["t1"]') in client.calls
     items = next(e["items"] for e in read_results(results) if e.get("kind") == "taxonomy_change")
     assert {i["op"]: i["status"] for i in items} == {"rename": "applied", "merge": "applied", "delete": "applied"}
@@ -155,9 +161,9 @@ def test_skips_changes_that_no_longer_fit(monkeypatch, tmp_path):
 
     assert result["applied"] == 0
     reasons = [i["error"] for i in result["items"]]
-    assert "renamed" in reasons[0]
-    assert "already exists" in reasons[1]
-    assert "no longer exists" in reasons[2]
+    assert "no longer exists" in reasons[0]  # deletes run before renames
+    assert "renamed" in reasons[1]
+    assert "already exists" in reasons[2]
     assert client.calls == []
 
 
@@ -615,7 +621,8 @@ def test_last_backup_comes_from_cookdexs_own_ledger(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from cookdex import mealie_backup
-    from tests.test_webui_library import _login, _make_app
+    from tests.webapp import login as _login
+    from tests.webapp import make_app as _make_app
 
     ledger = tmp_path / "backup_ledger.json"
     monkeypatch.setattr(mealie_backup, "default_ledger_path", lambda: ledger)

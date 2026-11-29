@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Query
 
 from ... import _read_version
 from ...db_client import is_db_enabled
+from ..env_catalog import ENV_VAR_SPECS
 from ..deps import (
     Services,
     build_runtime_env,
@@ -230,38 +231,7 @@ def get_about_meta(
     }
 
 
-@router.get("/metrics/quality")
-def get_quality_metrics(
-    _session: dict[str, Any] = Depends(require_editor_session),
-    services: Services = Depends(require_services),
-) -> dict[str, Any]:
-    report_path = services.settings.config_root / "reports" / "quality_audit_report.json"
-    if not report_path.exists():
-        return {"available": False}
-    try:
-        import json as _json
-        data = _json.loads(report_path.read_text(encoding="utf-8"))
-        summary = data.get("summary", {})
-        total = int(summary.get("total") or 0)
-        gold = int(summary.get("gold") or 0)
-        silver = int(summary.get("silver") or 0)
-        bronze = int(summary.get("bronze") or 0)
-        gold_pct = float(summary.get("gold_pct") or 0)
-        dim_coverage = data.get("dimension_coverage", {})
-        return {
-            "available": True,
-            "total": total,
-            "gold": gold,
-            "silver": silver,
-            "bronze": bronze,
-            "gold_pct": gold_pct,
-            "dimension_coverage": dim_coverage,
-        }
-    except Exception:
-        return {"available": False}
-
-
-def _build_health_report(services: Services) -> dict[str, Any]:
+def _build_health_report(services: Services, runtime_env: dict[str, str]) -> dict[str, Any]:
     """Collect instance health metrics + live connection tests for debug reports."""
     from .settings_api import (
         _test_anthropic_connection,
@@ -294,11 +264,11 @@ def _build_health_report(services: Services) -> dict[str, Any]:
         for r in all_runs[:10]
     ]
 
-    runtime_env = build_runtime_env(services.state, services.cipher)
     mealie_url = str(runtime_env.get("MEALIE_URL", "")).strip().rstrip("/")
     mealie_api_key = str(runtime_env.get("MEALIE_API_KEY", "")).strip()
     openai_api_key = str(runtime_env.get("OPENAI_API_KEY", "")).strip()
     openai_model = str(runtime_env.get("OPENAI_MODEL", "")).strip()
+    openai_base_url = str(runtime_env.get("OPENAI_BASE_URL", "")).strip()
     anthropic_api_key = str(runtime_env.get("ANTHROPIC_API_KEY", "")).strip()
     anthropic_model = str(runtime_env.get("ANTHROPIC_MODEL", "")).strip()
     ollama_url = str(runtime_env.get("OLLAMA_URL", "")).strip()
@@ -317,7 +287,7 @@ def _build_health_report(services: Services) -> dict[str, Any]:
         mealie_conn = _conn(False, "Not configured")
 
     if openai_api_key:
-        openai_conn = _conn(*_test_openai_connection(openai_api_key, openai_model or "gpt-4o-mini"))
+        openai_conn = _conn(*_test_openai_connection(openai_api_key, openai_model or "gpt-4o-mini", openai_base_url))
     else:
         openai_conn = _conn(False, "Not configured")
 
@@ -367,6 +337,19 @@ def _build_health_report(services: Services) -> dict[str, Any]:
     }
 
 
+def _mask_secrets(text: str, runtime_env: dict[str, str]) -> str:
+    """Replace every saved secret's value, so a pasted report can't leak one."""
+    values = {
+        str(runtime_env.get(spec.key) or "").strip()
+        for spec in ENV_VAR_SPECS
+        if spec.secret
+    }
+    # Longest first, so a secret that contains another is masked whole.
+    for value in sorted((v for v in values if len(v) >= 4), key=len, reverse=True):
+        text = text.replace(value, "********")
+    return text
+
+
 @router.get("/debug-log")
 async def get_debug_log(
     lines: int = Query(default=300, ge=10, le=2000),
@@ -375,6 +358,7 @@ async def get_debug_log(
 ) -> dict[str, Any]:
     """Return recent server log lines, live connection tests, and system context for bug reports."""
     def _build() -> dict[str, Any]:
+        runtime_env = build_runtime_env(services.state, services.cipher)
         log_file = services.settings.logs_dir.parent / "server.log"
         log_content = ""
         log_available = log_file.exists()
@@ -385,7 +369,7 @@ async def get_debug_log(
                     ln for ln in text.splitlines()
                     if "Invalid HTTP request received" not in ln
                 ]
-                log_content = "\n".join(all_lines[-lines:])
+                log_content = _mask_secrets("\n".join(all_lines[-lines:]), runtime_env)
             except OSError:
                 log_content = "(unable to read log file)"
 
@@ -395,7 +379,7 @@ async def get_debug_log(
             "platform": platform.platform(),
             "log_file": str(log_file),
             "log_available": log_available,
-            "health": _build_health_report(services),
+            "health": _build_health_report(services, runtime_env),
             "log": log_content,
         }
 

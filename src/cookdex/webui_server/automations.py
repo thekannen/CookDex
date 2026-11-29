@@ -8,25 +8,37 @@ hidden ``workflow`` task (see cookdex.workflow_runner).
 
 CookDex ships a few standard automations, switched off. On first start,
 schedules made before automations existed are converted into automations,
-keeping their timing, options and approval.
+keeping their timing and options. Approval carries over only when the
+automation does exactly what the schedule did.
+
+An approval is kept for the automation's exact steps and settings (see
+tasks.workflow_digest), so changing what it does needs approval again.
 """
 from __future__ import annotations
 
+import threading
 import uuid
 from typing import Any
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .scheduler import SchedulePayload, parse_calendar, server_timezone
+from .scheduler import MIN_INTERVAL_SECONDS, SchedulePayload, parse_calendar, server_timezone
 from .state import StateStore, utc_now_iso
 from .tasks import WORKFLOW_TASK, TaskRegistry, policy_key
+from ..workflow_runner import step_options
 
 DOCUMENT_KEY = "automations_v2"
 LEGACY_DOCUMENT_KEY = "automations"
 DAY = 86_400
 WEEK = 7 * DAY
-MODE_KEYS = ("dry_run", "backup_first", "apply_cleanups")
+# Options the automation sets for every step. apply_cleanups stays with the
+# step: it says whether an applying step also deletes, renames and merges.
+AUTOMATION_KEYS = ("dry_run", "backup_first")
+ADOPTED = "Made from a schedule."
+# Held while the automations document is read, changed and saved, with the
+# schedules that go with it, so two saves can't each make a schedule.
+LOCK = threading.RLock()
 
 BUILTINS: list[dict[str, Any]] = [
     {
@@ -128,13 +140,34 @@ def writes(registry: TaskRegistry, record: dict[str, Any]) -> bool:
     return registry.build_execution(WORKFLOW_TASK, workflow_options(record)).dangerous_requested
 
 
-def is_approved(state: StateStore, record: dict[str, Any]) -> bool:
+def is_approved(state: StateStore, record: dict[str, Any], policies: dict[str, Any] | None = None) -> bool:
+    """Whether *record*, as it is now, is approved. Pass *policies* to read them once for many records."""
     key = policy_key(WORKFLOW_TASK, workflow_options(record))
-    return bool(state.list_task_policies().get(key, {}).get("allow_dangerous"))
+    policies = state.list_task_policies() if policies is None else policies
+    return bool(policies.get(key, {}).get("allow_dangerous"))
+
+
+def _legacy_key(record: dict[str, Any]) -> str:
+    """Where earlier releases kept an automation's approval: by its id alone."""
+    return f"workflow:{record['id']}"
+
+
+def _approval_keys(state: StateStore, record: dict[str, Any]) -> list[str]:
+    """Every approval kept for *record*: older versions of it, and the id-only key of earlier releases."""
+    legacy = _legacy_key(record)
+    return [
+        key
+        for key, policy in state.list_task_policies().items()
+        if policy.get("allow_dangerous") and (key == legacy or key.startswith(legacy + ":"))
+    ]
 
 
 def set_approved(state: StateStore, record: dict[str, Any], approved: bool) -> None:
-    state.set_task_policy(policy_key(WORKFLOW_TASK, workflow_options(record)), approved)
+    """Approve *record* as it is now, or withdraw it. One approval per automation."""
+    for key in _approval_keys(state, record):
+        state.set_task_policy(key, False)
+    if approved:
+        state.set_task_policy(policy_key(WORKFLOW_TASK, workflow_options(record)), True)
 
 
 def schedule_definition(trigger: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
@@ -143,7 +176,7 @@ def schedule_definition(trigger: dict[str, Any]) -> tuple[str, dict[str, Any]] |
     if kind == "interval":
         seconds = int(trigger.get("seconds") or 0)
         start_at = str(trigger.get("start_at") or "").strip()
-        if seconds < 300:
+        if seconds < MIN_INTERVAL_SECONDS:
             raise ValueError("Run at most every 5 minutes.")
         if not start_at:
             raise ValueError("Choose when this automation should run.")
@@ -215,8 +248,12 @@ def sync_schedule(scheduler, record: dict[str, Any]) -> None:
     record["schedule_id"] = created["schedule_id"]
 
 
-def _steps_from_options(task_id: str, options: dict[str, Any]) -> list[dict[str, Any]]:
-    return [{"task_id": task_id, "options": {k: v for k, v in (options or {}).items() if k not in MODE_KEYS}}]
+def _steps_from_options(registry: TaskRegistry, task_id: str, options: dict[str, Any]) -> list[dict[str, Any]]:
+    kept = {k: v for k, v in (options or {}).items() if k not in AUTOMATION_KEYS}
+    if registry.get(task_id).has_option("apply_cleanups"):
+        # Unset meant "don't" for the schedule; in an automation it means "do".
+        kept.setdefault("apply_cleanups", False)
+    return [{"task_id": task_id, "options": kept}]
 
 
 def _trigger_from_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
@@ -232,8 +269,19 @@ def migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, i
     Later versions may add standard automations; those are added (switched
     off) on the next start.
     """
+    with LOCK:
+        return _migrate(state, scheduler, registry)
+
+
+def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, int] | None:
     existing = state.get_document(DOCUMENT_KEY)
     if isinstance(existing, dict) and isinstance(existing.get("items"), dict):
+        # Once per install: documents from earlier releases may hold automations made wrongly.
+        first_start = not existing.get("adopted_repaired")
+        if first_start:
+            _repair_adopted(state, scheduler, existing)
+            existing["adopted_repaired"] = True
+        _upgrade_approvals(state, existing)
         have = {record.get("builtin") for record in existing["items"].values()}
         added = [template for template in BUILTINS if template["builtin"] not in have]
         for template in added:
@@ -242,11 +290,13 @@ def migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, i
             existing["order"].append(record["id"])
         adopted = adopt_schedules(state, scheduler, registry, existing)
         converted = _calendar_triggers(scheduler, existing)
-        if added or adopted or converted:
+        if first_start or added or adopted or converted:
             save(state, existing)
+        _drop_orphan_schedules(state, scheduler, existing)
         return None
 
-    doc: dict[str, Any] = {"items": {}, "order": []}
+    # Made with this release's rules, so it has nothing to repair.
+    doc: dict[str, Any] = {"items": {}, "order": [], "adopted_repaired": True}
     legacy = state.get_document(LEGACY_DOCUMENT_KEY)
     legacy = legacy if isinstance(legacy, dict) else {}
     policies = state.list_task_policies()
@@ -282,7 +332,54 @@ def migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, i
         except ValueError:
             record["enabled"] = False
     save(state, doc)
+    _drop_orphan_schedules(state, scheduler, doc)
     return {"converted": converted}
+
+
+def _drop_orphan_schedules(state: StateStore, scheduler, doc: dict[str, Any]) -> None:
+    """Delete automation schedules no automation owns (left by an interrupted or racing save)."""
+    owned = {record.get("schedule_id") for record in doc["items"].values()}
+    for schedule in state.list_schedules():
+        if schedule.get("task_id") == WORKFLOW_TASK and schedule["schedule_id"] not in owned:
+            scheduler.delete_schedule(schedule["schedule_id"])
+
+
+def _upgrade_approvals(state: StateStore, doc: dict[str, Any]) -> None:
+    """Move approvals kept by automation id alone (earlier releases) to the automation as stored."""
+    policies = state.list_task_policies()
+    for record in doc["items"].values():
+        if policies.get(_legacy_key(record), {}).get("allow_dangerous"):
+            set_approved(state, record, True)
+
+
+def _repair_adopted(state: StateStore, scheduler, doc: dict[str, Any]) -> None:
+    """Fix automations that earlier releases made from schedules wrongly.
+
+    Those releases dropped a maintenance step's apply_cleanups, so the
+    automation deleted, renamed and merged although the schedule didn't, and
+    made plain backup schedules previews, which now skip the backup. What the
+    schedule said is gone, so a maintenance step gets the setting that never
+    deletes, and its approval is withdrawn for an owner to look at again.
+    """
+    policies = state.list_task_policies()
+    for record in doc["items"].values():
+        if record.get("description") != ADOPTED or len(record.get("steps") or []) != 1:
+            continue
+        step = record["steps"][0]
+        options = step.get("options") or {}
+        if step.get("task_id") == "data-maintenance" and record.get("mode") == "apply" and "apply_cleanups" not in options:
+            set_approved(state, record, False)
+            step["options"] = {**options, "apply_cleanups": False}
+        elif step.get("task_id") == "mealie-backup" and record.get("mode") == "preview":
+            record["mode"] = "apply"
+            if policies.get("mealie-backup", {}).get("allow_dangerous"):
+                set_approved(state, record, True)
+        else:
+            continue
+        try:
+            sync_schedule(scheduler, record)
+        except ValueError:
+            record["enabled"] = False
 
 
 def adopt_schedules(
@@ -297,7 +394,8 @@ def adopt_schedules(
     """Turn plain job schedules into one-step automations, so there's one list.
 
     Covers schedules made before automations existed and ones made later in
-    the classic tools view. Timing, options and the job's approval carry over.
+    the classic tools view. Timing and options carry over. The job's approval
+    carries over only when the automation runs exactly what the schedule ran.
     """
     policies = state.list_task_policies()
     converted = 0
@@ -306,19 +404,22 @@ def adopt_schedules(
         if task_id == WORKFLOW_TASK or task_id not in registry.task_ids:
             continue
         options = dict(schedule.get("options") or {})
-        applies = ("dry_run" in options and options.get("dry_run") is False) or bool(options.get("apply_cleanups"))
-        if task_id == "mealie-backup" and options.get("keep"):
-            applies = True
+        try:
+            before = registry.build_execution(task_id, options)
+        except (ValueError, KeyError):
+            before = None  # the automation shows the problem
+        applies = bool(before and before.dangerous_requested)
+        steps = _steps_from_options(registry, task_id, options)
         record = new_record(
             {"name": str(schedule.get("name") or registry.get(task_id).title)},
             enabled=bool(schedule.get("enabled")),
             trigger=to_calendar(_trigger_from_schedule(schedule), server_timezone()) or _trigger_from_schedule(schedule),
             mode="apply" if applies else "preview",
             backup_first=bool(options.get("backup_first", True)),
-            steps=_steps_from_options(task_id, options),
-            description="Made from a schedule.",
+            steps=steps,
+            description=ADOPTED,
         )
-        if applies and policies.get(task_id, {}).get("allow_dangerous"):
+        if applies and policies.get(task_id, {}).get("allow_dangerous") and _same_run(registry, before, steps[0]):
             set_approved(state, record, True)
         scheduler.delete_schedule(schedule["schedule_id"])
         if sync:
@@ -330,6 +431,13 @@ def adopt_schedules(
         doc["order"].append(record["id"])
         converted += 1
     return converted
+
+
+def _same_run(registry: TaskRegistry, before, step: dict[str, Any]) -> bool:
+    """Whether *step*, applied in an automation, runs the same command as the schedule did."""
+    task_id = step["task_id"]
+    after = registry.build_execution(task_id, step_options(registry.get(task_id), step["options"], apply=True))
+    return (after.command, after.env) == (before.command, before.env)
 
 
 def _calendar_triggers(scheduler, doc: dict[str, Any]) -> int:

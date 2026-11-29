@@ -88,6 +88,11 @@ select = ["E9", "F63", "F7", "F82", "F401", "F841"]
 [tool.setuptools.dynamic]
 version = {file = "VERSION"}
 
+[tool.deptry]
+# Without this, deptry reads the project's imports of itself (from scripts/qa
+# and src) as a transitive dependency.
+known_first_party = ["cookdex"]
+
 [tool.deptry.per_rule_ignores]
 # Used without an import: tzdata is the time-zone database, lxml is
 # BeautifulSoup's parser. The rest are dev tools run from the command line.

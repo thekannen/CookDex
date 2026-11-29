@@ -108,6 +108,10 @@ python -m ruff check src tests
 python -m bandit -r src -ll -b .bandit-baseline.json
 ```
 
+```bash
+npm --prefix web test
+```
+
 Ruff is scoped to defect-catching rules (syntax errors, undefined names, bad
 comparisons, dead imports and bindings) rather than style. Bandit runs against
 `.bandit-baseline.json`, which records findings already reviewed as false
@@ -137,11 +141,28 @@ This requires Playwright browsers to be installed (`cd web && npx playwright ins
 
 ## Workspace cleanup
 
-Use the standard cleanup script when local artifacts start piling up:
+Use the standard cleanup script when local artifacts start piling up. Add `-DryRun` to list what it would remove without deleting anything. It removes all of `.tmp/`, including any UAT state in `.tmp/uat/`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/dev/clean_repo.ps1
 ```
+
+On macOS or Linux with PowerShell installed, the dry run is:
+
+```bash
+pwsh -File scripts/dev/clean_repo.ps1 -DryRun
+```
+
+Without PowerShell, remove these by hand. This is what the script removes by default:
+
+- `.pytest_cache`, `.pytest_tmp`, `.pytest_tmp2`, `.pytest_tmp_push`, `.ruff_cache`, `.mypy_cache`
+- `.tmp`, `.playwright-mcp`, `htmlcov`
+- `build`, `dist`, `src/cookdex.egg-info`
+- `web/dist`, `web/.vite`, `web/reports`
+- every `__pycache__` folder under `src`, `scripts` and `tests`
+- `.coverage*` and `qa-*.png` files in the repo root
+
+`-IncludeDependencies` adds `.venv`, `venv` and `web/node_modules`. `-IncludeRuntime` adds `cache`, `logs`, `reports`, `data` and `state.db`.
 
 ## Release versioning
 

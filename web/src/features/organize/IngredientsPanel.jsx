@@ -1,9 +1,10 @@
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
-import { describeChange, isUnused, onShoppingList } from "./model.mjs";
+import { useOrganizeList } from "./useOrganizeList";
+import { FilterChips, StagedRow, TableHead } from "./OrganizeTable";
+import { bulkSuggestedMerges, bulkUnusedDeletes, describeChange, isUnused, onShoppingList } from "./model.mjs";
 import { aliasesToText, ingredientEdit, textToAliases } from "./ingredients.mjs";
 
 const PAGE = 150;
@@ -23,19 +24,10 @@ const COPY = {
 
 // Ingredient foods or units. Edits are staged with the rest of Organize and
 // applied together.
-export default function IngredientsPanel({ kind, withLabels, staged, onStage, onUnstage, canApply, onNotice, onError }) {
+export default function IngredientsPanel({ kind, withLabels, staged, onStage, onUnstage, canApply, onConfirm, onNotice, onError }) {
   const copy = COPY[kind];
-  const list = useQuery({
-    queryKey: ["organize", kind],
-    queryFn: () => api(`/organize/${kind}`, { timeout: 120000 }),
-    staleTime: 30000,
-  });
-  const labels = useQuery({
-    queryKey: ["organize", "labels"],
-    queryFn: () => api("/organize/labels", { timeout: 60000 }),
-    enabled: withLabels,
-    staleTime: 30000,
-  });
+  const list = useOrganizeList(kind);
+  const labels = useOrganizeList("labels", { enabled: withLabels });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [limit, setLimit] = useState(PAGE);
@@ -67,14 +59,9 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
   function stageMerge(item, target) {
     onStage({ op: "merge", kind, id: item.id, name: item.name, target_id: target.id, target_name: target.name });
   }
-  function stageAllSuggestions() {
-    for (const item of items) if (item.merge_into && !staged[item.id]) stageMerge(item, item.merge_into);
-  }
-  function stageAllUnused() {
-    for (const item of items) {
-      if (isUnused(item) && !staged[item.id]) onStage({ op: "delete", kind, id: item.id, name: item.name, unused: true });
-    }
-  }
+  // Bulk actions act on the rows shown, never on ones the search hides.
+  const stageAllSuggestions = () => bulkSuggestedMerges(visible, staged, kind).forEach(onStage);
+  const stageAllUnused = () => bulkUnusedDeletes(visible, staged, kind).forEach(onStage);
 
   return (
     <section className="cookbooks">
@@ -87,19 +74,7 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
           value={search}
           onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }}
         />
-        <div className="chip-row" role="group" aria-label="Show">
-          {filters.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={`chip-btn${filter === option.id ? " active" : ""}`}
-              aria-pressed={filter === option.id}
-              onClick={() => { setFilter(option.id); setLimit(PAGE); }}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        <FilterChips options={filters} value={filter} onChange={(id) => { setFilter(id); setLimit(PAGE); }} />
         {filter === "suggested" && list.data?.suggested_merges ? (
           <button type="button" className="ghost small" onClick={stageAllSuggestions}>Merge all suggested</button>
         ) : null}
@@ -126,12 +101,7 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
 
       {list.data ? (
         <div className="organize-table" role="table" aria-label={copy.title}>
-          <div className="organize-row organize-row-head" role="row">
-            <span role="columnheader">{copy.noun}</span>
-            <span role="columnheader" className="num">Recipes</span>
-            <span role="columnheader">Suggestion</span>
-            <span role="columnheader" className="sr-only">Actions</span>
-          </div>
+          <TableHead name={copy.noun} count="Recipes" />
           {adding ? (
             <IngredientForm
               kind={kind}
@@ -145,22 +115,15 @@ export default function IngredientsPanel({ kind, withLabels, staged, onStage, on
             />
           ) : null}
           {created.map((change) => (
-            <div key={change.id} className="organize-row is-staged" role="row">
-              <span role="cell" className="organize-name">
-                <strong>{change.to.name}</strong>
-                {change.to.abbreviation ? <span className="muted"> ({change.to.abbreviation})</span> : null}
-                <span className="staged-note">New</span>
-              </span>
-              <span role="cell" className="num">0</span>
-              <span role="cell" />
-              <span role="cell" className="organize-actions">
-                <button type="button" className="ghost small" onClick={() => onUnstage(change.id)}>Undo</button>
-              </span>
-            </div>
+            <StagedRow key={change.id} count={0} onUndo={() => onUnstage(change.id)}>
+              <strong>{change.to.name}</strong>
+              {change.to.abbreviation ? <span className="muted"> ({change.to.abbreviation})</span> : null}
+              <span className="staged-note">New</span>
+            </StagedRow>
           ))}
           {visible.length === 0 ? (
             items.length === 0 && created.length === 0 ? (
-              <StandardList kind={kind} title={copy.title} canApply={canApply} onDone={() => list.refetch()} onNotice={onNotice} onError={onError} />
+              <StandardList kind={kind} title={copy.title} canApply={canApply} onDone={() => list.refetch()} onConfirm={onConfirm} onNotice={onNotice} onError={onError} />
             ) : (
               <p className="muted organize-empty">{query ? `No ${copy.title.toLowerCase()} match “${query}”.` : "Nothing here right now."}</p>
             )
@@ -278,18 +241,11 @@ function IngredientRow({ kind, noun, item, change, targets, labelOptions, withLa
       ? labelOptions.find((l) => l.id === change.to.label_id)
       : null;
     return (
-      <div className={`organize-row is-staged staged-${change.op}`} role="row">
-        <span role="cell" className="organize-name">
-          <span className="old">{item.name}</span>
-          <span className="staged-note">{describeChange(change, { short: true })}</span>
-          {nextLabel && nextLabel.id !== item.label_id ? <LabelChip label={nextLabel} /> : null}
-        </span>
-        <span role="cell" className="num">{item.count ?? "–"}</span>
-        <span role="cell" />
-        <span role="cell" className="organize-actions">
-          <button type="button" className="ghost small" onClick={onUnstage}>Undo</button>
-        </span>
-      </div>
+      <StagedRow op={change.op} count={item.count ?? "–"} onUndo={onUnstage}>
+        <span className="old">{item.name}</span>
+        <span className="staged-note">{describeChange(change, { short: true })}</span>
+        {nextLabel && nextLabel.id !== item.label_id ? <LabelChip label={nextLabel} /> : null}
+      </StagedRow>
     );
   }
 
@@ -382,7 +338,7 @@ function IngredientRow({ kind, noun, item, change, targets, labelOptions, withLa
 
 // An empty foods or units list: offer Mealie's own standard list, which is
 // what ingredient linking needs to match lines like "2 cups flour".
-function StandardList({ kind, title, canApply, onDone, onNotice, onError }) {
+function StandardList({ kind, title, canApply, onDone, onConfirm, onNotice, onError }) {
   const [busy, setBusy] = useState(false);
   const lower = title.toLowerCase();
   async function add() {
@@ -410,7 +366,22 @@ function StandardList({ kind, title, canApply, onDone, onNotice, onError }) {
           understand lines like “2 cups flour”. Adding them changes no recipes.
         </p>
       </div>
-      <button type="button" className="primary small" onClick={add} disabled={busy || !canApply} title={canApply ? "" : "An owner has to approve changes from Organize first."}>
+      <button
+        type="button"
+        className="primary small"
+        onClick={() =>
+          // Unlike the rest of Organize, this isn't staged: it writes to Mealie straight away.
+          onConfirm({
+            title: `Add Mealie's standard ${lower}?`,
+            message: "This adds them to Mealie now, not to your staged changes. No recipes change.",
+            confirmLabel: `Add ${lower}`,
+            danger: false,
+            action: add,
+          })
+        }
+        disabled={busy || !canApply}
+        title={canApply ? "" : "An owner has to approve changes from Organize first."}
+      >
         <Icon name="plus" /> {busy ? "Adding…" : `Add Mealie's standard ${lower}`}
       </button>
     </div>

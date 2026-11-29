@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 
 from .api_client import MealieApiClient
-from .config import resolve_mealie_api_key, resolve_mealie_url
 from .deleted_recipes import CopyError, RecipeArchive
 from .reporting import emit_items, emit_summary
 
@@ -44,13 +43,7 @@ def main() -> int:
     args = parser.parse_args()
     if not args.ids:
         parser.error("Name at least one saved copy with --id.")
-    client = MealieApiClient(
-        base_url=resolve_mealie_url(),
-        api_key=resolve_mealie_api_key(required=True),
-        timeout_seconds=60,
-        retries=3,
-        backoff_seconds=0.4,
-    )
+    client = MealieApiClient.from_env()
     return run(RecipeArchive(client=client), list(dict.fromkeys(args.ids)))
 
 

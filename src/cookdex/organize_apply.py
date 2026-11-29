@@ -42,7 +42,7 @@ from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, t
 from .providers import Collection, Food, MealieProvider, ProviderError, RecipeProvider, Unit
 from .organize_plan import validate_dependencies
 from .reporting import emit_items, emit_summary, load_apply_plan
-from .taxonomy_duplicates import TaxonomyDuplicatesManager, normalize_name, singular_candidates
+from .taxonomy_duplicates import CookbookRepointer, normalize_name, singular_candidates
 
 KINDS = {"tags": "tags", "categories": "categories", "tools": "tools"}
 OPS = {"create", "rename", "merge", "delete"}
@@ -388,6 +388,33 @@ def _check(change: dict[str, Any], current: dict[str, dict[str, Any]]) -> str:
     return ""
 
 
+# Kinds a cookbook filter can name by id, so their merges repoint cookbooks.
+FILTERED_KINDS = ("tags", "categories", "tools", "labels", "foods")
+
+
+def _current_ids(provider: RecipeProvider, kind: str) -> set[str] | None:
+    if kind in KINDS:
+        return {term.id for term in provider.list_terms(kind)}
+    if kind == "labels":
+        return {label.id for label in provider.list_labels(counts=False)}
+    if kind == "foods":
+        return {food.id for food in provider.list_foods()}
+    return None
+
+
+def _merge(
+    repointer: CookbookRepointer, change: dict[str, Any], current: dict[str, dict[str, dict[str, Any]]], kind: str,
+    merge: Callable[[], Any], load: Callable[[], dict[str, dict[str, Any]]],
+) -> None:
+    """Merge and repoint cookbooks; a merge that raises re-reads the kind, so ``current`` matches Mealie."""
+
+    def reread() -> set[str]:
+        current[kind] = load()
+        return set(current[kind])
+
+    repointer.merge_and_repoint(kind, str(change["id"]), str(change["target_id"]), merge, reread)
+
+
 def _term_name(change: dict[str, Any]) -> str:
     to = change.get("to")
     return str((to.get("name") if isinstance(to, dict) else to) or "").strip()
@@ -403,17 +430,21 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
     current: dict[str, dict[str, dict[str, Any]]] = {}
     items: list[dict[str, Any]] = []
     applied: list[dict[str, Any]] = []
-    merged_ids: dict[str, str] = {}
     failed = 0
     unused_cookbooks: list[Collection] | None = None
     refreshed_unused: set[str] = set()
-    # Read once per kind when its deletes start, after renames and merges.
+    # Read once per kind when its deletes start, after merges.
     unused_ids: dict[str, set[str] | None] = {}
+    # Repoints cookbook filters right after each merge (Mealie's merges leave
+    # them naming the deleted item), and finishes any a stopped run left.
+    repointer = CookbookRepointer(client)
+    if not dry_run:
+        repointer.resume_pending(lambda kind: _current_ids(provider, kind))
 
-    # Renames first, then merges, then deletes, so a rename can't collide with
-    # a name a merge is about to remove.
-    # See KIND_ORDER for the order between kinds.
-    order = {"rename": 0, "merge": 1, "delete": 2}
+    # Merges first, then deletes, then renames, so a rename can take a name a
+    # merge or delete has just freed ("salads" -> "Salad" after "Salad" merged
+    # into "Greens"). See KIND_ORDER for the order between kinds.
+    order = {"merge": 0, "delete": 1, "rename": 2}
     ordered = sorted(
         changes,
         key=lambda c: (KIND_ORDER.get(str(c.get("kind")), 0), order.get(str(c.get("op")), 3)),
@@ -484,7 +515,11 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
                 print(f"[plan] {op} {section.noun} '{change.get('name')}'", flush=True)
                 continue
             try:
-                section.apply(provider, change, current[kind])
+                if op == "merge" and kind in FILTERED_KINDS:
+                    _merge(repointer, change, current, kind,
+                           lambda: section.apply(provider, change, current[kind]), lambda: section.load(provider))
+                else:
+                    section.apply(provider, change, current[kind])
                 items.append({**item, "status": "applied"})
                 applied.append(change)
                 print(f"[ok] {op} {section.noun} '{change.get('name')}'", flush=True)
@@ -499,7 +534,7 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
             items.append({**item, "status": "skipped", "error": "Unknown change."})
             continue
         try:
-            # Refresh when the deletion phase starts, after renames/merges.
+            # Refresh when the deletion phase starts, after merges.
             # Reading the entire taxonomy for each item makes bulk deletion
             # quadratic, especially for tool counts.
             refresh_unused = op == "delete" and change.get("unused") and kind not in refreshed_unused
@@ -531,8 +566,9 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
                 provider.rename_term(kind, str(change["id"]), str(change["to"]).strip())
                 current[kind][str(change["id"])]["name"] = str(change["to"]).strip()
             elif op == "merge":
-                provider.merge_terms(kind, str(change["id"]), str(change["target_id"]))
-                merged_ids[str(change["id"])] = str(change["target_id"])
+                _merge(repointer, change, current, kind,
+                       lambda: provider.merge_terms(kind, str(change["id"]), str(change["target_id"])),
+                       lambda: _list_items(provider, kind))
                 current[kind].pop(str(change["id"]), None)
             else:
                 provider.delete_term(kind, str(change["id"]))
@@ -561,10 +597,10 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
             flush=True,
         )
 
-    cookbooks = {"repointed": 0, "failed": 0, "unchecked": 0}
-    if merged_ids:
-        manager = TaxonomyDuplicatesManager(client, kinds=["tags", "categories"])
-        cookbooks = manager.repoint_cookbooks(merged_ids, executable=True)
+    cookbooks = repointer.stats
+    missing = [] if unreachable else repointer.missing_references(
+        {kind: set(found) for kind, found in current.items() if kind in FILTERED_KINDS}
+    )
 
     emit_items("taxonomy_change", items)
     emit_summary({
@@ -577,6 +613,7 @@ def run(client: MealieApiClient, *, dry_run: bool, provider: RecipeProvider | No
         "Cookbooks Repointed": cookbooks["repointed"],
         **({"Cookbooks Failed": cookbooks["failed"]} if cookbooks["failed"] else {}),
         **({"Merges Unchecked In Cookbooks": cookbooks["unchecked"]} if cookbooks["unchecked"] else {}),
+        **({"Cookbook Filters On Missing Items": len(missing)} if missing else {}),
         "Mode": "audit" if dry_run else "apply",
     })
     # A cookbook left pointing at a merged-away id is a failure too, even though the merge itself worked.
@@ -592,7 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", True, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", True, to_bool))
     client = MealieApiClient(resolve_mealie_url(), resolve_mealie_api_key(required=True))
     result = run(client, dry_run=dry_run)
     return 1 if result["failed"] or result["cookbooks_failed"] else 0

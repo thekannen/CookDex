@@ -1,9 +1,9 @@
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
-import { api } from "../../utils.jsx";
-import { describeChange, isUnused, onShoppingList, unusedOffer } from "./model.mjs";
+import { useOrganizeList } from "./useOrganizeList";
+import { FilterChips, StagedRow, TableHead } from "./OrganizeTable";
+import { bulkUnusedDeletes, describeChange, isUnused, onShoppingList, unusedOffer } from "./model.mjs";
 import StarterPacks, { SPARSE_BELOW } from "./StarterPacks";
 
 const DEFAULT_COLOR = "#959595";
@@ -11,11 +11,7 @@ const DEFAULT_COLOR = "#959595";
 // Food labels group ingredients by aisle on shopping lists. Edits are staged
 // with the rest of Organize and applied together.
 export default function LabelsPanel({ staged, onStage, onUnstage }) {
-  const labels = useQuery({
-    queryKey: ["organize", "labels"],
-    queryFn: () => api("/organize/labels", { timeout: 60000 }),
-    staleTime: 30000,
-  });
+  const labels = useOrganizeList("labels");
   const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState("all");
   const items = labels.data?.items || [];
@@ -24,11 +20,8 @@ export default function LabelsPanel({ staged, onStage, onUnstage }) {
   const visible = filter === "unused" ? offer.unused : items;
   const canClearUnused = offer.canClearAll;
 
-  function stageAllUnused() {
-    for (const item of items) {
-      if (isUnused(item) && !staged[item.id]) onStage({ op: "delete", kind: "labels", id: item.id, name: item.name, unused: true });
-    }
-  }
+  // Only offered on the Unused filter, so the rows shown are the unused ones.
+  const stageAllUnused = () => bulkUnusedDeletes(visible, staged, "labels").forEach(onStage);
   const created = Object.values(staged).filter((c) => c.kind === "labels" && c.op === "create");
   const targets = items.filter((item) => !["merge", "delete"].includes(staged[item.id]?.op));
 
@@ -55,19 +48,11 @@ export default function LabelsPanel({ staged, onStage, onUnstage }) {
             : ""}
         </span>
         {labels.data && items.length ? (
-          <div className="chip-row" role="group" aria-label="Show">
-            {[{ id: "all", label: "All" }, { id: "unused", label: `Unused (${unused})` }].map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className={`chip-btn${filter === option.id ? " active" : ""}`}
-                aria-pressed={filter === option.id}
-                onClick={() => setFilter(option.id)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          <FilterChips
+            options={[{ id: "all", label: "All" }, { id: "unused", label: `Unused (${unused})` }]}
+            value={filter}
+            onChange={setFilter}
+          />
         ) : null}
         {filter === "unused" && canClearUnused ? (
           <button type="button" className="ghost small" onClick={stageAllUnused}>Delete all unused</button>
@@ -89,12 +74,7 @@ export default function LabelsPanel({ staged, onStage, onUnstage }) {
       {labels.data && items.length === 0 ? <p className="muted">No labels yet. Labels sort foods into aisles on shopping lists; a starter set gets you going.</p> : null}
 
       <div className="organize-table" role="table" aria-label="Labels">
-        <div className="organize-row organize-row-head" role="row">
-          <span role="columnheader">Label</span>
-          <span role="columnheader" className="num">Foods</span>
-          <span role="columnheader">Suggestion</span>
-          <span role="columnheader" className="sr-only">Actions</span>
-        </div>
+        <TableHead name="Label" count="Foods" />
         {adding ? (
           <LabelForm
             initial={{ name: "", color: DEFAULT_COLOR }}
@@ -107,16 +87,9 @@ export default function LabelsPanel({ staged, onStage, onUnstage }) {
           />
         ) : null}
         {created.map((change) => (
-          <div key={change.id} className="organize-row is-staged" role="row">
-            <span role="cell" className="organize-name">
-              <Swatch color={change.to.color} /> <strong>{change.to.name}</strong> <span className="staged-note">New</span>
-            </span>
-            <span role="cell" className="num">0</span>
-            <span role="cell" />
-            <span role="cell" className="organize-actions">
-              <button type="button" className="ghost small" onClick={() => onUnstage(change.id)}>Undo</button>
-            </span>
-          </div>
+          <StagedRow key={change.id} count={0} onUndo={() => onUnstage(change.id)}>
+            <Swatch color={change.to.color} /> <strong>{change.to.name}</strong> <span className="staged-note">New</span>
+          </StagedRow>
         ))}
         {filter === "unused" && labels.data && visible.length === 0 ? (
           <p className="muted tiny organize-empty-note">Every label is used by at least one food.</p>
@@ -168,17 +141,10 @@ function LabelRow({ label, change, targets, onStage, onUnstage }) {
 
   if (change) {
     return (
-      <div className={`organize-row is-staged staged-${change.op}`} role="row">
-        <span role="cell" className="organize-name">
-          <Swatch color={change.to?.color || label.color} /> <span className="old">{label.name}</span>
-          <span className="staged-note">{change.op === "merge" ? `Merge into “${change.target_name}”` : describeChange(change, { short: true })}</span>
-        </span>
-        <span role="cell" className="num">{label.count}</span>
-        <span role="cell" />
-        <span role="cell" className="organize-actions">
-          <button type="button" className="ghost small" onClick={onUnstage}>Undo</button>
-        </span>
-      </div>
+      <StagedRow op={change.op} count={label.count} onUndo={onUnstage}>
+        <Swatch color={change.to?.color || label.color} /> <span className="old">{label.name}</span>
+        <span className="staged-note">{change.op === "merge" ? `Merge into “${change.target_name}”` : describeChange(change, { short: true })}</span>
+      </StagedRow>
     );
   }
 

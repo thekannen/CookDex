@@ -5,7 +5,6 @@
 .vscode
 .idea
 .claude
-.beads
 
 # Local secrets and runtime output
 .env
@@ -43,3 +42,10 @@ configs/.drafts
 tests
 docs
 branding
+templates
+ca_profile.xml
+compose.ghcr.yml
+docker-compose.build.yml
+CHANGELOG.md
+web/scripts
+web/tests

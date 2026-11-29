@@ -30,7 +30,8 @@ from typing import Any
 from urllib.parse import quote
 
 from .api_client import MealieApiClient
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path
+from .atomic_write import atomic_write_text
+from .config import env_or_config, resolve_repo_path
 from .db_client import resolve_db_client, wants_db
 from .reporting import emit_summary
 from .recipe_times import has_time
@@ -311,15 +312,15 @@ class RecipeQualityAuditor:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         missing_by_dim: dict[str, list[dict[str, str]]] = {d: [] for d in GOLD_DIMS}
         for r in sorted(recipe_scores, key=lambda x: x.name.lower()):
             for d in r.missing:
                 missing_by_dim.setdefault(d, []).append({"slug": r.slug, "name": r.name})
         missing_file = self.report_file.parent / MISSING_REPORT_NAME
-        missing_file.write_text(
+        atomic_write_text(
+            missing_file,
             json.dumps({"recipe_link": self._recipe_link(), "missing": missing_by_dim}, ensure_ascii=False),
-            encoding="utf-8",
         )
         g = tier_counts["gold"]
         s = tier_counts["silver"]
@@ -349,13 +350,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Audit recipe gold medallion completeness.")
     parser.add_argument(
         "--output",
-        default=env_or_config("QUALITY_AUDIT_OUTPUT", "quality.audit_report", DEFAULT_REPORT),
+        default=env_or_config("QUALITY_AUDIT_OUTPUT", DEFAULT_REPORT),
         help="Output path for the JSON report.",
     )
     parser.add_argument(
         "--nutrition-sample",
         type=int,
-        default=int(env_or_config("QUALITY_NUTRITION_SAMPLE", "quality.nutrition_sample", DEFAULT_NUTRITION_SAMPLE)),
+        default=int(env_or_config("QUALITY_NUTRITION_SAMPLE", DEFAULT_NUTRITION_SAMPLE)),
         help="Number of full recipes to fetch for nutrition (ignored with --use-db).",
     )
     parser.add_argument(
@@ -379,13 +380,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_parser().parse_args()
     manager = RecipeQualityAuditor(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         report_file=resolve_repo_path(args.output),
         nutrition_sample_size=args.nutrition_sample,
         workers=args.workers,

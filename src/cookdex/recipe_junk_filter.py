@@ -39,17 +39,19 @@ from typing import Any
 
 from . import kept_recipes
 from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
+from .atomic_write import atomic_write_text
+from .config import env_or_config, resolve_repo_path, to_bool
 from .deleted_recipes import CopyError, RecipeArchive
 from .mealie_placeholders import without_placeholders
 from .recipe_text_cache import read_versioned_cache, write_versioned_cache
+from .recipe_text_cache import stamp as recipe_stamp
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
 
 DEFAULT_REPORT = "reports/recipe_junk_filter_report.json"
 DEFAULT_WORKERS = 8
 # Bump when what _inspect records or how it decides changes, so old cached
 # checks are thrown away.
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 STRENGTHS = ("cautious", "balanced", "strong")
 DEFAULT_STRENGTH = "cautious"
 CACHE_NAME = "junk_scan_cache.json"
@@ -65,8 +67,9 @@ _LISTICLE_RE = re.compile(
     r"\b(top|best)\b\s+\d+\b.*\b(recipes?|meals?|dishes?|desserts?|breakfasts?|lunches?|dinners?"
     r"|snacks?|drinks?|wines?|cocktails?|foods?|appetizers?|sides?|soups?|salads?)\b"
     # Starts with 2-3 digit number + food-plural or "ways to" → "32 Wines...", "21 Ways to..."
-    r"|^\s*\d{2,3}\b.*\b(recipes?|meals?|dishes?|wines?|cocktails?|foods?|appetizers?"
-    r"|ways\s+to|entrees?|dips?)\b",
+    r"|^\s*\d{2,3}\b.*\b(recipes|meals|dishes|wines|cocktails|foods|appetizers"
+    # Plurals only here: "12 Layer Dip" is one dish, "15 Dips" a roundup.
+    r"|ways\s+to|entrees|dips)\b",
     re.IGNORECASE,
 )
 
@@ -89,11 +92,20 @@ _HIGH_RISK_KEYWORDS = frozenset({
     "is sabotaging", "start with these",
 })
 
+# Whole words only, with a hyphen or apostrophe counting as part of a word:
+# "Bishop's Bread" has no "shop", "Store-Bought Pesto" no "store",
+# "Diyarbakir Kebab" no "diy".
+_HIGH_RISK_RE = re.compile(
+    r"(?<![\w'-])(?:" + "|".join(sorted(map(re.escape, _HIGH_RISK_KEYWORDS), key=len, reverse=True)) + r")(?![\w'-])"
+)
+
 _UTILITY_SLUGS = frozenset({
     "privacy-policy", "contact", "about-us", "about", "login",
     "cart", "checkout", "terms", "terms-of-service", "disclaimer",
     "sitemap", "404", "page-not-found",
 })
+
+_UTILITY_SLUGS_ORDERED = tuple(sorted(_UTILITY_SLUGS))
 
 _BAD_INSTRUCTIONS = frozenset({
     "could not detect instructions",
@@ -145,13 +157,14 @@ def _classify_name(name: str, slug: str) -> tuple[str | None, str]:
         return "digest", "Digest / weekly post"
 
     # 4. High-risk keywords
-    for kw in _HIGH_RISK_KEYWORDS:
-        if kw in name_lower:
-            return "keyword", f"High-risk keyword: '{kw}'"
+    keyword = _HIGH_RISK_RE.search(name_lower)
+    if keyword:
+        return "keyword", f"High-risk keyword: '{keyword.group()}'"
 
-    # 5. Utility pages
-    for util in _UTILITY_SLUGS:
-        if util in slug_lower:
+    # 5. Utility pages, by whole slug parts ("chicken-a-la-carte" isn't "cart")
+    padded_slug = f"-{slug_lower}-"
+    for util in _UTILITY_SLUGS_ORDERED:
+        if f"-{util}-" in padded_slug:
             return "utility", f"Utility page slug: '{util}'"
 
     return None, ""
@@ -240,7 +253,8 @@ def _classify_bad_scrape(recipe: dict[str, Any]) -> tuple[str | None, str]:
 # Content: does this read like a recipe, or like a page about something else?
 # ---------------------------------------------------------------------------
 
-_WORD_RE = re.compile(r"[a-z][a-z']*")
+# Letters in any script, so a recipe in Turkish or Greek has words too.
+_WORD_RE = re.compile(r"[^\W\d_][^\W\d_']*")
 
 _FRACTIONS = "½¼¾⅓⅔⅛⅜⅝⅞"
 _UNITS = (
@@ -291,6 +305,10 @@ vermouth soda juice tea coffee espresso ice mayonnaise mayo mustard ketchup soy 
 powder gelatin marshmallow jam jelly pretzel candy sprinkle tofu tempeh quinoa couscous barley bulgur farro seed
 sesame beet radish fennel artichoke asparagus eggplant okra herb spice zest seasoning dressing vinaigrette
 """.split())
+
+# Words common in any English text and rare in other languages, to tell an
+# English page from one the English cooking words can't read.
+_ENGLISH_WORDS = frozenset({"the", "and", "of", "with", "until", "for", "you", "your", "this", "is", "it", "to", "or", "from"})
 
 _FIRST_PERSON = frozenset({"i", "i'm", "i've", "i'd", "i'll", "me", "my", "mine", "we", "we're", "we've", "we'd", "us", "our", "ours"})
 
@@ -418,6 +436,7 @@ def _content_facts(recipe: dict[str, Any]) -> dict[str, Any]:
         "leading_verbs": leading,
         "time_or_yield": _has_time_or_yield(recipe),
         "first_person": sum(1 for w in body_words if w in _FIRST_PERSON),
+        "english_words": sum(1 for w in body_words if w in _ENGLISH_WORDS),
         "body_words": len(body_words),
         "travel_terms": sorted({w for w in body_words if w in _TRAVEL_TERMS}),
         "page_phrases": sorted({p for p in _PAGE_PHRASES if p in body}),
@@ -456,6 +475,11 @@ def _protected(facts: dict[str, Any]) -> bool:
     if _structure(facts) >= 4:
         return True
     return (facts["measured"] > 0 and facts["cooking_terms"] >= 2) or (_ingredient_list(facts) and facts["cooking_terms"] >= 2)
+
+
+def _reads_english(facts: dict[str, Any]) -> bool:
+    """Whether common English words make up a fair share of the text."""
+    return facts.get("english_words", 0) >= 0.05 * facts["body_words"]
 
 
 def _no_recipe(facts: dict[str, Any]) -> bool:
@@ -515,6 +539,11 @@ def _auto_delete(strength: str, *, content_code: str | None, name_code: str | No
         # all, and a list of foods (a lazy recipe, perhaps) is always reviewed.
         if _ingredient_list(facts):
             return False
+        # Two or more ingredient lines may be a recipe in a language the
+        # cooking words don't cover: Balanced always sends those to review,
+        # Strong whenever the text doesn't read as English.
+        if facts["ingredient_lines"] >= 2 and (strength == "balanced" or not _reads_english(facts)):
+            return False
         return facts["cooking_terms"] == 0 or strength == "strong"
     if content_code:
         if strength == "balanced":
@@ -536,7 +565,9 @@ def _inspect(full: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": str(full.get("name") or "").strip(),
         "has_ingredients": any(
-            isinstance(ing, dict) and any(ing.get(k) for k in ("note", "originalText", "food", "referencedRecipe"))
+            isinstance(ing, dict) and any(
+                ing.get(k) for k in ("note", "originalText", "display", "food", "unit", "quantity", "referencedRecipe")
+            )
             or isinstance(ing, str) and ing.strip()
             for ing in ingredients
         ),
@@ -549,12 +580,8 @@ def _inspect(full: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _stamp(recipe: dict[str, Any]) -> str:
-    return str(recipe.get("updatedAt") or recipe.get("dateUpdated") or "")
-
-
 def default_cache_path() -> Path:
-    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / CACHE_NAME
 
 
@@ -607,7 +634,7 @@ class RecipeJunkFilter:
         for recipe in recipes:
             slug = str(recipe.get("slug") or "")
             cached = cache.get(slug)
-            if cached and _stamp(recipe) and cached.get("updated") == _stamp(recipe):
+            if cached and recipe_stamp(recipe) and cached.get("updated") == recipe_stamp(recipe):
                 facts[slug] = cached
             else:
                 todo.append(slug)
@@ -617,7 +644,7 @@ class RecipeJunkFilter:
         progress = Progress("Checking recipes for pages that aren't recipes", len(recipes))
         progress.advance(len(facts))
         failed = 0
-        stamps = {str(r.get("slug") or ""): _stamp(r) for r in recipes}
+        stamps = {str(r.get("slug") or ""): recipe_stamp(r) for r in recipes}
 
         def fetch(slug: str) -> tuple[str, dict[str, Any] | None, str]:
             try:
@@ -665,7 +692,7 @@ class RecipeJunkFilter:
             if kept_recipes.is_kept(recipe, kept):
                 left_as_is += 1
                 continue
-            stamp = kept_recipes.stamp(recipe)
+            stamp = recipe_stamp(recipe)
             fact = facts.get(slug)
             if fact is None:
                 continue
@@ -816,7 +843,7 @@ class RecipeJunkFilter:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         top_reason = max(by_reason, key=by_reason.get) if by_reason else "none"
         print(
@@ -860,17 +887,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
     junk_filter = RecipeJunkFilter(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         dry_run=dry_run,
         apply=bool(args.apply),
         filter_reason=args.reason,

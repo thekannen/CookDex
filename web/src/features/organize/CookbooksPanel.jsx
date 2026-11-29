@@ -1,31 +1,19 @@
 import React, { useEffect, useMemo, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { useQuery } from "@tanstack/react-query";
 
+import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
+import { useOrganizeList } from "./useOrganizeList";
 import { RULE_FIELDS, RULE_OPERATORS, buildRule, describeRows, parseRule, rowsToIds } from "./cookbooks.mjs";
 import { describeChange } from "./model.mjs";
-
-function useTerms(kind) {
-  return useQuery({
-    queryKey: ["organize", kind],
-    queryFn: () => api(`/organize/${kind}`, { timeout: 60000 }),
-    staleTime: 30000,
-  });
-}
 
 // Cookbooks, edited in the recipe manager itself. Edits are staged with the
 // rest of Organize and applied together.
 export default function CookbooksPanel({ label, staged, onStage, onUnstage }) {
-  const cookbooks = useQuery({
-    queryKey: ["organize", "cookbooks"],
-    queryFn: () => api("/organize/cookbooks", { timeout: 60000 }),
-    staleTime: 30000,
-  });
-  const tags = useTerms("tags");
-  const categories = useTerms("categories");
-  const tools = useTerms("tools");
+  const cookbooks = useOrganizeList("cookbooks");
+  const tags = useOrganizeList("tags");
+  const categories = useOrganizeList("categories");
+  const tools = useOrganizeList("tools");
   const lookups = useMemo(
     () => ({ tags: tags.data?.items || [], categories: categories.data?.items || [], tools: tools.data?.items || [] }),
     [tags.data, categories.data, tools.data]
@@ -137,6 +125,11 @@ function RuleSummary({ rule, lookups }) {
   );
 }
 
+// Each rule row keeps its own key, so removing one doesn't hand its typed
+// search text to the row below.
+let lastRowKey = 0;
+const withKey = (row) => ({ ...row, key: `rule-${++lastRowKey}` });
+
 function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSave }) {
   const isNew = !cookbook.id;
   const parsed = useMemo(() => parseRule(cookbook.rule || ""), [cookbook.rule]);
@@ -146,140 +139,146 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
   const [raw, setRaw] = useState(!parsed.editable);
   const [rawRule, setRawRule] = useState(cookbook.rule || "");
   const [rows, setRows] = useState(() =>
-    parsed.editable && parsed.rows.length
+    (parsed.editable && parsed.rows.length
       ? rowsToIds(parsed.rows, lookups)
       : [{ field: "categories", operator: "IN", identifier: "id", values: [] }]
+    ).map(withKey)
   );
   const rule = raw ? rawRule.trim() : buildRule(rows);
+  const [initialRule] = useState(rule);
+  // An edit isn't lost to a click outside (see Sheet's dirty).
+  const dirty =
+    name !== (cookbook.name || "") ||
+    description !== (cookbook.description || "") ||
+    isPublic !== Boolean(cookbook.public) ||
+    rule !== initialRule;
 
-  // Live count of the recipes the filter matches, debounced while typing.
-  const [preview, setPreview] = useState(null);
+  // Live count of the recipes the filter matches, debounced while typing. A
+  // reply for an older filter is dropped, and each count remembers its filter,
+  // so a stale "valid" can't let an invalid filter be staged.
+  const [checked, setChecked] = useState(null); // { rule, matches, sample, error }
   useEffect(() => {
     if (!rule) {
-      setPreview({ matches: 0, sample: [], error: "" });
+      setChecked({ rule, matches: 0, sample: [], error: "" });
       return undefined;
     }
+    let current = true;
     const timer = setTimeout(() => {
       api("/organize/cookbooks/preview", { method: "POST", body: { rule } })
-        .then(setPreview)
-        .catch((exc) => setPreview({ matches: null, sample: [], error: String(exc?.message || exc) }));
+        .then((result) => current && setChecked({ ...result, rule }))
+        .catch((exc) => current && setChecked({ rule, matches: null, sample: [], error: String(exc?.message || exc) }));
     }, 400);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [rule]);
+  const preview = checked?.rule === rule ? checked : null;
 
   function updateRow(index, patch) {
     setRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   }
 
   const singular = label.toLowerCase().replace(/s$/, "");
-  const canSave = name.trim() && !preview?.error;
+  const canSave = name.trim() && preview && !preview.error;
 
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onCancel(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="sheet-overlay" />
-        <Dialog.Content className="review-sheet" aria-describedby="cookbook-editor-desc">
-          <header className="review-sheet-head">
-            <div>
-              <Dialog.Title className="review-sheet-title">{isNew ? `New ${singular}` : `Edit “${cookbook.name}”`}</Dialog.Title>
-              <Dialog.Description id="cookbook-editor-desc" className="muted">
-                A {singular} shows every recipe that matches its filter. Nothing changes until you apply.
-              </Dialog.Description>
-            </div>
-            <Dialog.Close className="ghost small" aria-label="Close"><Icon name="x" /></Dialog.Close>
-          </header>
+    <Sheet
+      onOpenChange={(open) => { if (!open) onCancel(); }}
+      title={isNew ? `New ${singular}` : `Edit “${cookbook.name}”`}
+      description={`A ${singular} shows every recipe that matches its filter. Nothing changes until you apply.`}
+      bodyClassName="cookbook-editor"
+      footer={
+        <>
+          <span className="muted tiny">Staged with your other changes in Organize.</span>
+          <span className="organize-tray-actions">
+            <Sheet.Close className="ghost">Cancel</Sheet.Close>
+            <button
+              type="button"
+              className="primary"
+              disabled={!canSave}
+              onClick={() =>
+                onSave({
+                  op: isNew ? "create" : "update",
+                  kind: "cookbooks",
+                  id: cookbook.id || `new-${Date.now()}`,
+                  name: isNew ? name.trim() : cookbook.name,
+                  to: {
+                    name: name.trim(),
+                    description,
+                    rule,
+                    public: isPublic,
+                    position: cookbook.position || nextPosition,
+                  },
+                })
+              }
+            >
+              Stage
+            </button>
+          </span>
+        </>
+      }
+      dirty={dirty}
+      dirtyNote="You have unsaved changes. Stage them, or Cancel to discard them."
+    >
+      <div className="welcome-field">
+        <label htmlFor="cookbook-name">Name</label>
+        <input id="cookbook-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+      </div>
+      <div className="welcome-field">
+        <label htmlFor="cookbook-description">Description</label>
+        <input id="cookbook-description" value={description} onChange={(e) => setDescription(e.target.value)} />
+      </div>
+      <label className="switch">
+        <input type="checkbox" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} />
+        <span>Public: visible to people who aren't signed in to Mealie</span>
+      </label>
 
-          <div className="review-sheet-body cookbook-editor">
-            <div className="welcome-field">
-              <label htmlFor="cookbook-name">Name</label>
-              <input id="cookbook-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-            </div>
-            <div className="welcome-field">
-              <label htmlFor="cookbook-description">Description</label>
-              <input id="cookbook-description" value={description} onChange={(e) => setDescription(e.target.value)} />
-            </div>
-            <label className="switch">
-              <input type="checkbox" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} />
-              <span>Public: visible to people who aren't signed in to Mealie</span>
-            </label>
-
-            <section className="review-group">
-              <h4>Recipes that match</h4>
-              {raw ? (
-                <>
-                  {!parsed.editable ? (
-                    <p className="muted tiny">This filter uses conditions the editor can't show, so it's edited as text.</p>
-                  ) : null}
-                  <textarea
-                    aria-label="Filter"
-                    className="rule-textarea"
-                    rows={3}
-                    value={rawRule}
-                    onChange={(e) => setRawRule(e.target.value)}
-                  />
-                </>
-              ) : (
-                <div className="rule-rows">
-                  {rows.map((row, index) => (
-                    <RuleRow
-                      key={index}
-                      row={row}
-                      first={index === 0}
-                      terms={lookups[row.field] || []}
-                      onChange={(patch) => updateRow(index, patch)}
-                      onRemove={rows.length > 1 ? () => setRows((prev) => prev.filter((_, i) => i !== index)) : null}
-                    />
-                  ))}
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => setRows((prev) => [...prev, { field: "tags", operator: "IN", identifier: "id", values: [] }])}
-                  >
-                    <Icon name="plus" /> Add a condition
-                  </button>
-                </div>
-              )}
-              <p className={`rule-preview${preview?.error ? " error" : ""}`} role="status">
-                {preview === null
-                  ? "Counting…"
-                  : preview.error
-                    ? preview.error
-                    : `${preview.matches} recipe${preview.matches === 1 ? "" : "s"} match${preview.matches === 1 ? "es" : ""}${preview.sample?.length ? `, like ${preview.sample.slice(0, 3).join(", ")}` : ""}.`}
-              </p>
-            </section>
+      <section className="review-group">
+        <h4>Recipes that match</h4>
+        {raw ? (
+          <>
+            {!parsed.editable ? (
+              <p className="muted tiny">This filter uses conditions the editor can't show, so it's edited as text.</p>
+            ) : null}
+            <textarea
+              aria-label="Filter"
+              className="rule-textarea"
+              rows={3}
+              value={rawRule}
+              onChange={(e) => setRawRule(e.target.value)}
+            />
+          </>
+        ) : (
+          <div className="rule-rows">
+            {rows.map((row, index) => (
+              <RuleRow
+                key={row.key}
+                row={row}
+                first={index === 0}
+                terms={lookups[row.field] || []}
+                onChange={(patch) => updateRow(index, patch)}
+                onRemove={rows.length > 1 ? () => setRows((prev) => prev.filter((_, i) => i !== index)) : null}
+              />
+            ))}
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => setRows((prev) => [...prev, withKey({ field: "tags", operator: "IN", identifier: "id", values: [] })])}
+            >
+              <Icon name="plus" /> Add a condition
+            </button>
           </div>
-
-          <footer className="review-sheet-foot">
-            <span className="muted tiny">Staged with your other changes in Organize.</span>
-            <span className="organize-tray-actions">
-              <Dialog.Close className="ghost">Cancel</Dialog.Close>
-              <button
-                type="button"
-                className="primary"
-                disabled={!canSave}
-                onClick={() =>
-                  onSave({
-                    op: isNew ? "create" : "update",
-                    kind: "cookbooks",
-                    id: cookbook.id || `new-${Date.now()}`,
-                    name: isNew ? name.trim() : cookbook.name,
-                    to: {
-                      name: name.trim(),
-                      description,
-                      rule,
-                      public: isPublic,
-                      position: cookbook.position || nextPosition,
-                    },
-                  })
-                }
-              >
-                Stage
-              </button>
-            </span>
-          </footer>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        )}
+        <p className={`rule-preview${preview?.error ? " error" : ""}`} role="status">
+          {preview === null
+            ? "Counting…"
+            : preview.error
+              ? preview.error
+              : `${preview.matches} recipe${preview.matches === 1 ? "" : "s"} match${preview.matches === 1 ? "es" : ""}${preview.sample?.length ? `, like ${preview.sample.slice(0, 3).join(", ")}` : ""}.`}
+        </p>
+      </section>
+    </Sheet>
   );
 }
 

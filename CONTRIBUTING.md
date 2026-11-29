@@ -12,10 +12,14 @@ Thanks for your interest in contributing! CookDex is open source under the [AGPL
 6. Run the lint and security gate: `python -m ruff check src tests` and
    `python -m bandit -r src -ll -b .bandit-baseline.json`
 7. Build the frontend: `cd web && npm run build`
-8. Push and open a pull request
+8. Run the web tests: `npm --prefix web test`
+9. Push and open a pull request
 
-CI runs all of the above on Ubuntu and Windows across Python 3.11 and 3.12,
-so `pytest` passing locally does not guarantee a green build.
+CI runs `pytest` on Ubuntu and Windows across Python 3.11 and 3.12. Its other
+checks run on Ubuntu, with Python 3.12 where they use Python: lint and security,
+the direct database tests, packaging, the Docker image build, and the frontend
+build, web tests and UI smoke test. So `pytest` passing locally does not
+guarantee a green build.
 
 ## Development Setup
 
@@ -50,7 +54,7 @@ See [docs/LOCAL_DEV.md](docs/LOCAL_DEV.md) for detailed instructions including V
 
 ## User Docs
 
-User docs live at [knownframe.com/cookdex/docs](https://knownframe.com/cookdex/docs/), which the maintainer updates. If a change alters what users see or do, say in the pull request which docs page needs a matching update. The app's Help page and job sheets link to those pages instead of carrying their own copy, so new help text goes on the site, not into `web/src/constants.js`.
+User docs live at [knownframe.com/cookdex/docs](https://knownframe.com/cookdex/docs/), which the maintainer updates. If a change alters what users see or do, say in the pull request which docs page needs a matching update. The files in `docs/` other than LOCAL_DEV, PROVIDERS, API and RELEASE are pointers to that site; don't add user docs back here. The app's Help page and job sheets link to those pages instead of carrying their own copy, so new help text goes on the site, not into `web/src/constants.js`.
 
 ## Reporting Issues
 

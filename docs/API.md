@@ -58,9 +58,7 @@ All API routes are prefixed with `/cookdex/api/v1` by default. If `WEB_BASE_PATH
 - `POST /settings/detect/db`
 - `GET /settings/dredger-sites`
 - `POST /settings/dredger-sites`
-- `PUT /settings/dredger-sites/{site_id}`
 - `DELETE /settings/dredger-sites/{site_id}`
-- `POST /settings/dredger-sites/seed`
 - `POST /settings/dredger-sites/validate`
 
 **Users**
@@ -93,8 +91,15 @@ Organize reads live from the recipe manager. Changes are staged in the browser a
 
 - `GET /library`
 - `POST /library/scan`
+- `GET /library/kept` (recipes left as they are, newest first; owner or editor)
+- `POST /library/kept` (leave recipes as they are, so cleanups skip them until they change in Mealie; owner or editor)
+- `POST /library/kept/forget` (check those recipes again on the next scan; owner or editor)
+- `GET /library/missing/{dimension}` (recipes the latest Health Check found missing that detail; owner or editor)
 - `GET /discover`
 - `POST /discover/sources/enabled`
+- `GET /discover/responsible-use` (Discover's terms and whether they've been accepted; owner or editor)
+- `POST /discover/responsible-use` (accept the terms; owner only)
+- `POST /discover/suggestions` (add new suggested sources, switched off, and remove retired ones; with nothing chosen, dismisses the update; owner or editor)
 
 **Recently deleted**
 
@@ -108,6 +113,5 @@ Copies of recipes the junk filter deleted, kept in `deleted-recipes/` next to st
 
 - `GET /health`
 - `GET /metrics/overview`
-- `GET /metrics/quality`
 - `GET /about/meta`
 - `GET /debug-log`

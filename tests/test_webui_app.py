@@ -1,49 +1,15 @@
 from __future__ import annotations
 
 import importlib
-import json
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-
-def _write_json(path: Path, payload) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-
-
-def _seed_config_root(root: Path) -> None:
-    _taxonomy = {
-        "categories": [{"name": "Dinner"}],
-        "tags": [{"name": "Italian"}],
-        "cookbooks": [],
-        "labels": [],
-        "tools": [],
-        "units_aliases": [],
-    }
-    for name, data in _taxonomy.items():
-        # Write to both configs/taxonomy/ (legacy) and taxonomy/ (for create_app() seeding).
-        _write_json(root / "configs" / "taxonomy" / f"{name}.json", data)
-        _write_json(root / "taxonomy" / f"{name}.json", data)
-
-
-_CSRF = {"X-Requested-With": "XMLHttpRequest"}
-
-
-def _login(client: TestClient) -> None:
-    _login_as(client, "admin", "Secret-pass1")
-
-
-def _login_as(client: TestClient, username: str, password: str) -> None:
-    response = client.post(
-        "/cookdex/api/v1/auth/login",
-        json={"username": username, "password": password},
-        headers=_CSRF,
-    )
-    assert response.status_code == 200
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import login as _login
+from tests.webapp import login_as as _login_as
 
 
 def _use_session_token(client: TestClient, cookie_name: str, token: str | None) -> None:
@@ -52,24 +18,8 @@ def _use_session_token(client: TestClient, cookie_name: str, token: str | None) 
     client.cookies.set(cookie_name, token, path="/cookdex")
 
 
-def test_webui_auth_runs_settings_and_config(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-    monkeypatch.setenv("OPENAI_API_KEY", "placeholder-openai-key")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_webui_auth_runs_settings_and_config(make_app):
+    app, _ = make_app(OPENAI_API_KEY="placeholder-openai-key")
 
     with TestClient(app) as client:
         health = client.get("/cookdex/api/v1/health")
@@ -219,24 +169,9 @@ def test_webui_auth_runs_settings_and_config(tmp_path: Path, monkeypatch):
         assert unsupported_env.status_code == 422
 
 
-def test_schedule_once_and_interval_validation(tmp_path: Path, monkeypatch):
+def test_schedule_once_and_interval_validation(make_app):
     """Schedule creation: once type, interval validation, and rejected kinds."""
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+    app, _ = make_app()
 
     # Short datetime-local format: "YYYY-MM-DDTHH:MM" (no seconds)
     future_short = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
@@ -330,23 +265,8 @@ def test_schedule_once_and_interval_validation(tmp_path: Path, monkeypatch):
         assert once_id not in ids
 
 
-def test_schedule_update_supports_run_if_missed_and_task_options(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_schedule_update_supports_run_if_missed_and_task_options(make_app):
+    app, _ = make_app()
 
     future_short = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
 
@@ -389,22 +309,8 @@ def test_schedule_update_supports_run_if_missed_and_task_options(tmp_path: Path,
         assert payload["options"]["max_recipes"] == 3
 
 
-def test_session_cookie_includes_persistent_ttl(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("WEB_SESSION_TTL_SECONDS", "3600")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_session_cookie_includes_persistent_ttl(make_app):
+    app, _ = make_app(MEALIE_URL=None, MEALIE_API_KEY=None, WEB_SESSION_TTL_SECONDS="3600")
 
     with TestClient(app) as client:
         response = client.post(
@@ -423,23 +329,8 @@ def test_session_cookie_includes_persistent_ttl(tmp_path: Path, monkeypatch):
         assert abs((expires_at - expected).total_seconds()) < 10
 
 
-def test_schedule_validation_rejects_bad_payloads_without_persisting(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_schedule_validation_rejects_bad_payloads_without_persisting(make_app):
+    app, _ = make_app()
 
     past_run_at = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     future_run_at = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -507,23 +398,8 @@ def test_schedule_validation_rejects_bad_payloads_without_persisting(tmp_path: P
         assert schedule_after["schedule_data"]["run_at"] == future_run_at
 
 
-def test_legacy_invalid_schedule_surfaces_validation_error_and_clears_after_fix(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_legacy_invalid_schedule_surfaces_validation_error_and_clears_after_fix(make_app):
+    app, _ = make_app()
 
     with TestClient(app) as client:
         _login(client)
@@ -556,23 +432,8 @@ def test_legacy_invalid_schedule_surfaces_validation_error_and_clears_after_fix(
         assert repaired.json()["next_run_at"] is not None
 
 
-def test_schedules_for_retired_tasks_are_turned_off_with_a_reason(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_schedules_for_retired_tasks_are_turned_off_with_a_reason(make_app):
+    app, _ = make_app()
 
     with TestClient(app) as client:
         _login(client)
@@ -591,23 +452,8 @@ def test_schedules_for_retired_tasks_are_turned_off_with_a_reason(tmp_path: Path
         assert "no longer exists" in items["mystery"]["validation_error"]
 
 
-def test_owner_editor_rbac_and_role_changes_apply_on_next_request(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_owner_editor_rbac_and_role_changes_apply_on_next_request(make_app):
+    app, _ = make_app()
 
     with TestClient(app) as client:
         cookie_name = app.state.services.settings.cookie_name
@@ -671,23 +517,8 @@ def test_owner_editor_rbac_and_role_changes_apply_on_next_request(tmp_path: Path
         assert self_demote.status_code == 409
 
 
-def test_owner_confirmed_live_run_does_not_change_task_policy(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_owner_confirmed_live_run_does_not_change_task_policy(make_app):
+    app, _ = make_app()
 
     live = {"task_id": "ingredient-parse", "options": {"dry_run": False, "max_recipes": 1, "backup_first": False}}
 
@@ -739,23 +570,13 @@ def test_owner_confirmed_live_run_does_not_change_task_policy(tmp_path: Path, mo
         assert schedule.status_code == 403
 
 
-def test_master_key_auto_generated(tmp_path: Path, monkeypatch):
+def test_master_key_auto_generated(make_app, tmp_path: Path):
     """When MO_WEBUI_MASTER_KEY is unset, a key file is auto-generated next to the state DB."""
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
     db_path = tmp_path / "db" / "state.db"
-    monkeypatch.delenv("MO_WEBUI_MASTER_KEY", raising=False)
-    monkeypatch.delenv("MO_WEBUI_MASTER_KEY_FILE", raising=False)
-    monkeypatch.delenv("WEB_BOOTSTRAP_PASSWORD", raising=False)
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(db_path))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+    app, _ = make_app(
+        MO_WEBUI_MASTER_KEY=None, MO_WEBUI_MASTER_KEY_FILE=None, WEB_BOOTSTRAP_PASSWORD=None,
+        MEALIE_URL=None, MEALIE_API_KEY=None, WEB_STATE_DB_PATH=str(db_path),
+    )
 
     key_file = db_path.parent / ".secrets" / ".master_key"
     assert key_file.exists(), "Auto-generated key file should exist"
@@ -763,7 +584,7 @@ def test_master_key_auto_generated(tmp_path: Path, monkeypatch):
     assert len(first_key) > 0
 
     # Second startup reuses the same key
-    importlib.reload(app_module)
+    app_module = importlib.reload(importlib.import_module("cookdex.webui_server.app"))
     app_module.create_app()
     assert key_file.read_text(encoding="utf-8").strip() == first_key
 
@@ -776,21 +597,8 @@ def test_master_key_auto_generated(tmp_path: Path, monkeypatch):
         assert bootstrap.json()["setup_required"] is True
 
 
-def test_webui_first_time_registration_without_bootstrap_password(tmp_path: Path, monkeypatch, capsys):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.delenv("WEB_BOOTSTRAP_PASSWORD", raising=False)
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_webui_first_time_registration_without_bootstrap_password(make_app, capsys):
+    app, _ = make_app(WEB_BOOTSTRAP_PASSWORD=None, MEALIE_URL=None, MEALIE_API_KEY=None)
 
     with TestClient(app) as client:
         bootstrap_status = client.get("/cookdex/api/v1/auth/bootstrap-status")
@@ -838,21 +646,8 @@ def test_webui_first_time_registration_without_bootstrap_password(tmp_path: Path
         assert any(item["username"] == "admin" for item in users.json()["items"])
 
 
-def test_forced_password_reset_blocks_other_endpoints_until_changed(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_forced_password_reset_blocks_other_endpoints_until_changed(make_app):
+    app, _ = make_app(MEALIE_URL=None, MEALIE_API_KEY=None)
 
     with TestClient(app) as client:
         _login(client)
@@ -888,21 +683,8 @@ def test_forced_password_reset_blocks_other_endpoints_until_changed(tmp_path: Pa
         assert allowed.status_code == 200
 
 
-def test_csrf_middleware_rejects_missing_header(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_csrf_middleware_rejects_missing_header(make_app):
+    app, _ = make_app(MEALIE_URL=None, MEALIE_API_KEY=None)
 
     with TestClient(app) as client:
         # POST without CSRF header should be rejected
@@ -918,23 +700,8 @@ def test_csrf_middleware_rejects_missing_header(tmp_path: Path, monkeypatch):
         assert health.status_code == 200
 
 
-def test_weak_master_key_blocks_secret_storage(tmp_path: Path, monkeypatch):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", "changeme")
-    monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", "Secret-pass1")
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9000/api")
-    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
-
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    app = app_module.create_app()
+def test_weak_master_key_blocks_secret_storage(make_app):
+    app, _ = make_app(MO_WEBUI_MASTER_KEY="changeme")
 
     with TestClient(app) as client:
         _login(client)

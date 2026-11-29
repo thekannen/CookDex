@@ -8,8 +8,9 @@ from fastapi.testclient import TestClient
 from cookdex.recipe_dredger import sites as suggested
 from cookdex.recipe_dredger.storage import DredgerStore
 
-from tests.test_webui_app import _CSRF
-from tests.test_webui_library import _login, _make_app
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import login as _login
+from tests.webapp import make_app as _make_app
 
 API = "/cookdex/api/v1"
 
@@ -146,7 +147,7 @@ def test_suggestions_only_add_listed_sites(tmp_path, monkeypatch):
 
 
 def test_an_editor_cant_accept_the_terms(tmp_path, monkeypatch):
-    from tests.test_webui_app import _login_as
+    from tests.webapp import login_as as _login_as
 
     app, _store = _app(tmp_path, monkeypatch)
     with TestClient(app) as client:

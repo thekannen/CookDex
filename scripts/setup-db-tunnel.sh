@@ -29,6 +29,13 @@ step()  { echo -e "\n${BOLD}── Step $1 ──${RESET}"; }
 KEY_NAME="cookdex_mealie"
 KEY_PATH="$HOME/.ssh/$KEY_NAME"
 CONTAINER_KEY_PATH="/app/.ssh/$KEY_NAME"
+DEFAULT_SSH_USER="cookdex-tunnel"
+DB_PORT=5432
+# What the key may do on the Mealie host: forward to the database port, and no
+# terminal, agent or X11. Both names are listed because sshd compares them as
+# text, and CookDex may ask for either. "restrict" doesn't stop commands, so
+# the user itself should have no special rights.
+KEY_OPTIONS="restrict,port-forwarding,permitopen=\"127.0.0.1:$DB_PORT\",permitopen=\"localhost:$DB_PORT\""
 COMPOSE_FILES=("compose.yaml" "compose.yml" "compose.ghcr.yml" "docker-compose.yaml" "docker-compose.yml")
 
 # ── Find CookDex directory ──────────────────────────────────────
@@ -110,11 +117,15 @@ fi
 
 echo ""
 echo -e "Enter the ${BOLD}SSH username${RESET} on that machine."
-echo -e "${DIM}This user needs to be able to run 'docker' commands on the Mealie host.${RESET}"
+echo -e "${DIM}Use a user made only for this, with no sudo and not in the docker group.${RESET}"
+echo -e "${DIM}To create one, run these on the Mealie host:${RESET}"
 echo ""
-echo -e -n "${BOLD}SSH user${RESET} ${DIM}(default: root)${RESET}: "
+echo "      sudo useradd --create-home --shell /bin/sh $DEFAULT_SSH_USER"
+echo "      sudo passwd $DEFAULT_SSH_USER"
+echo ""
+echo -e -n "${BOLD}SSH user${RESET} ${DIM}(default: $DEFAULT_SSH_USER)${RESET}: "
 read -r SSH_USER
-SSH_USER="${SSH_USER:-root}"
+SSH_USER="${SSH_USER:-$DEFAULT_SSH_USER}"
 
 ok "Will connect as ${BOLD}$SSH_USER@$MEALIE_HOST${RESET}"
 
@@ -133,16 +144,29 @@ fi
 
 echo ""
 info "Copying public key to $SSH_USER@$MEALIE_HOST..."
-echo -e "${DIM}You'll be asked for $SSH_USER's password — this is the only time.${RESET}"
+echo -e "${DIM}You may be asked for $SSH_USER's password.${RESET}"
 echo ""
 
-if ssh-copy-id -i "${KEY_PATH}.pub" "$SSH_USER@$MEALIE_HOST" 2>/dev/null; then
-  ok "Public key installed"
+# ssh-copy-id can't add options, so the line is written here. Any earlier line
+# for this key is replaced: sshd uses the first one that matches.
+AUTH_LINE="$KEY_OPTIONS $(cat "${KEY_PATH}.pub")"
+read -r _ KEY_BLOB KEY_COMMENT < "${KEY_PATH}.pub"
+REMOTE_INSTALL="umask 077; mkdir -p ~/.ssh && cd ~/.ssh && touch authorized_keys \
+  && { grep -vF '$KEY_BLOB' authorized_keys > authorized_keys.cookdex; [ \$? -le 1 ]; } \
+  && cat >> authorized_keys.cookdex && cat authorized_keys.cookdex > authorized_keys \
+  && rm authorized_keys.cookdex && chmod 700 . && chmod 600 authorized_keys"
+
+if printf '%s\n' "$AUTH_LINE" | ssh -i "$KEY_PATH" "$SSH_USER@$MEALIE_HOST" "$REMOTE_INSTALL"; then
+  ok "Public key installed (limited to port $DB_PORT)"
 else
-  warn "ssh-copy-id failed. Trying manual method..."
-  cat "${KEY_PATH}.pub" | ssh "$SSH_USER@$MEALIE_HOST" \
-    "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
-  ok "Public key installed (manual method)"
+  err "Could not install the key. Add this line to ~$SSH_USER/.ssh/authorized_keys on the Mealie host, then run this script again:"
+  echo "      $AUTH_LINE"
+  exit 1
+fi
+
+if [ "$SSH_USER" != "root" ]; then
+  echo -e "${DIM}Earlier versions of this script used root. If you ran one, remove the${RESET}"
+  echo -e "${DIM}'$KEY_COMMENT' key from /root/.ssh/authorized_keys on the Mealie host.${RESET}"
 fi
 
 echo ""
@@ -263,6 +287,10 @@ echo -e "  1. Open CookDex in your browser"
 echo -e "  2. Go to ${BOLD}Settings${RESET} → click ${BOLD}Auto-detect DB${RESET}"
 echo -e "  3. Click ${BOLD}Apply Changes${RESET}, then ${BOLD}Test DB${RESET} to confirm"
 echo ""
-echo -e "  ${DIM}CookDex will SSH into $MEALIE_HOST, find your Mealie"
-echo -e "  database, and fill in all credentials automatically.${RESET}"
+echo -e "  ${DIM}Auto-detect reads Mealie's config over SSH, so it only works if"
+echo -e "  $SSH_USER can read it. If it can't, enter the database details yourself.${RESET}"
+echo ""
+echo -e "  ${DIM}The key only reaches localhost:$DB_PORT on $MEALIE_HOST, so use localhost"
+echo -e "  as the database host. For any other address or port, edit permitopen"
+echo -e "  in $SSH_USER's authorized_keys (running this script again resets it).${RESET}"
 echo ""

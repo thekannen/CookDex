@@ -20,12 +20,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from .atomic_write import atomic_write_text
 
 # Bump when the prompts change, so old answers aren't reused for new prompts.
 PROMPT_VERSION = 1
@@ -45,12 +46,8 @@ def valid_run_id(value: object) -> bool:
 
 
 def _write_json(path: Path, data: Any) -> None:
-    """Write through a temp file so a crash never leaves half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with tmp.open("w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False)
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False))
 
 
 class SuggestionCache:

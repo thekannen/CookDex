@@ -9,16 +9,16 @@ from typing import Any
 from rapidfuzz import fuzz
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import (
     env_or_config,
     require_int,
-    resolve_mealie_api_key,
-    resolve_mealie_url,
     resolve_repo_path,
     to_bool,
 )
 from .merge_checkpoint import MergeCheckpointMixin
 from .reporting import emit_summary
+from .taxonomy_duplicates import PENDING_REPOINTS, CookbookRepointer
 
 
 @dataclass
@@ -29,8 +29,6 @@ class FoodMergeAction:
     target_name: str
     group_id: str
     normalized_name: str
-    source_usage: int
-    target_usage: int
 
 
 class FoodsCleanupManager(MergeCheckpointMixin):
@@ -54,35 +52,6 @@ class FoodsCleanupManager(MergeCheckpointMixin):
         self.allow_fuzzy = allow_fuzzy
         self.checkpoint_path = self.checkpoint_dir / "foods_cleanup_checkpoint.json"
 
-    def build_food_usage(self, recipes: list[dict[str, Any]]) -> dict[str, int]:
-        usage: dict[str, int] = {}
-        for recipe in recipes:
-            recipe_ingredients = recipe.get("recipeIngredient")
-            if isinstance(recipe_ingredients, list):
-                for item in recipe_ingredients:
-                    if not isinstance(item, dict):
-                        continue
-                    food = item.get("food")
-                    if not isinstance(food, dict):
-                        continue
-                    food_id = str(food.get("id") or "").strip()
-                    if not food_id:
-                        continue
-                    usage[food_id] = usage.get(food_id, 0) + 1
-            ingredients = recipe.get("ingredients")
-            if isinstance(ingredients, list):
-                for item in ingredients:
-                    if not isinstance(item, dict):
-                        continue
-                    food = item.get("food")
-                    if not isinstance(food, dict):
-                        continue
-                    food_id = str(food.get("id") or "").strip()
-                    if not food_id:
-                        continue
-                    usage[food_id] = usage.get(food_id, 0) + 1
-        return usage
-
     def build_duplicate_groups(self, foods: list[dict[str, Any]]) -> dict[tuple[str, str], list[dict[str, Any]]]:
         groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for food in foods:
@@ -99,40 +68,27 @@ class FoodsCleanupManager(MergeCheckpointMixin):
         return {key: value for key, value in groups.items() if len(value) > 1}
 
     @staticmethod
-    def choose_canonical(candidates: list[dict[str, Any]], usage: dict[str, int]) -> dict[str, Any]:
-        ranked = sorted(
-            candidates,
-            key=lambda item: (
-                -usage.get(str(item.get("id") or ""), 0),
-                str(item.get("id") or ""),
-            ),
-        )
-        return ranked[0]
+    def choose_canonical(candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        """The food with the lowest id: Mealie's food list says nothing about use."""
+        return min(candidates, key=lambda item: str(item.get("id") or ""))
 
-    def build_merge_plan(self, foods: list[dict[str, Any]], usage: dict[str, int]) -> list[FoodMergeAction]:
+    def build_merge_plan(self, foods: list[dict[str, Any]]) -> list[FoodMergeAction]:
         plan: list[FoodMergeAction] = []
-        groups = self.build_duplicate_groups(foods)
-        for (group_id, normalized_name), candidates in groups.items():
-            canonical = self.choose_canonical(candidates, usage)
+        for (group_id, normalized_name), candidates in self.build_duplicate_groups(foods).items():
+            canonical = self.choose_canonical(candidates)
             target_id = str(canonical.get("id") or "")
-            target_name = str(canonical.get("name") or "")
-            target_usage = usage.get(target_id, 0)
             for item in candidates:
                 source_id = str(item.get("id") or "")
                 if source_id == target_id:
                     continue
-                source_name = str(item.get("name") or "")
-                source_usage = usage.get(source_id, 0)
                 plan.append(
                     FoodMergeAction(
                         source_id=source_id,
-                        source_name=source_name,
+                        source_name=str(item.get("name") or ""),
                         target_id=target_id,
-                        target_name=target_name,
+                        target_name=str(canonical.get("name") or ""),
                         group_id=group_id,
                         normalized_name=normalized_name,
-                        source_usage=source_usage,
-                        target_usage=target_usage,
                     )
                 )
         return sorted(plan, key=lambda action: (action.normalized_name, action.group_id, action.source_id))
@@ -184,14 +140,17 @@ class FoodsCleanupManager(MergeCheckpointMixin):
         dup_groups = self.build_duplicate_groups(foods)
         num_groups = len(dup_groups)
 
-        # Only fetch recipes for usage counts when duplicates actually exist.
+        # Mealie's recipe list carries no ingredients, so it can't say which
+        # food is used most, and counting each food would mean a request per
+        # food. The kept food is the one with the lowest id; say so.
         if dup_groups:
-            recipes = self.client.get_recipes(per_page=1000)
-            usage = self.build_food_usage(recipes)
-        else:
-            usage = {}
+            print(
+                "[info] In each group of duplicates the food with the lowest id is kept; "
+                "CookDex doesn't count how many recipes use each one.",
+                flush=True,
+            )
 
-        plan = self.build_merge_plan(foods, usage)
+        plan = self.build_merge_plan(foods)
         fuzzy_candidates = self.build_fuzzy_candidates(foods)
 
         checkpoint = self.load_checkpoint()
@@ -203,6 +162,11 @@ class FoodsCleanupManager(MergeCheckpointMixin):
         total_plan = len(plan)
 
         executable = self.apply and not self.dry_run
+        # Cookbook filters can name foods; keep them on the kept food.
+        repointer = CookbookRepointer(self.client, self.checkpoint_dir / PENDING_REPOINTS) if executable else None
+        if repointer is not None:
+            food_ids = {str(food.get("id") or "") for food in foods}
+            repointer.resume_pending(lambda kind: food_ids if kind == "foods" else None)
         for idx, action in enumerate(plan, 1):
             if action.source_id in checkpoint:
                 skipped_checkpoint += 1
@@ -217,14 +181,16 @@ class FoodsCleanupManager(MergeCheckpointMixin):
                 "target_name": action.target_name,
                 "group_id": action.group_id,
                 "normalized_name": action.normalized_name,
-                "source_usage": action.source_usage,
-                "target_usage": action.target_usage,
                 "mode": "apply" if executable else "plan",
             }
 
             if executable:
                 try:
-                    self.client.merge_food(action.source_id, action.target_id)
+                    repointer.merge_and_repoint(
+                        "foods", action.source_id, action.target_id,
+                        lambda: self.client.merge_food(action.source_id, action.target_id),
+                        lambda: {str(food.get("id") or "") for food in self.client.list_foods(per_page=1000)},
+                    )
                     applied += 1
                     applied_source_ids.add(action.source_id)
                     entry["status"] = "merged"
@@ -261,6 +227,7 @@ class FoodsCleanupManager(MergeCheckpointMixin):
                 "actions_applied": applied,
                 "actions_failed": failed,
                 "checkpoint_skipped": skipped_checkpoint,
+                **{f"cookbooks_{key}": value for key, value in (repointer.stats if repointer else {}).items()},
                 "mode": "apply" if executable else "audit",
                 "allow_fuzzy": self.allow_fuzzy,
             },
@@ -270,7 +237,7 @@ class FoodsCleanupManager(MergeCheckpointMixin):
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2))
         s = report["summary"]
         print(
             f"[done] {s['merge_candidates_total']} merge candidate(s) across "
@@ -285,6 +252,9 @@ class FoodsCleanupManager(MergeCheckpointMixin):
             "Applied": s["actions_applied"],
             "Failed": s["actions_failed"],
             "Skipped (checkpoint)": s["checkpoint_skipped"],
+            **({"Cookbooks Repointed": s["cookbooks_repointed"]} if s.get("cookbooks_repointed") else {}),
+            **({"Cookbooks Failed": s["cookbooks_failed"]} if s.get("cookbooks_failed") else {}),
+            **({"Merges Unchecked In Cookbooks": s["cookbooks_unchecked"]} if s.get("cookbooks_unchecked") else {}),
             "Mode": s["mode"],
         })
         return report
@@ -300,22 +270,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-actions",
         type=int,
         default=require_int(
-            env_or_config("MAX_ACTIONS_PER_STAGE", "maintenance.max_actions_per_stage", 250, int),
+            env_or_config("MAX_ACTIONS_PER_STAGE", 250, int),
             "maintenance.max_actions_per_stage",
         ),
     )
     cleanup.add_argument(
         "--report-file",
-        default=str(env_or_config("FOODS_REPORT_FILE", "foods.report_file", "reports/foods_cleanup_report.json")),
+        default=str(env_or_config("FOODS_REPORT_FILE", "reports/foods_cleanup_report.json")),
     )
     cleanup.add_argument(
         "--checkpoint-dir",
-        default=str(env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")),
+        default=str(env_or_config("CHECKPOINT_DIR", "cache/maintenance")),
     )
     cleanup.add_argument(
         "--allow-fuzzy",
         action="store_true",
-        default=bool(env_or_config("FOODS_ALLOW_FUZZY", "foods.allow_fuzzy", False, to_bool)),
+        default=bool(env_or_config("FOODS_ALLOW_FUZZY", False, to_bool)),
         help="Report fuzzy candidates in addition to exact duplicates.",
     )
     return parser
@@ -326,17 +296,11 @@ def main() -> int:
     if args.command != "cleanup":
         raise RuntimeError(f"Unsupported command: {args.command}")
 
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
 
-    client = MealieApiClient(
-        base_url=resolve_mealie_url(),
-        api_key=resolve_mealie_api_key(required=True),
-        timeout_seconds=60,
-        retries=3,
-        backoff_seconds=0.4,
-    )
+    client = MealieApiClient.from_env()
 
     manager = FoodsCleanupManager(
         client,
@@ -348,7 +312,9 @@ def main() -> int:
         allow_fuzzy=bool(args.allow_fuzzy),
     )
     report = manager.run()
-    return 1 if report["summary"]["actions_failed"] else 0
+    s = report["summary"]
+    # A cookbook left on a merged-away food is a failure too, as in the other merge jobs.
+    return 1 if s["actions_failed"] or s.get("cookbooks_failed") or s.get("cookbooks_unchecked") else 0
 
 
 if __name__ == "__main__":

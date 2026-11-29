@@ -16,6 +16,9 @@ Usage
     # Preview both layers (rules + AI if configured)
     python -m cookdex.tag_pipeline
 
+    # Write the changes (DRY_RUN=true still keeps it a preview)
+    python -m cookdex.tag_pipeline --apply
+
     # Rules only (no AI)
     python -m cookdex.tag_pipeline --skip-ai
 
@@ -32,14 +35,14 @@ import subprocess
 import sys
 import time
 
-from .config import ai_provider_ready, env_or_config, to_bool
+from .config import ai_provider_ready, env_or_config, preview_only
 from .reporting import fmt_elapsed
 
 
 def _resolve_ai_provider(explicit: str = "") -> tuple[str, str]:
     """Return (provider, reason_if_unusable) for the AI layer."""
     provider = str(
-        explicit or env_or_config("CATEGORIZER_PROVIDER", "categorizer.provider", "chatgpt")
+        explicit or env_or_config("CATEGORIZER_PROVIDER", "chatgpt")
     ).strip().lower()
     if not provider or provider in {"none", "off", "false", "0", "disabled"}:
         return "", "AI is turned off in Settings → AI"
@@ -58,6 +61,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["chatgpt", "ollama", "anthropic"],
         default=None,
         help="Override AI provider for Layer 2.",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write changes (the default is a preview). DRY_RUN=true keeps it a preview.",
     )
     parser.add_argument(
         "--skip-ai",
@@ -105,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = preview_only(args.apply)
     results: list[tuple[str, int]] = []
 
     # Layer 1: Rule-based tagging
@@ -134,6 +142,8 @@ def main() -> int:
         provider, reason = _resolve_ai_provider(args.provider or "")
         if provider:
             cmd = [sys.executable, "-m", "cookdex.recipe_categorizer", "--provider", provider]
+            if not dry_run:
+                cmd.append("--apply")
             if args.recat:
                 cmd.append("--recat")
             if args.max_recipes:

@@ -1,19 +1,19 @@
 {
   "errors": [],
-  "generated_at": "2026-07-25T15:12:09Z",
+  "generated_at": "2026-11-29T02:50:25Z",
   "metrics": {
     "_totals": {
-      "CONFIDENCE.HIGH": 46,
+      "CONFIDENCE.HIGH": 39,
       "CONFIDENCE.LOW": 7,
-      "CONFIDENCE.MEDIUM": 30,
+      "CONFIDENCE.MEDIUM": 38,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 48,
-      "SEVERITY.MEDIUM": 35,
+      "SEVERITY.LOW": 45,
+      "SEVERITY.MEDIUM": 39,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 18293,
+      "loc": 25994,
       "nosec": 0,
-      "skipped_tests": 0
+      "skipped_tests": 3
     },
     "src/cookdex/__init__.py": {
       "CONFIDENCE.HIGH": 0,
@@ -37,7 +37,20 @@
       "SEVERITY.LOW": 1,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 367,
+      "loc": 662,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/atomic_write.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 25,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -50,37 +63,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 169,
+      "loc": 133,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/categorizer_core.py": {
-      "CONFIDENCE.HIGH": 1,
-      "CONFIDENCE.LOW": 2,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 1,
-      "SEVERITY.MEDIUM": 2,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 1179,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "src/cookdex/config.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 100,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "src/cookdex/cookbook_filters.py": {
+    "src/cookdex/categorize_preview.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -93,7 +80,20 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/cookbook_manager.py": {
+    "src/cookdex/categorizer_core.py": {
+      "CONFIDENCE.HIGH": 1,
+      "CONFIDENCE.LOW": 2,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 1,
+      "SEVERITY.MEDIUM": 2,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 1415,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/config.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -102,7 +102,20 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 361,
+      "loc": 200,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/cookbook_filters.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 218,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -115,20 +128,33 @@
       "SEVERITY.LOW": 2,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 378,
+      "loc": 361,
       "nosec": 0,
       "skipped_tests": 0
     },
     "src/cookdex/db_client.py": {
-      "CONFIDENCE.HIGH": 4,
+      "CONFIDENCE.HIGH": 2,
       "CONFIDENCE.LOW": 5,
-      "CONFIDENCE.MEDIUM": 19,
+      "CONFIDENCE.MEDIUM": 21,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 4,
-      "SEVERITY.MEDIUM": 24,
+      "SEVERITY.LOW": 2,
+      "SEVERITY.MEDIUM": 26,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 566,
+      "loc": 822,
+      "nosec": 0,
+      "skipped_tests": 2
+    },
+    "src/cookdex/deleted_recipes.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 562,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -141,7 +167,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 350,
+      "loc": 284,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -154,11 +180,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 860,
+      "loc": 1424,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/labels_manager.py": {
+    "src/cookdex/kept_recipes.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -167,7 +193,20 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 204,
+      "loc": 42,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/local_ingredient_parser.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 281,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -180,11 +219,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 115,
+      "loc": 240,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/plugin_server.py": {
+    "src/cookdex/mealie_placeholders.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -193,59 +232,111 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 7,
+      "loc": 36,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/mealie_slots.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 162,
+      "nosec": 0,
+      "skipped_tests": 1
+    },
+    "src/cookdex/merge_checkpoint.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 30,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/organize_apply.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 529,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/organize_plan.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 11,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/providers/__init__.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 33,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/providers/base.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 167,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/providers/mealie.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 1,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 1,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 469,
       "nosec": 0,
       "skipped_tests": 0
     },
     "src/cookdex/recipe_categorizer.py": {
-      "CONFIDENCE.HIGH": 8,
+      "CONFIDENCE.HIGH": 4,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 8,
+      "SEVERITY.LOW": 4,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 501,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "src/cookdex/recipe_categorizer_anthropic.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 5,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "src/cookdex/recipe_categorizer_chatgpt.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 5,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "src/cookdex/recipe_categorizer_ollama.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 5,
+      "loc": 563,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -258,7 +349,7 @@
       "SEVERITY.LOW": 1,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 235,
+      "loc": 388,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -284,7 +375,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 338,
+      "loc": 427,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -297,7 +388,7 @@
       "SEVERITY.LOW": 2,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 105,
+      "loc": 159,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -310,7 +401,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 171,
+      "loc": 105,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -323,7 +414,7 @@
       "SEVERITY.LOW": 1,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 140,
+      "loc": 135,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -362,7 +453,7 @@
       "SEVERITY.LOW": 3,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 145,
+      "loc": 163,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -375,20 +466,20 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 24,
+      "loc": 58,
       "nosec": 0,
       "skipped_tests": 0
     },
     "src/cookdex/recipe_dredger/storage.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 2,
+      "CONFIDENCE.MEDIUM": 3,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
       "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 2,
+      "SEVERITY.MEDIUM": 3,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 255,
+      "loc": 315,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -401,7 +492,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 44,
+      "loc": 58,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -414,20 +505,20 @@
       "SEVERITY.LOW": 2,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 240,
+      "loc": 300,
       "nosec": 0,
       "skipped_tests": 0
     },
     "src/cookdex/recipe_junk_filter.py": {
-      "CONFIDENCE.HIGH": 1,
+      "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 1,
+      "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 331,
+      "loc": 733,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -440,7 +531,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 241,
+      "loc": 591,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -453,20 +544,72 @@
       "SEVERITY.LOW": 1,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 290,
+      "loc": 327,
       "nosec": 0,
       "skipped_tests": 0
     },
     "src/cookdex/recipe_reimporter.py": {
       "CONFIDENCE.HIGH": 1,
       "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 1,
+      "CONFIDENCE.MEDIUM": 2,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
       "SEVERITY.LOW": 1,
-      "SEVERITY.MEDIUM": 1,
+      "SEVERITY.MEDIUM": 2,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 500,
+      "loc": 566,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/recipe_restore.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 42,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/recipe_text_cache.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 130,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/recipe_times.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 63,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/reporting.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 143,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -479,7 +622,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 565,
+      "loc": 622,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -492,7 +635,20 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 1,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 185,
+      "loc": 225,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/starter_packs.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 101,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -505,7 +661,7 @@
       "SEVERITY.LOW": 3,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 134,
+      "loc": 150,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -522,7 +678,7 @@
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/taxonomy_manager.py": {
+    "src/cookdex/taxonomy_duplicates.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -531,33 +687,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 381,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "src/cookdex/taxonomy_store.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 107,
-      "nosec": 0,
-      "skipped_tests": 0
-    },
-    "src/cookdex/tools_manager.py": {
-      "CONFIDENCE.HIGH": 0,
-      "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
-      "CONFIDENCE.UNDEFINED": 0,
-      "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
-      "SEVERITY.MEDIUM": 0,
-      "SEVERITY.UNDEFINED": 0,
-      "loc": 401,
+      "loc": 540,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -570,7 +700,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 387,
+      "loc": 403,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -583,7 +713,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 56,
+      "loc": 62,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -609,11 +739,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 204,
+      "loc": 326,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/webui_server/config_files.py": {
+    "src/cookdex/webui_server/automations.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -622,17 +752,17 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 53,
+      "loc": 388,
       "nosec": 0,
       "skipped_tests": 0
     },
     "src/cookdex/webui_server/db_detect.py": {
       "CONFIDENCE.HIGH": 5,
       "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 4,
+      "CONFIDENCE.MEDIUM": 6,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 5,
+      "SEVERITY.LOW": 7,
       "SEVERITY.MEDIUM": 4,
       "SEVERITY.UNDEFINED": 0,
       "loc": 516,
@@ -642,13 +772,13 @@
     "src/cookdex/webui_server/deps.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
-      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.MEDIUM": 1,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 0,
+      "SEVERITY.LOW": 1,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 185,
+      "loc": 285,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -661,7 +791,33 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 278,
+      "loc": 337,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/kept.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 45,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/lanes.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 66,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -678,6 +834,19 @@
       "nosec": 0,
       "skipped_tests": 0
     },
+    "src/cookdex/webui_server/migrations.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 184,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
     "src/cookdex/webui_server/rate_limit.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
@@ -687,7 +856,20 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 81,
+      "loc": 88,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/responsible_use.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 79,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -713,11 +895,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 105,
+      "loc": 114,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/webui_server/routers/config.py": {
+    "src/cookdex/webui_server/routers/automations.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -726,7 +908,46 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 229,
+      "loc": 218,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/routers/deleted.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 91,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/routers/discover.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 177,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/routers/library.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 385,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -739,7 +960,33 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 355,
+      "loc": 320,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/routers/organize.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 340,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/routers/provider.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 59,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -752,7 +999,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 143,
+      "loc": 178,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -765,7 +1012,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 114,
+      "loc": 123,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -778,7 +1025,7 @@
       "SEVERITY.LOW": 1,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 630,
+      "loc": 704,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -795,6 +1042,19 @@
       "nosec": 0,
       "skipped_tests": 0
     },
+    "src/cookdex/webui_server/run_grading.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 58,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
     "src/cookdex/webui_server/runner.py": {
       "CONFIDENCE.HIGH": 4,
       "CONFIDENCE.LOW": 0,
@@ -804,20 +1064,20 @@
       "SEVERITY.LOW": 4,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 397,
+      "loc": 652,
       "nosec": 0,
       "skipped_tests": 0
     },
     "src/cookdex/webui_server/scheduler.py": {
-      "CONFIDENCE.HIGH": 2,
+      "CONFIDENCE.HIGH": 3,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 2,
+      "SEVERITY.LOW": 3,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 293,
+      "loc": 468,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -830,7 +1090,7 @@
       "SEVERITY.LOW": 1,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 137,
+      "loc": 105,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -856,20 +1116,46 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 1,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 234,
+      "loc": 227,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/webui_server/state.py": {
-      "CONFIDENCE.HIGH": 3,
+    "src/cookdex/webui_server/settings_migration.py": {
+      "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
       "CONFIDENCE.UNDEFINED": 0,
       "SEVERITY.HIGH": 0,
-      "SEVERITY.LOW": 3,
+      "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 906,
+      "loc": 83,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/setup_code.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 44,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/state.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 914,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -882,11 +1168,11 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 1222,
+      "loc": 1475,
       "nosec": 0,
       "skipped_tests": 0
     },
-    "src/cookdex/webui_server/taxonomy_workspace.py": {
+    "src/cookdex/webui_server/taxonomy_io.py": {
       "CONFIDENCE.HIGH": 0,
       "CONFIDENCE.LOW": 0,
       "CONFIDENCE.MEDIUM": 0,
@@ -895,7 +1181,33 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 902,
+      "loc": 396,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/webui_server/update_check.py": {
+      "CONFIDENCE.HIGH": 0,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 0,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 70,
+      "nosec": 0,
+      "skipped_tests": 0
+    },
+    "src/cookdex/workflow_runner.py": {
+      "CONFIDENCE.HIGH": 2,
+      "CONFIDENCE.LOW": 0,
+      "CONFIDENCE.MEDIUM": 0,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 2,
+      "SEVERITY.MEDIUM": 0,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 127,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -908,16 +1220,16 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 422,
+      "loc": 437,
       "nosec": 0,
       "skipped_tests": 0
     }
   },
   "results": [
     {
-      "code": "691         names_text = \", \".join(names)\n692         return f\"\"\"\n693 You are a food recipe {role}.\n694 \n695 Select one or more {field} for each recipe from THIS LIST ONLY: {names_text}\n696 \n697 Return ONLY valid JSON. [{{\"slug\": \"recipe-slug\", {example}}}]\n698 Use empty arrays when nothing fits. No commentary.\n699 \n700 Recipes:\n701 {recipe_lines}\"\"\".strip()\n702 \n",
-      "col_offset": 15,
-      "end_col_offset": 17,
+      "code": "696         names_text = \", \".join(names)\n697         return f\"\"\"\n698 You are a food recipe {role}.\n699 \n700 Select one or more {field} for each recipe from THIS LIST ONLY: {names_text}\n701 \n702 Return ONLY valid JSON. [{{\"slug\": \"recipe-slug\", {example}}}]\n703 Use empty arrays when nothing fits. No commentary.\n704 \n705 Recipes:\n706 {recipe_lines}\"\"\".strip()\n707 \n",
+      "col_offset": 19,
+      "end_col_offset": 22,
       "filename": "src/cookdex/categorizer_core.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
@@ -926,27 +1238,27 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 692,
+      "line_number": 697,
       "line_range": [
-        692,
-        693,
-        694,
-        695,
-        696,
         697,
         698,
         699,
         700,
-        701
+        701,
+        702,
+        703,
+        704,
+        705,
+        706
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "708         recipe_lines = cls._format_recipe_lines(recipes)\n709         return f\"\"\"\n710 You are a food recipe classifier.\n711 \n712 For each recipe below, select matching items FROM THESE LISTS ONLY:\n713 1) Categories  2) Tags  3) Kitchen tools\n714 Use empty arrays when nothing fits. Do not invent new names. Return ONLY valid JSON.\n715 \n716 [{{\"slug\": \"recipe-slug\", \"categories\": [\"Dinner\"], \"tags\": [\"Quick\"], \"tools\": [\"Cast Iron Skillet\"]}}]\n717 \n718 Categories: {categories_text}\n719 Tags: {tags_text}\n720 Tools: {tools_text}\n721 \n722 Recipes:\n723 {recipe_lines}\"\"\".strip()\n724 \n",
-      "col_offset": 15,
-      "end_col_offset": 17,
+      "code": "713         recipe_lines = cls._format_recipe_lines(recipes)\n714         return f\"\"\"\n715 You are a food recipe classifier.\n716 \n717 For each recipe below, select matching items FROM THESE LISTS ONLY:\n718 1) Categories  2) Tags  3) Kitchen tools\n719 Categories are the course or meal: give every recipe the one category that fits best (a second only if it\n720 clearly belongs to two). Leave categories empty only for things that aren't dishes. Tags and tools: only\n721 ones that clearly apply; empty is fine. Never invent names that aren't in the lists. Return ONLY valid JSON.\n722 \n723 [{{\"slug\": \"recipe-slug\", \"categories\": [\"Dinner\"], \"tags\": [\"Quick\"], \"tools\": [\"Cast Iron Skillet\"]}}]\n724 \n725 Categories: {categories_text}\n726 Tags: {tags_text}\n727 Tools: {tools_text}\n728 \n729 Recipes:\n730 {recipe_lines}\"\"\".strip()\n731 \n",
+      "col_offset": 19,
+      "end_col_offset": 12,
       "filename": "src/cookdex/categorizer_core.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
@@ -955,13 +1267,8 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 709,
+      "line_number": 714,
       "line_range": [
-        709,
-        710,
-        711,
-        712,
-        713,
         714,
         715,
         716,
@@ -971,14 +1278,21 @@
         720,
         721,
         722,
-        723
+        723,
+        724,
+        725,
+        726,
+        727,
+        728,
+        729,
+        730
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "128             key_name = os.path.basename(ssh_key)\n129             for alt_dir in [\"/app/.ssh\", \"/tmp/.ssh-app\"]:\n130                 alt = os.path.join(alt_dir, key_name)\n",
+      "code": "283             key_name = os.path.basename(ssh_key)\n284             for alt_dir in [\"/app/.ssh\", \"/tmp/.ssh-app\"]:\n285                 alt = os.path.join(alt_dir, key_name)\n",
       "col_offset": 41,
       "end_col_offset": 56,
       "filename": "src/cookdex/db_client.py",
@@ -989,88 +1303,18 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Probable insecure usage of temp file/directory.",
-      "line_number": 129,
+      "line_number": 284,
       "line_range": [
-        129
+        284
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b108_hardcoded_tmp_directory.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b108_hardcoded_tmp_directory.html",
       "test_id": "B108",
       "test_name": "hardcoded_tmp_directory"
     },
     {
-      "code": "315 \n316         sql = f\"\"\"\n317             SELECT\n318                 r.id,\n319                 r.slug,\n320                 r.name,\n321                 r.description,\n322                 r.recipe_yield,\n323                 r.recipe_yield_quantity,\n324                 r.recipe_servings,\n325                 r.prep_time,\n326                 r.total_time,\n327                 r.perform_time,\n328                 r.cook_time,\n329                 COUNT(DISTINCT rtag.tag_id)  AS tag_count,\n330                 COUNT(DISTINCT rcat.category_id) AS cat_count,\n331                 COUNT(DISTINCT rtool.tool_id) AS tool_count,\n332                 n.calories,\n333                 COUNT(DISTINCT CASE WHEN ri.food_id IS NOT NULL THEN ri.id END) AS parsed_ingredient_count\n334             FROM recipes r\n335             LEFT JOIN recipes_to_tags       rtag  ON r.id = rtag.recipe_id\n336             LEFT JOIN recipes_to_categories rcat  ON r.id = rcat.recipe_id\n337             LEFT JOIN recipes_to_tools      rtool ON r.id = rtool.recipe_id\n338             LEFT JOIN recipe_nutrition      n     ON r.id = n.recipe_id\n339             LEFT JOIN recipes_ingredients   ri    ON r.id = ri.recipe_id\n340             {where}\n341             GROUP BY\n342                 r.id, r.slug, r.name, r.description,\n343                 r.recipe_yield, r.recipe_yield_quantity, r.recipe_servings,\n344                 r.prep_time, r.total_time, r.perform_time, r.cook_time,\n345                 n.calories\n346         \"\"\"\n347         rows = self._db.execute(sql, params).fetchall()\n",
-      "col_offset": 14,
-      "end_col_offset": 11,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "LOW",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 316,
-      "line_range": [
-        316,
-        317,
-        318,
-        319,
-        320,
-        321,
-        322,
-        323,
-        324,
-        325,
-        326,
-        327,
-        328,
-        329,
-        330,
-        331,
-        332,
-        333,
-        334,
-        335,
-        336,
-        337,
-        338,
-        339,
-        340,
-        341,
-        342,
-        343,
-        344,
-        345,
-        346
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "411 \n412                 sql = f\"UPDATE recipes SET {', '.join(sets)} WHERE {where}\"\n413                 self._db.execute(sql, tuple(vals))\n",
-      "col_offset": 22,
-      "end_col_offset": 75,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "LOW",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 412,
-      "line_range": [
-        412
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "433         row = self._db.execute(\n434             f\"SELECT id FROM tags WHERE group_id = {p} AND lower(name) = lower({p}) LIMIT 1\",\n435             (group_id, name),\n",
-      "col_offset": 12,
-      "end_col_offset": 92,
+      "code": "455             p = self._db.placeholder\n456             rows = self._db.execute(f\"SELECT recipe_id FROM {table} WHERE {column} = {p}\", (target_id,)).fetchall()\n457             linked = self._links[key] = {native(row[0]) for row in rows}\n",
+      "col_offset": 38,
+      "end_col_offset": 60,
       "filename": "src/cookdex/db_client.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1079,58 +1323,18 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 434,
+      "line_number": 456,
       "line_range": [
-        434
+        456
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "442         row = self._db.execute(\n443             f\"SELECT id FROM tools WHERE group_id = {p} AND lower(name) = lower({p}) LIMIT 1\",\n444             (group_id, name),\n",
-      "col_offset": 12,
-      "end_col_offset": 93,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 443,
-      "line_range": [
-        443
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "451         row = self._db.execute(\n452             f\"SELECT id FROM categories WHERE group_id = {p} AND lower(name) = lower({p}) LIMIT 1\",\n453             (group_id, name),\n",
-      "col_offset": 12,
-      "end_col_offset": 98,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 452,
-      "line_range": [
-        452
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "461         row = self._db.execute(\n462             f\"SELECT id FROM tags WHERE slug = {p} AND group_id = {p}\", (slug, group_id)\n463         ).fetchone()\n",
-      "col_offset": 12,
-      "end_col_offset": 70,
+      "code": "461             p = self._db.placeholder\n462             self._db.execute(f\"INSERT INTO {table} (recipe_id, {column}) VALUES ({p}, {p})\", (recipe_id, target_id))\n463         linked.add(recipe_id)\n",
+      "col_offset": 31,
+      "end_col_offset": 43,
       "filename": "src/cookdex/db_client.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1143,114 +1347,14 @@
       "line_range": [
         462
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "469         self._db.execute(\n470             f\"INSERT INTO tags (id, group_id, name, slug) VALUES ({p}, {p}, {p}, {p})\",\n471             (new_id, group_id, name, slug),\n",
-      "col_offset": 12,
-      "end_col_offset": 86,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 470,
-      "line_range": [
-        470
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "479         row = self._db.execute(\n480             f\"SELECT id FROM tools WHERE slug = {p} AND group_id = {p}\", (slug, group_id)\n481         ).fetchone()\n",
-      "col_offset": 12,
-      "end_col_offset": 71,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 480,
-      "line_range": [
-        480
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "487         self._db.execute(\n488             f\"INSERT INTO tools (id, group_id, name, slug, on_hand) VALUES ({p}, {p}, {p}, {p}, FALSE)\",\n489             (new_id, group_id, name, slug),\n",
-      "col_offset": 12,
-      "end_col_offset": 103,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 488,
-      "line_range": [
-        488
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "498         exists = self._db.execute(\n499             f\"SELECT 1 FROM recipes_to_tags WHERE recipe_id = {p} AND tag_id = {p}\",\n500             (recipe_id, tag_id),\n",
-      "col_offset": 12,
-      "end_col_offset": 83,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 499,
-      "line_range": [
-        499
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "503             self._db.execute(\n504                 f\"INSERT INTO recipes_to_tags (recipe_id, tag_id) VALUES ({p}, {p})\",\n505                 (recipe_id, tag_id),\n",
-      "col_offset": 16,
-      "end_col_offset": 84,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 504,
-      "line_range": [
-        504
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "538         params.append(min_matches)\n539         sql = f\"\"\"\n540             SELECT ri.recipe_id\n541             FROM recipes_ingredients ri\n542             JOIN recipes r ON r.id = ri.recipe_id\n543             JOIN ingredient_foods f ON ri.food_id = f.id\n544             WHERE {where}\n545             GROUP BY ri.recipe_id\n546             HAVING COUNT(DISTINCT f.id) >= {p}\n547         \"\"\"\n548         return [str(row[0]) for row in self._db.execute(sql, tuple(params)).fetchall()]\n",
-      "col_offset": 14,
-      "end_col_offset": 11,
+      "code": "532         # which is correct but grows multiplicatively with a large library.\n533         sql = f\"\"\"\n534             SELECT\n535                 r.id,\n536                 r.slug,\n537                 r.name,\n538                 r.description,\n539                 r.recipe_yield,\n540                 r.recipe_yield_quantity,\n541                 r.recipe_servings,\n542                 r.prep_time,\n543                 r.total_time,\n544                 r.perform_time,\n545                 {times},\n546                 COALESCE(tag.count_value, 0)  AS tag_count,\n547                 COALESCE(cat.count_value, 0)  AS cat_count,\n548                 COALESCE(tool.count_value, 0) AS tool_count,\n549                 n.calories,\n550                 COALESCE(ing.count_value, 0)  AS parsed_ingredient_count\n551             FROM recipes r\n552             LEFT JOIN (\n553                 SELECT recipe_id, COUNT(DISTINCT tag_id) AS count_value\n554                 FROM recipes_to_tags GROUP BY recipe_id\n555             ) tag  ON r.id = tag.recipe_id\n556             LEFT JOIN (\n557                 SELECT recipe_id, COUNT(DISTINCT category_id) AS count_value\n558                 FROM recipes_to_categories GROUP BY recipe_id\n559             ) cat  ON r.id = cat.recipe_id\n560             LEFT JOIN (\n561                 SELECT recipe_id, COUNT(DISTINCT tool_id) AS count_value\n562                 FROM recipes_to_tools GROUP BY recipe_id\n563             ) tool ON r.id = tool.recipe_id\n564             LEFT JOIN (\n565                 SELECT recipe_id, COUNT(DISTINCT id) AS count_value\n566                 FROM recipes_ingredients WHERE food_id IS NOT NULL GROUP BY recipe_id\n567             ) ing  ON r.id = ing.recipe_id\n568             LEFT JOIN recipe_nutrition n ON r.id = n.recipe_id\n569             {where}\n570         \"\"\"\n571         rows = self._db.execute(sql, params).fetchall()\n",
+      "col_offset": 18,
+      "end_col_offset": 16,
       "filename": "src/cookdex/db_client.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
@@ -1259,8 +1363,14 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 539,
+      "line_number": 533,
       "line_range": [
+        533,
+        534,
+        535,
+        536,
+        537,
+        538,
         539,
         540,
         541,
@@ -1269,16 +1379,39 @@
         544,
         545,
         546,
-        547
+        547,
+        548,
+        549,
+        550,
+        551,
+        552,
+        553,
+        554,
+        555,
+        556,
+        557,
+        558,
+        559,
+        560,
+        561,
+        562,
+        563,
+        564,
+        565,
+        566,
+        567,
+        568,
+        569,
+        570
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "574             params = (group_id, pattern, pattern)\n575         sql = f\"\"\"\n576             SELECT id\n577             FROM recipes\n578             WHERE group_id = {p}\n579               AND {where_text}\n580         \"\"\"\n581         return [str(row[0]) for row in self._db.execute(sql, params).fetchall()]\n",
-      "col_offset": 14,
-      "end_col_offset": 11,
+      "code": "636 \n637                 sql = f\"UPDATE recipes SET {', '.join(sets)} WHERE {where}\"\n638                 with self._db.savepoint(\"yield_update\"):\n",
+      "col_offset": 24,
+      "end_col_offset": 43,
       "filename": "src/cookdex/db_client.py",
       "issue_confidence": "LOW",
       "issue_cwe": {
@@ -1287,49 +1420,18 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 575,
+      "line_number": 637,
       "line_range": [
-        575,
-        576,
-        577,
-        578,
-        579,
-        580
+        637
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "589         p = self._db.placeholder\n590         sql = f\"\"\"\n591             SELECT DISTINCT inst.recipe_id\n592             FROM recipe_instructions inst\n593             JOIN recipes r ON r.id = inst.recipe_id\n594             WHERE r.group_id = {p}\n595               AND inst.text ~* {p}\n596         \"\"\"\n597         return [str(row[0]) for row in self._db.execute(sql, (group_id, pattern)).fetchall()]\n",
+      "code": "664         row = self._db.execute(\n665             f\"SELECT id FROM tags WHERE group_id = {p} AND lower(name) = lower({p}) LIMIT 1\",\n666             (group_id, name),\n",
       "col_offset": 14,
-      "end_col_offset": 11,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "LOW",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 590,
-      "line_range": [
-        590,
-        591,
-        592,
-        593,
-        594,
-        595,
-        596
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "604         exists = self._db.execute(\n605             f\"SELECT 1 FROM recipes_to_tools WHERE recipe_id = {p} AND tool_id = {p}\",\n606             (recipe_id, tool_id),\n",
-      "col_offset": 12,
-      "end_col_offset": 85,
+      "end_col_offset": 51,
       "filename": "src/cookdex/db_client.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1338,18 +1440,18 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 605,
+      "line_number": 665,
       "line_range": [
-        605
+        665
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "609             self._db.execute(\n610                 f\"INSERT INTO recipes_to_tools (recipe_id, tool_id) VALUES ({p}, {p})\",\n611                 (recipe_id, tool_id),\n",
-      "col_offset": 16,
-      "end_col_offset": 86,
+      "code": "673         row = self._db.execute(\n674             f\"SELECT id FROM tools WHERE group_id = {p} AND lower(name) = lower({p}) LIMIT 1\",\n675             (group_id, name),\n",
+      "col_offset": 14,
+      "end_col_offset": 52,
       "filename": "src/cookdex/db_client.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1358,118 +1460,18 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 610,
+      "line_number": 674,
       "line_range": [
-        610
+        674
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "618         row = self._db.execute(\n619             f\"SELECT id FROM categories WHERE slug = {p} AND group_id = {p}\", (slug, group_id)\n620         ).fetchone()\n",
-      "col_offset": 12,
-      "end_col_offset": 76,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 619,
-      "line_range": [
-        619
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "626         self._db.execute(\n627             f\"INSERT INTO categories (id, group_id, name, slug) VALUES ({p}, {p}, {p}, {p})\",\n628             (new_id, group_id, name, slug),\n",
-      "col_offset": 12,
-      "end_col_offset": 92,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 627,
-      "line_range": [
-        627
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "637         exists = self._db.execute(\n638             f\"SELECT 1 FROM recipes_to_categories WHERE recipe_id = {p} AND category_id = {p}\",\n639             (recipe_id, category_id),\n",
-      "col_offset": 12,
-      "end_col_offset": 94,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 638,
-      "line_range": [
-        638
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "642             self._db.execute(\n643                 f\"INSERT INTO recipes_to_categories (recipe_id, category_id) VALUES ({p}, {p})\",\n644                 (recipe_id, category_id),\n",
-      "col_offset": 16,
-      "end_col_offset": 95,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 643,
-      "line_range": [
-        643
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "676         p = self._db.placeholder\n677         row = self._db.execute(f\"SELECT id FROM recipes WHERE slug = {p}\", (slug,)).fetchone()\n678         if not row:\n",
-      "col_offset": 31,
-      "end_col_offset": 73,
-      "filename": "src/cookdex/db_client.py",
-      "issue_confidence": "MEDIUM",
-      "issue_cwe": {
-        "id": 89,
-        "link": "https://cwe.mitre.org/data/definitions/89.html"
-      },
-      "issue_severity": "MEDIUM",
-      "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 677,
-      "line_range": [
-        677
-      ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
-      "test_id": "B608",
-      "test_name": "hardcoded_sql_expressions"
-    },
-    {
-      "code": "682             try:\n683                 self._db.execute(f\"DELETE FROM {table} WHERE {col} = {p}\", (rid,))\n684             except Exception:\n",
-      "col_offset": 33,
-      "end_col_offset": 73,
+      "code": "682         row = self._db.execute(\n683             f\"SELECT id FROM categories WHERE group_id = {p} AND lower(name) = lower({p}) LIMIT 1\",\n684             (group_id, name),\n",
+      "col_offset": 14,
+      "end_col_offset": 57,
       "filename": "src/cookdex/db_client.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1482,13 +1484,376 @@
       "line_range": [
         683
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "685                 self._db.conn.rollback()\n686         self._db.execute(f\"DELETE FROM recipes WHERE id = {p}\", (rid,))\n687         self._db.commit()\n",
-      "col_offset": 25,
+      "code": "695         row = self._db.execute(\n696             f\"SELECT id FROM tags WHERE group_id = {p} AND (slug = {p} OR lower(name) = lower({p})) LIMIT 1\",\n697             (group_id, slug, name),\n",
+      "col_offset": 14,
+      "end_col_offset": 51,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 696,
+      "line_range": [
+        696
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "704         self._db.execute(\n705             f\"INSERT INTO tags (id, group_id, name, slug) VALUES ({p}, {p}, {p}, {p})\",\n706             (new_id, group_id, name, slug),\n",
+      "col_offset": 14,
+      "end_col_offset": 66,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 705,
+      "line_range": [
+        705
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "717         row = self._db.execute(\n718             f\"SELECT id FROM tools WHERE group_id = {p} AND (slug = {p} OR lower(name) = lower({p})) LIMIT 1\",\n719             (group_id, slug, name),\n",
+      "col_offset": 14,
+      "end_col_offset": 52,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 718,
+      "line_range": [
+        718
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "726         self._db.execute(\n727             f\"INSERT INTO tools (id, group_id, name, slug, on_hand) VALUES ({p}, {p}, {p}, {p}, FALSE)\",\n728             (new_id, group_id, name, slug),\n",
+      "col_offset": 14,
+      "end_col_offset": 76,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 727,
+      "line_range": [
+        727
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "766         params.append(min_matches)\n767         sql = f\"\"\"\n768             SELECT ri.recipe_id\n769             FROM recipes_ingredients ri\n770             JOIN recipes r ON r.id = ri.recipe_id\n771             JOIN ingredient_foods f ON ri.food_id = f.id\n772             WHERE {where}\n773             GROUP BY ri.recipe_id\n774             HAVING COUNT(DISTINCT f.id) >= {p}\n775         \"\"\"\n776         return [str(row[0]) for row in self._db.execute(sql, tuple(params)).fetchall()]\n",
+      "col_offset": 18,
+      "end_col_offset": 18,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 767,
+      "line_range": [
+        767,
+        768,
+        769,
+        770,
+        771,
+        772,
+        773,
+        774,
+        775
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "802             params = (group_id, pattern, pattern)\n803         sql = f\"\"\"\n804             SELECT id\n805             FROM recipes\n806             WHERE group_id = {p}\n807               AND {where_text}\n808         \"\"\"\n809         return [str(row[0]) for row in self._db.execute(sql, params).fetchall()]\n",
+      "col_offset": 18,
+      "end_col_offset": 29,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 803,
+      "line_range": [
+        803,
+        804,
+        805,
+        806,
+        807,
+        808
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "817         p = self._db.placeholder\n818         sql = f\"\"\"\n819             SELECT DISTINCT inst.recipe_id\n820             FROM recipe_instructions inst\n821             JOIN recipes r ON r.id = inst.recipe_id\n822             WHERE r.group_id = {p}\n823               AND inst.text ~* {p}\n824         \"\"\"\n825         return [str(row[0]) for row in self._db.execute(sql, (group_id, pattern)).fetchall()]\n",
+      "col_offset": 18,
+      "end_col_offset": 31,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "LOW",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 818,
+      "line_range": [
+        818,
+        819,
+        820,
+        821,
+        822,
+        823,
+        824
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "838         row = self._db.execute(\n839             f\"SELECT id FROM categories WHERE group_id = {p} AND (slug = {p} OR lower(name) = lower({p})) LIMIT 1\",\n840             (group_id, slug, name),\n",
+      "col_offset": 14,
+      "end_col_offset": 57,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 839,
+      "line_range": [
+        839
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "847         self._db.execute(\n848             f\"INSERT INTO categories (id, group_id, name, slug) VALUES ({p}, {p}, {p}, {p})\",\n849             (new_id, group_id, name, slug),\n",
+      "col_offset": 14,
+      "end_col_offset": 72,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 848,
+      "line_range": [
+        848
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "893         found = sum(\n894             int(self._db.execute(f\"SELECT COUNT(*) FROM {t} WHERE {c} LIKE '%-%'\").fetchone()[0]) for t, c in targets\n895         )\n",
+      "col_offset": 35,
+      "end_col_offset": 56,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 894,
+      "line_range": [
+        894
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "899             for table, column in targets:\n900                 self._db.execute(f\"UPDATE {table} SET {column} = lower(replace({column}, '-', '')) WHERE {column} LIKE '%-%'\")\n901             self._db.commit()\n",
+      "col_offset": 35,
+      "end_col_offset": 42,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 900,
+      "line_range": [
+        900
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "958         rows = self._db.execute(\n959             \"SELECT column_name FROM information_schema.columns \"\n960             f\"WHERE table_schema = current_schema() AND table_name = {p}\",\n961             (table,),\n",
+      "col_offset": 12,
+      "end_col_offset": 69,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 959,
+      "line_range": [
+        959,
+        960
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "982         group_id = self.get_group_id()\n983         row = self._db.execute(f\"SELECT id FROM recipes WHERE slug = {p} AND group_id = {p}\", (slug, group_id)).fetchone()\n984         if not row:\n",
+      "col_offset": 33,
+      "end_col_offset": 69,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 983,
+      "line_range": [
+        983
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "991                 self._db.execute(\n992                     f\"UPDATE recipes_ingredients SET note = \"\n993                     f\"(SELECT name FROM recipes WHERE id = {p}) \"\n994                     f\"WHERE referenced_recipe_id = {p} AND (note IS NULL OR note = '')\",\n995                     (rid, rid),\n",
+      "col_offset": 22,
+      "end_col_offset": 59,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 992,
+      "line_range": [
+        992,
+        993,
+        994
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "998                 if table in tables:\n999                     self._db.execute(f\"UPDATE {table} SET {col} = NULL WHERE {col} = {p}\", (rid,))\n1000             for table, col, parent in self._GRANDCHILD_TABLES:\n",
+      "col_offset": 39,
+      "end_col_offset": 46,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 999,
+      "line_range": [
+        999
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "1002                     self._db.execute(\n1003                         f\"DELETE FROM {table} WHERE {col} IN \"\n1004                         f\"(SELECT id FROM {parent} WHERE recipe_id = {p})\",\n1005                         (rid,),\n",
+      "col_offset": 26,
+      "end_col_offset": 38,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 1003,
+      "line_range": [
+        1003,
+        1004
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "1008                 if table in tables:\n1009                     self._db.execute(f\"DELETE FROM {table} WHERE {col} = {p}\", (rid,))\n1010             self._db.execute(f\"DELETE FROM recipes WHERE id = {p}\", (rid,))\n",
+      "col_offset": 39,
+      "end_col_offset": 51,
+      "filename": "src/cookdex/db_client.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 1009,
+      "line_range": [
+        1009
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "1009                     self._db.execute(f\"DELETE FROM {table} WHERE {col} = {p}\", (rid,))\n1010             self._db.execute(f\"DELETE FROM recipes WHERE id = {p}\", (rid,))\n1011             self._db.commit()\n",
+      "col_offset": 31,
       "end_col_offset": 62,
       "filename": "src/cookdex/db_client.py",
       "issue_confidence": "MEDIUM",
@@ -1498,18 +1863,18 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 686,
+      "line_number": 1010,
       "line_range": [
-        686
+        1010
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "153             for table in (\"dredger_imported\", \"dredger_rejects\", \"dredger_retry_queue\"):\n154                 row = conn.execute(f\"SELECT 1 FROM {table} WHERE url = ?\", (key,)).fetchone()\n155                 if row is not None:\n",
-      "col_offset": 35,
-      "end_col_offset": 73,
+      "code": "88                         select = \", \".join(columns)\n89                     rows = source.execute(f\"SELECT {select} FROM {table}\").fetchall()\n90                     if rows:\n",
+      "col_offset": 44,
+      "end_col_offset": 51,
       "filename": "src/cookdex/recipe_dredger/storage.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1518,18 +1883,18 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 154,
+      "line_number": 89,
       "line_range": [
-        154
+        89
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "275             cursor = conn.execute(\n276                 f\"UPDATE dredger_sites SET {', '.join(fields)} WHERE id = ?\",\n277                 values,\n",
-      "col_offset": 16,
-      "end_col_offset": 76,
+      "code": "206             for table in (\"dredger_imported\", \"dredger_rejects\", \"dredger_retry_queue\"):\n207                 row = conn.execute(f\"SELECT 1 FROM {table} WHERE url = ?\", (key,)).fetchone()\n208                 if row is not None:\n",
+      "col_offset": 37,
+      "end_col_offset": 51,
       "filename": "src/cookdex/recipe_dredger/storage.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1538,18 +1903,38 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 276,
+      "line_number": 207,
       "line_range": [
-        276
+        207
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "515             self._db._db.execute(\n516                 f\"UPDATE recipes SET slug = {p} WHERE id = {p}\",\n517                 (name_slug, recipe_id),\n",
-      "col_offset": 16,
-      "end_col_offset": 63,
+      "code": "222             for table in (\"dredger_imported\", \"dredger_rejects\", \"dredger_retry_queue\"):\n223                 known.update(str(row[0]) for row in conn.execute(f\"SELECT url FROM {table}\"))\n224         return known\n",
+      "col_offset": 67,
+      "end_col_offset": 83,
+      "filename": "src/cookdex/recipe_dredger/storage.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 223,
+      "line_range": [
+        223
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "582             taken = db.execute(\n583                 f\"SELECT 1 FROM recipes WHERE slug = {p} AND id <> {p} \"\n584                 f\"AND group_id = (SELECT group_id FROM recipes WHERE id = {p})\",\n585                 (name_slug, rid, rid),\n",
+      "col_offset": 18,
+      "end_col_offset": 53,
       "filename": "src/cookdex/recipe_reimporter.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1558,18 +1943,39 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 516,
+      "line_number": 583,
       "line_range": [
-        516
+        583,
+        584
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
     {
-      "code": "113                 db._db.execute(\n114                     f\"UPDATE recipes SET slug = {p} WHERE id = {p}\",\n115                     (expected, m[\"id\"]),\n",
-      "col_offset": 20,
-      "end_col_offset": 67,
+      "code": "591                 with db.savepoint(\"reimport_slug\"):\n592                     db.execute(f\"UPDATE recipes SET slug = {p} WHERE id = {p}\", (name_slug, rid))\n593                     if db.rowcount == 0:\n",
+      "col_offset": 33,
+      "end_col_offset": 59,
+      "filename": "src/cookdex/recipe_reimporter.py",
+      "issue_confidence": "MEDIUM",
+      "issue_cwe": {
+        "id": 89,
+        "link": "https://cwe.mitre.org/data/definitions/89.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Possible SQL injection vector through string-based query construction.",
+      "line_number": 592,
+      "line_range": [
+        592
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions"
+    },
+    {
+      "code": "122                 with db._db.savepoint(\"slug_fix\"):\n123                     db._db.execute(f\"UPDATE recipes SET slug = {p} WHERE id = {p}\", (expected, rid))\n124                     if db._db.rowcount != 1:\n",
+      "col_offset": 37,
+      "end_col_offset": 63,
       "filename": "src/cookdex/slug_repair.py",
       "issue_confidence": "MEDIUM",
       "issue_cwe": {
@@ -1578,11 +1984,11 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Possible SQL injection vector through string-based query construction.",
-      "line_number": 114,
+      "line_number": 123,
       "line_range": [
-        114
+        123
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b608_hardcoded_sql_expressions.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html",
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions"
     },
@@ -1606,7 +2012,7 @@
         192,
         193
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b108_hardcoded_tmp_directory.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b108_hardcoded_tmp_directory.html",
       "test_id": "B108",
       "test_name": "hardcoded_tmp_directory"
     },
@@ -1626,7 +2032,7 @@
       "line_range": [
         297
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b108_hardcoded_tmp_directory.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b108_hardcoded_tmp_directory.html",
       "test_id": "B108",
       "test_name": "hardcoded_tmp_directory"
     },
@@ -1646,7 +2052,7 @@
       "line_range": [
         297
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b108_hardcoded_tmp_directory.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b108_hardcoded_tmp_directory.html",
       "test_id": "B108",
       "test_name": "hardcoded_tmp_directory"
     },
@@ -1666,12 +2072,12 @@
       "line_range": [
         340
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b601_paramiko_calls.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b601_paramiko_calls.html",
       "test_id": "B601",
       "test_name": "paramiko_calls"
     },
     {
-      "code": "21 DEFAULT_DB_PATH = \"cache/webui/state.db\"\n22 DEFAULT_BIND_HOST = \"0.0.0.0\"\n23 DEFAULT_BIND_PORT = 4820\n",
+      "code": "21 DEFAULT_BASE_PATH = \"/cookdex\"\n22 DEFAULT_BIND_HOST = \"0.0.0.0\"\n23 DEFAULT_BIND_PORT = 4820\n",
       "col_offset": 20,
       "end_col_offset": 29,
       "filename": "src/cookdex/webui_server/settings.py",
@@ -1686,7 +2092,7 @@
       "line_range": [
         22
       ],
-      "more_info": "https://bandit.readthedocs.io/en/1.8.6/plugins/b104_hardcoded_bind_all_interfaces.html",
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b104_hardcoded_bind_all_interfaces.html",
       "test_id": "B104",
       "test_name": "hardcoded_bind_all_interfaces"
     }

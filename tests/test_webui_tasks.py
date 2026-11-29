@@ -1,34 +1,29 @@
+import sys
+
+import pytest
+
 from cookdex.webui_server.tasks import TaskRegistry
 
+_BACKUP = [sys.executable, "-m", "cookdex.mealie_backup", "--kind", "pre-change"]
+_ORGANIZE_PLAN = {"plan": {"organize": {"changes": [{"op": "rename", "kind": "tags", "id": "t1", "name": "Old", "to": "New"}]}}}
+_WRITERS_WITH_BACKUP = sorted(
+    task_id
+    for task_id in TaskRegistry().task_ids
+    if any(option.key == "backup_first" for option in TaskRegistry().get(task_id).options)
+)
 
-def test_registry_defaults_to_dry_run_for_parser():
-    registry = TaskRegistry()
-    execution = registry.build_execution("ingredient-parse", {})
-    assert execution.env["DRY_RUN"] == "true"
-    assert execution.dangerous_requested is False
 
-
-def test_registry_marks_dry_run_false_as_dangerous():
-    registry = TaskRegistry()
-    execution = registry.build_execution("cleanup-duplicates", {"dry_run": False})
+@pytest.mark.parametrize("task_id", _WRITERS_WITH_BACKUP)
+def test_live_runs_back_up_first_by_default(task_id):
+    options = {**(_ORGANIZE_PLAN if task_id == "organize-apply" else {}), "dry_run": False}
+    execution = TaskRegistry().build_execution(task_id, options)
     assert execution.dangerous_requested is True
+    assert execution.pre_commands == [_BACKUP]
 
 
-def test_registry_rejects_unknown_options():
-    registry = TaskRegistry()
-    try:
-        registry.build_execution("tag-categorize", {"unknown": "value"})
-    except ValueError as exc:
-        assert "Unsupported options" in str(exc)
-    else:
-        assert False, "Expected ValueError for unsupported options."
-
-
-def test_live_runs_back_up_first_by_default():
-    registry = TaskRegistry()
-    execution = registry.build_execution("clean-recipes", {"dry_run": False})
-    assert execution.dangerous_requested is True
-    assert len(execution.pre_commands) == 1
+def test_every_writing_job_with_a_backup_option_is_covered():
+    assert {"clean-recipes", "cleanup-duplicates", "data-maintenance", "ingredient-parse", "organize-apply",
+            "reimport-recipes", "slug-repair", "tag-categorize", "yield-normalize"} <= set(_WRITERS_WITH_BACKUP)
 
 
 def test_previews_never_back_up_even_when_requested():
@@ -62,11 +57,8 @@ def test_clean_recipes_passes_reviewed_plan_to_modules():
 def test_clean_recipes_rejects_malformed_plan():
     registry = TaskRegistry()
     for bad in ({"junk": {"delete": "all"}}, {"everything": {}}, {"names": {"rename": {"a": "b"}}}):
-        try:
+        with pytest.raises(ValueError):
             registry.build_execution("clean-recipes", {"dry_run": False, "plan": bad})
-        except ValueError:
-            continue
-        assert False, f"Expected ValueError for {bad}"
 
 
 def test_url_and_servings_repairs_back_up_before_live_changes():

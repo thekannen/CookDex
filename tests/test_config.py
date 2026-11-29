@@ -5,11 +5,12 @@ import pytest
 
 import cookdex.config as config_module
 from cookdex.config import (
+    env_bool,
+    env_float,
+    env_int,
     env_or_config,
     normalize_ollama_url,
     require_mealie_url,
-    resolve_mealie_api_key,
-    resolve_mealie_url,
     to_bool,
 )
 
@@ -38,17 +39,39 @@ def test_to_bool_invalid_value():
 
 def test_env_or_config_prefers_env(monkeypatch):
     monkeypatch.setenv("UNIT_TEST_INT", "7")
-    assert env_or_config("UNIT_TEST_INT", "no.such.path", 3, int) == 7
+    assert env_or_config("UNIT_TEST_INT", 3, int) == 7
 
 
 def test_env_or_config_empty_env_falls_back(monkeypatch):
     monkeypatch.setenv("UNIT_TEST_EMPTY", "")
-    assert env_or_config("UNIT_TEST_EMPTY", "no.such.path", 5, int) == 5
+    assert env_or_config("UNIT_TEST_EMPTY", 5, int) == 5
 
 
 def test_env_or_config_bool_from_env(monkeypatch):
     monkeypatch.setenv("UNIT_TEST_BOOL", "true")
-    assert env_or_config("UNIT_TEST_BOOL", "no.such.path", False, to_bool) is True
+    assert env_or_config("UNIT_TEST_BOOL", False, to_bool) is True
+
+
+@pytest.mark.parametrize(
+    "raw,expected", [(None, "unset"), ("  ", "unset"), ("ON", True), (" 0 ", False), ("y", "unknown")]
+)
+def test_env_bool_says_what_unset_and_unknown_mean(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("UNIT_TEST_FLAG", raising=False)
+    else:
+        monkeypatch.setenv("UNIT_TEST_FLAG", raw)
+    assert env_bool("UNIT_TEST_FLAG", "unset", on_unknown="unknown") == expected
+
+
+def test_env_numbers_raise_only_when_strict():
+    warnings: list[str] = []
+    env = {"N": "2.5", "BLANK": " "}
+    assert env_float("N", 1.0, strict=True, env=env) == 2.5
+    assert env_int("BLANK", 7, strict=True, env=env) == 7
+    assert env_int("N", 7, strict=False, env=env, warn=warnings.append) == 7
+    assert warnings == ["N='2.5' isn't a valid number; using 7."]
+    with pytest.raises(ValueError):
+        env_int("N", 7, strict=True, env=env)
 
 
 def test_require_mealie_url_normalizes_trailing_slash():
@@ -63,30 +86,6 @@ def test_require_mealie_url_rejects_placeholder():
 def test_require_mealie_url_rejects_non_string():
     with pytest.raises(RuntimeError):
         require_mealie_url({"url": "http://localhost:9000/api"})
-
-
-def test_resolve_mealie_url_prefers_primary(monkeypatch):
-    monkeypatch.setenv("MEALIE_URL", "http://primary.local:9000/api")
-    monkeypatch.setenv("MEALIE_BASE_URL", "http://legacy.local:9000/api")
-    assert resolve_mealie_url() == "http://primary.local:9000/api"
-
-
-def test_resolve_mealie_url_uses_legacy_alias(monkeypatch):
-    monkeypatch.delenv("MEALIE_URL", raising=False)
-    monkeypatch.setenv("MEALIE_BASE_URL", "http://legacy.local:9000/api")
-    assert resolve_mealie_url() == "http://legacy.local:9000/api"
-
-
-def test_resolve_mealie_api_key_prefers_primary(monkeypatch):
-    monkeypatch.setenv("MEALIE_API_KEY", "primary-token")
-    monkeypatch.setenv("MEALIE_API_TOKEN", "legacy-token")
-    assert resolve_mealie_api_key(required=True) == "primary-token"
-
-
-def test_resolve_mealie_api_key_uses_legacy_alias(monkeypatch):
-    monkeypatch.delenv("MEALIE_API_KEY", raising=False)
-    monkeypatch.setenv("MEALIE_API_TOKEN", "legacy-token")
-    assert resolve_mealie_api_key(required=True) == "legacy-token"
 
 
 def test_repo_root_uses_env_override(monkeypatch, tmp_path):

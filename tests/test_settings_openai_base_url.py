@@ -6,17 +6,7 @@ import pytest
 
 from cookdex.webui_server.env_catalog import ENV_SPEC_BY_KEY
 from cookdex.webui_server.routers import settings_api
-
-
-class _Response:
-    def __init__(self, payload: dict[str, Any]) -> None:
-        self._payload = payload
-
-    def raise_for_status(self) -> None:
-        return None
-
-    def json(self) -> dict[str, Any]:
-        return self._payload
+from tests.fakes import FakeResponse
 
 
 @pytest.fixture
@@ -24,13 +14,13 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     seen: list[str] = []
     models = {"data": [{"id": "gpt-4o-mini"}, {"id": "llama3.1:8b"}, {"id": "qwen3"}]}
 
-    def fake_get(url: str, **_kwargs: Any) -> _Response:
+    def fake_get(url: str, **_kwargs: Any) -> FakeResponse:
         seen.append(url)
-        return _Response(models)
+        return FakeResponse(200, models)
 
-    def fake_post(url: str, **_kwargs: Any) -> _Response:
+    def fake_post(url: str, **_kwargs: Any) -> FakeResponse:
         seen.append(url)
-        return _Response({"choices": []})
+        return FakeResponse(200, {"choices": []})
 
     monkeypatch.setattr(settings_api.requests, "get", fake_get)
     monkeypatch.setattr(settings_api.requests, "post", fake_post)
@@ -86,3 +76,36 @@ def test_another_service_needs_a_model_chosen_before_testing(monkeypatch: pytest
     )
     assert ok is False and detail.startswith("Choose a model first.")
     assert posted == []
+
+
+def _record_posts(monkeypatch: pytest.MonkeyPatch, answers: list[FakeResponse]) -> list[dict[str, Any]]:
+    bodies: list[dict[str, Any]] = []
+
+    def fake_post(url: str, **kwargs: Any) -> FakeResponse:
+        bodies.append(dict(kwargs["json"]))
+        return answers.pop(0)
+
+    monkeypatch.setattr(settings_api.requests, "post", fake_post)
+    return bodies
+
+
+def test_connection_test_uses_max_completion_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OpenAI's reasoning models reject max_tokens (B9)."""
+    bodies = _record_posts(monkeypatch, [FakeResponse(200, {"choices": []})])
+    ok, _detail = settings_api._test_openai_connection("sk-test", "o4-mini", "")
+    assert ok
+    assert "max_tokens" not in bodies[0]
+    assert bodies[0]["max_completion_tokens"] > 0
+
+
+def test_connection_test_falls_back_to_max_tokens_when_a_gateway_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings_api, "_validate_service_url", lambda url, allow_private=False: url)
+    refused = FakeResponse(
+        400,
+        {"error": {"message": "Unsupported parameter", "param": "max_completion_tokens", "code": "unsupported_parameter"}},
+    )
+    bodies = _record_posts(monkeypatch, [refused, FakeResponse(200, {"choices": []})])
+    ok, _detail = settings_api._test_openai_connection("sk-test", "old-model", "http://gateway:4000/v1")
+    assert ok
+    assert len(bodies) == 2
+    assert "max_completion_tokens" not in bodies[1] and bodies[1]["max_tokens"] > 0

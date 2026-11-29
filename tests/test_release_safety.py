@@ -1,5 +1,7 @@
+import importlib.util
 import json
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -65,10 +67,8 @@ def test_db_scope_authenticated_and_read_only(monkeypatch, tmp_path):
 
 
 def test_explicit_version_command_updates_lockfile(tmp_path, monkeypatch):
-    import importlib.util
-    from pathlib import Path
-
-    spec = importlib.util.spec_from_file_location('bump_version', Path('scripts/bump_version.py'))
+    script = Path(__file__).resolve().parents[1] / 'scripts' / 'bump_version.py'
+    spec = importlib.util.spec_from_file_location('bump_version', script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     package = tmp_path/'package.json'; lock = tmp_path/'package-lock.json'

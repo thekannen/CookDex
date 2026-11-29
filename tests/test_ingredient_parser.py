@@ -254,7 +254,7 @@ def test_extract_raw_entries_keeps_titles():
     assert entries[1][1]["title"] == "Topping"
 
 
-def test_sanitize_raw_entries_drops_headers_and_tracks_entries():
+def test_sanitize_raw_entries_holds_back_headers_and_tracks_entries():
     entries = [("For the dough:", {}), ("", {}), ("2 cups flour", {}), ("1  cup milk", {})]
     lines, indices, dropped = ingredient_parser.sanitize_raw_entries(entries)
     assert (lines, dropped) == (["2 cups flour", "1 cup milk"], 1)
@@ -278,7 +278,7 @@ def test_carry_metadata_aligned_one_to_one():
     assert "substitutions" not in merged[0]
 
 
-def test_carry_metadata_moves_title_from_dropped_header_line():
+def test_carry_metadata_keeps_titled_header_line_and_moves_blank_title():
     recipe = {
         "recipeIngredient": [
             _raw_ing("For the dough:", ref="h1", title="Dough"),
@@ -290,7 +290,9 @@ def test_carry_metadata_moves_title_from_dropped_header_line():
     lines, (merged, problems) = _carry(recipe, [_parsed("flour"), _parsed("salt")])
     assert lines == ["2 cups flour", "1 tsp salt"]
     assert problems == []
-    assert [(i["referenceId"], i["title"]) for i in merged] == [("r1", "Dough"), ("r2", "Topping")]
+    # The header already names its section, so it stays as written.
+    assert [(i["referenceId"], i["title"]) for i in merged] == [("h1", "Dough"), ("r1", None), ("r2", "Topping")]
+    assert merged[0] == recipe["recipeIngredient"][0]
 
 
 def test_carry_metadata_survivor_title_wins_over_dropped_title():
@@ -302,7 +304,7 @@ def test_carry_metadata_survivor_title_wins_over_dropped_title():
     }
     _, (merged, problems) = _carry(recipe, [_parsed("flour")])
     assert problems == []
-    assert merged[0]["title"] == "Filling"
+    assert [(i["referenceId"], i["title"]) for i in merged] == [("h1", "Dough"), ("r1", "Filling")]
 
 
 def test_carry_metadata_moves_title_past_blank_parse_result():
@@ -314,7 +316,7 @@ def test_carry_metadata_moves_title_past_blank_parse_result():
     assert (merged[0]["referenceId"], merged[0]["title"]) == ("r2", "Garnish")
 
 
-def test_carry_metadata_flags_dropped_step_reference_and_substitution():
+def test_carry_metadata_keeps_linked_header_line_as_written():
     recipe = {
         "recipeIngredient": [
             _raw_ing("For serving:", ref="h1", substitutions=[_SUB]),
@@ -322,7 +324,19 @@ def test_carry_metadata_flags_dropped_step_reference_and_substitution():
         ],
         "recipeInstructions": [{"text": "Serve", "ingredientReferences": [{"referenceId": "h1"}]}],
     }
-    _, (_, problems) = _carry(recipe, [_parsed("flour")])
+    _, (merged, problems) = _carry(recipe, [_parsed("flour")])
+    assert problems == []
+    assert merged[0] == recipe["recipeIngredient"][0]
+    assert merged[1]["referenceId"] == "r1"
+
+
+def test_carry_metadata_flags_blank_parse_of_linked_line():
+    recipe = {
+        "recipeIngredient": [_raw_ing("some garnish", ref="r1", substitutions=[_SUB]), _raw_ing("1 lemon", ref="r2")],
+        "recipeInstructions": [{"text": "Serve", "ingredientReferences": [{"referenceId": "r1"}]}],
+    }
+    blank = {"confidence": {"average": 1.0}, "ingredient": {"quantity": 0, "note": "", "food": None, "unit": None}}
+    _, (_, problems) = _carry(recipe, [blank, _parsed("lemon")])
     assert len(problems) == 2
     assert "linked from a step" in problems[0]
     assert "substitutions" in problems[1]
@@ -335,7 +349,8 @@ def test_carry_metadata_ignores_dropped_unreferenced_reference_id():
     }
     _, (merged, problems) = _carry(recipe, [_parsed("flour")])
     assert problems == []
-    assert merged[0]["referenceId"] == "r1"
+    # A bare header becomes the next line's title.
+    assert [(i["referenceId"], i["title"]) for i in merged] == [("r1", "For the dough")]
 
 
 def test_carry_metadata_flags_misaligned_parser_output_even_without_metadata():
@@ -391,6 +406,8 @@ def _run_config(tmp_path, dry_run=False):
 def _run_client(recipe, parsed_block):
     client = _mock_client(existing_tags=[{"id": "review-id", "name": "Parser: Needs Review"}])
     client.get_recipes.return_value = [recipe]
+    # Read again just before saving; unchanged unless a test says otherwise.
+    client.get_recipe.return_value = recipe
     client.parse_ingredients.return_value = parsed_block
     return client
 
@@ -413,11 +430,11 @@ def test_run_parser_patches_with_carried_metadata(tmp_path):
     client.parse_ingredients.assert_called_once_with(["2 cups flour", "1 cup milk"], strategy="nlp")
     slug, patched = client.patch_recipe_ingredients.call_args[0]
     assert slug == "m47"
-    assert [(i["referenceId"], i["title"]) for i in patched] == [("r1", "Dough"), ("r2", None)]
-    assert patched[1]["substitutions"] == [{"substituteFoodId": "sub-food-id", "note": "or oat milk"}]
+    assert [(i["referenceId"], i["title"]) for i in patched] == [("h1", "Dough"), ("r1", None), ("r2", None)]
+    assert patched[2]["substitutions"] == [{"substituteFoodId": "sub-food-id", "note": "or oat milk"}]
 
 
-def test_run_parser_sends_recipe_to_review_when_linked_line_dropped(tmp_path):
+def test_run_parser_keeps_linked_header_line(tmp_path):
     recipe = {
         "slug": "m47-drop",
         "name": "M47 drop",
@@ -426,16 +443,12 @@ def test_run_parser_sends_recipe_to_review_when_linked_line_dropped(tmp_path):
         "recipeIngredient": [_raw_ing("For serving:", ref="h1"), _raw_ing("2 cups flour", ref="r1")],
         "recipeInstructions": [{"text": "Serve", "ingredientReferences": [{"referenceId": "h1"}]}],
     }
-    for dry_run in (False, True):
-        client = _run_client(recipe, [_parsed("flour")])
-        summary = ingredient_parser.run_parser(client, _run_config(tmp_path, dry_run=dry_run))
-        assert summary.parsed_successfully == 0
-        assert summary.requires_review == 1
-        assert summary.tagged_for_review == 1
-        client.patch_recipe_ingredients.assert_not_called()
-        review = json.loads((tmp_path / "review.json").read_text())[0]
-        assert review["reason"] == "ingredient_metadata_would_be_lost"
-        assert "linked from a step" in review["details"][0]
+    client = _run_client(recipe, [_parsed("flour")])
+    summary = ingredient_parser.run_parser(client, _run_config(tmp_path))
+    assert summary.parsed_successfully == 1
+    _slug, patched = client.patch_recipe_ingredients.call_args[0]
+    assert patched[0] == recipe["recipeIngredient"][0]
+    assert patched[1]["referenceId"] == "r1"
 
 
 def _new_food_parsed(food_name):
@@ -489,9 +502,9 @@ def test_run_parser_reviews_recipe_when_food_cannot_be_created(tmp_path):
 
 def test_run_parser_does_not_create_foods_for_recipes_sent_to_review(tmp_path):
     recipe = _new_food_recipe("r1")
-    recipe["recipeIngredient"] = [_raw_ing("For serving:", ref="h1"), _raw_ing("1 cup oat milk", ref="r1")]
-    recipe["recipeInstructions"] = [{"text": "Serve", "ingredientReferences": [{"referenceId": "h1"}]}]
-    client = _run_client(recipe, [_new_food_parsed("oat milk")])
+    recipe["recipeIngredient"] = [_raw_ing("1 cup oat milk", ref="r1")]
+    # Two results for one line: the recipe goes to review.
+    client = _run_client(recipe, [_new_food_parsed("oat milk"), _parsed("flour")])
     ingredient_parser.run_parser(client, _run_config(tmp_path))
     client.create_food.assert_not_called()
 

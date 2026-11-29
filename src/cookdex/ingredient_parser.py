@@ -13,7 +13,7 @@ import requests
 
 from .api_client import MealieApiClient, _short_text, mealie_unreachable
 from .atomic_write import atomic_write_text
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, to_bool
+from .config import env_or_config, preview_only, resolve_mealie_api_key, resolve_mealie_url, to_bool
 from .config import require_float, require_int
 from .local_ingredient_parser import LocalIngredientParser, LocalParserUnavailable
 from .recipe_text_cache import stamp
@@ -314,8 +314,7 @@ def apply_cli_overrides(config: ParserRunConfig, args: argparse.Namespace) -> Pa
         request_backoff_seconds=args.backoff if args.backoff is not None else config.request_backoff_seconds,
         max_recipes=args.max_recipes if args.max_recipes is not None else config.max_recipes,
         after_slug=args.after_slug if args.after_slug is not None else config.after_slug,
-        # Writing takes --apply; DRY_RUN=true or --dry-run keeps a preview anyway.
-        dry_run=bool(args.dry_run or config.dry_run or not args.apply),
+        dry_run=preview_only(args.apply, forced=args.dry_run or config.dry_run),
         output_dir=Path(args.output_dir) if args.output_dir else config.output_dir,
         low_confidence_filename=config.low_confidence_filename,
         success_log_filename=config.success_log_filename,

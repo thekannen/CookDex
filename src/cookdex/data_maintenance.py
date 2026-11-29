@@ -262,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--apply-cleanups",
         action="store_true",
-        help="Apply cleanup writes for foods/units/yield cleanup.",
+        help="Apply cleanup writes (dedup, junk, names, foods, units, yield). Parsing and tagging write only with DRY_RUN=false.",
     )
     parser.add_argument(
         "--skip-ai",

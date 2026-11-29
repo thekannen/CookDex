@@ -12,12 +12,12 @@ from .categorizer_core import MealieCategorizer, ProviderUnavailableError
 from .config import (
     env_or_config,
     normalize_ollama_url,
+    preview_only,
     require_float,
     require_int,
     resolve_mealie_api_key,
     resolve_mealie_url,
     secret,
-    to_bool,
 )
 from .url_security import validate_service_url
 
@@ -642,7 +642,7 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
 def main(forced_provider: str | None = None) -> None:
     args = parse_args(forced_provider=forced_provider)
 
-    dry_run = bool(env_or_config("DRY_RUN", False, to_bool)) or not args.apply
+    dry_run = preview_only(args.apply)
     mealie_url = resolve_mealie_url()
     mealie_api_key = resolve_mealie_api_key(required=True)
 

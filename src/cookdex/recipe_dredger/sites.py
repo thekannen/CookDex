@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .url_utils import host_key
+from .url_utils import host_key, with_scheme
 
 _CONFIGS = Path(__file__).resolve().parents[3] / "configs"
 
@@ -67,7 +67,7 @@ def load_retired_sites() -> list[dict[str, Any]]:
 
 def site_key(url: str) -> str:
     """Host without www. plus path, so http/https, www and a trailing slash match."""
-    full = url if "://" in url else f"https://{url}"
+    full = with_scheme(url)
     return f"{host_key(full)}{urlsplit(full).path.rstrip('/')}"
 
 

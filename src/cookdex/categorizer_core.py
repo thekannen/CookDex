@@ -470,7 +470,8 @@ class MealieCategorizer:
             return
         try:
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(self.cache_file, json.dumps(self.cache, indent=2))
+            # Saved after every recipe, and only decides what to skip: not worth a disk sync.
+            atomic_write_text(self.cache_file, json.dumps(self.cache, indent=2), durable=False)
         except OSError as exc:
             self.cache_enabled = False
             self.log(f"[warn] Cache disabled: cannot write '{self.cache_file}': {exc}")

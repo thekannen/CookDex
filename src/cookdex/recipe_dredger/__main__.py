@@ -21,7 +21,7 @@ from .sites import DEFAULT_SITES
 from .storage import DredgerStore
 from .url_utils import canonicalize_url
 from .verifier import TAG_FILTER_PREFIX, RecipeVerifier
-from ..config import env_float, env_int, env_or_config, to_bool
+from ..config import env_float, env_int, preview_only
 from ..reporting import emit_items, emit_summary
 
 logger = logging.getLogger("dredger")
@@ -557,8 +557,7 @@ def main() -> None:
     _configure_logging()
     parser = build_parser()
     args = parser.parse_args()
-    # Importing takes --apply; DRY_RUN=true or --dry-run keeps a preview anyway.
-    args.dry_run = args.dry_run or not args.apply or bool(env_or_config("DRY_RUN", False, to_bool))
+    args.dry_run = preview_only(args.apply, forced=args.dry_run)
     # Invert negative flags for clarity
     args.precheck = not args.no_precheck
     args.language_filter = not args.no_language_filter

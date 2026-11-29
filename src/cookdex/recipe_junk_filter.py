@@ -692,7 +692,7 @@ class RecipeJunkFilter:
             if kept_recipes.is_kept(recipe, kept):
                 left_as_is += 1
                 continue
-            stamp = kept_recipes.stamp(recipe)
+            stamp = recipe_stamp(recipe)
             fact = facts.get(slug)
             if fact is None:
                 continue

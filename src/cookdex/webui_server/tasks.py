@@ -360,17 +360,12 @@ def _build_tag_categorize(options: dict[str, Any]) -> TaskExecution:
         if plan_env:
             # Applying a review writes only the AI changes that were reviewed.
             cmd.append("--skip-rules")
-        if dangerous:
-            cmd.append("--apply")
     elif method == "rules":
         cmd = _py_module("cookdex.rule_tagger", "--from-taxonomy")
-        dry_run = _bool_option(options, "dry_run", True)
         use_db = _bool_option(options, "use_db", False)
         missing_targets = (_str_option(options, "missing_targets", "skip") or "skip").strip().lower()
         if missing_targets not in {"skip", "create"}:
             raise ValueError("Option 'missing_targets' must be 'skip' or 'create'.")
-        if not dry_run:
-            cmd.append("--apply")
         if use_db:
             cmd.append("--use-db")
         cmd.extend(["--missing-targets", missing_targets])
@@ -382,9 +377,9 @@ def _build_tag_categorize(options: dict[str, Any]) -> TaskExecution:
         if recat:
             cmd.append("--recat")
         cmd.extend(ai_limit)
-        if dangerous:
-            cmd.append("--apply")
 
+    if dangerous:
+        cmd.append("--apply")
     return _maybe_add_backup(TaskExecution(cmd, env, dangerous_requested=dangerous), options)
 
 

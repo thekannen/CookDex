@@ -518,7 +518,7 @@ def test_update_recipe_metadata_cache_write_permission_error_does_not_crash(monk
         dry_run=False,
     )
 
-    def refuse(_path, _text):
+    def refuse(_path, _text, **_kwargs):
         raise PermissionError("permission denied")
 
     monkeypatch.setattr("cookdex.categorizer_core.atomic_write_text", refuse)

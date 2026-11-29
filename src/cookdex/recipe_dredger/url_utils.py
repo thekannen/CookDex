@@ -29,6 +29,11 @@ def host_key(url: str) -> str:
     return (urlsplit(url).hostname or "").lower().removeprefix("www.")
 
 
+def with_scheme(url: str) -> str:
+    """A site address as typed, given ``https://`` when it names no scheme."""
+    return url if "://" in url else f"https://{url}"
+
+
 def canonicalize_url(url: str | None, *, for_dedup: bool = False) -> str:
     """One key per page, for Discover's known-URL checks and recipe dedup.
 

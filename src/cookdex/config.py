@@ -100,6 +100,13 @@ def env_float(name, default, *, strict, env=None, warn=None):
     return _env_number(name, default, float, strict=strict, env=env, warn=warn)
 
 
+def preview_only(apply, forced=False):
+    """Whether a job run as a module only previews. It writes only when told to
+    with --apply; DRY_RUN=true, or *forced* (a --dry-run flag), keeps a preview.
+    """
+    return bool(env_or_config("DRY_RUN", False, to_bool)) or bool(forced) or not apply
+
+
 def normalize_mealie_url(value):
     """Return the Mealie API base URL for a user-entered address.
 

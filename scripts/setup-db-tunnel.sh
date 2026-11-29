@@ -73,6 +73,66 @@ find_state_db() {
   echo ""
 }
 
+# Replace a file with what a filter (sed, awk) makes of it. Works the same
+# with GNU and BSD tools (macOS has no "sed -i" without a suffix), and
+# writing back over the file keeps its owner and permissions.
+rewrite_file() {
+  local file="$1"
+  shift
+  local tmp
+  tmp="$(mktemp "${file}.XXXXXX")"
+  if "$@" < "$file" > "$tmp"; then
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+# The public half of the key, made from the private key when only that is there.
+ensure_public_key() {
+  local key="$1"
+  if [ ! -f "${key}.pub" ]; then
+    info "No ${key}.pub; making it from the private key..."
+    ssh-keygen -y -f "$key" > "${key}.pub"
+    ok "Created ${key}.pub"
+  fi
+}
+
+# Mount the key into the container: uncomment a line naming it, or add one
+# after the last /app volume.
+add_key_volume() {
+  local compose="$1"
+  if grep -q "$KEY_NAME" "$compose" 2>/dev/null; then
+    if grep -qE '^[[:space:]]*#.*'"$KEY_NAME" "$compose" 2>/dev/null; then
+      info "Uncommenting SSH key volume in $compose..."
+      rewrite_file "$compose" sed 's|^\([[:space:]]*\)#[[:space:]]*\(- .*'"$KEY_NAME"'.*\)|\1\2|'
+      ok "Volume mount enabled"
+    else
+      ok "SSH key volume already enabled"
+    fi
+    return
+  fi
+  info "Adding SSH key volume to $compose..."
+  local last_line indent
+  last_line=$(grep -n '^[[:space:]]*-.*:/app/' "$compose" | tail -1 | cut -d: -f1)
+  if [ -n "$last_line" ]; then
+    indent=$(sed -n "${last_line}p" "$compose" | sed 's/^\([[:space:]]*\).*/\1/')
+    rewrite_file "$compose" awk -v n="$last_line" -v line="${indent}- ${KEY_PATH}:${CONTAINER_KEY_PATH}:ro" \
+      '{ print } NR == n { print line }'
+    ok "Volume mount added"
+  else
+    warn "Could not find volumes section. Add this line manually under volumes:"
+    echo "      - ${KEY_PATH}:${CONTAINER_KEY_PATH}:ro"
+  fi
+}
+
+# tests/test_setup_db_tunnel.py sources the script for the functions above.
+if [ "${COOKDEX_TUNNEL_FUNCTIONS_ONLY:-}" = 1 ]; then
+  return 0
+fi
+
 # ── Welcome ─────────────────────────────────────────────────────
 echo ""
 echo -e "${BOLD}╔══════════════════════════════════════════════════════╗${RESET}"
@@ -141,6 +201,7 @@ else
   ssh-keygen -t ed25519 -f "$KEY_PATH" -N "" -q
   ok "Created $KEY_PATH"
 fi
+ensure_public_key "$KEY_PATH"
 
 echo ""
 info "Copying public key to $SSH_USER@$MEALIE_HOST..."
@@ -182,27 +243,7 @@ fi
 # ── Step 3: Volume mount ────────────────────────────────────────
 step "3/5: Docker Volume Mount"
 
-if grep -q "$KEY_NAME" "$COMPOSE_FILE" 2>/dev/null; then
-  if grep -qE '^\s*#.*'"$KEY_NAME" "$COMPOSE_FILE" 2>/dev/null; then
-    info "Uncommenting SSH key volume in $COMPOSE_FILE..."
-    sed -i 's|^\(\s*\)#\s*\(- .*'"$KEY_NAME"'.*\)|\1\2|' "$COMPOSE_FILE"
-    ok "Volume mount enabled"
-  else
-    ok "SSH key volume already enabled"
-  fi
-else
-  info "Adding SSH key volume to $COMPOSE_FILE..."
-  # Find the last volume line and append after it
-  LAST_VOL_LINE=$(grep -n '^\s*-.*:/app/' "$COMPOSE_FILE" | tail -1 | cut -d: -f1)
-  if [ -n "$LAST_VOL_LINE" ]; then
-    INDENT=$(sed -n "${LAST_VOL_LINE}p" "$COMPOSE_FILE" | sed 's/\(^\s*\).*/\1/')
-    sed -i "${LAST_VOL_LINE}a\\${INDENT}- ${KEY_PATH}:${CONTAINER_KEY_PATH}:ro" "$COMPOSE_FILE"
-    ok "Volume mount added"
-  else
-    warn "Could not find volumes section. Add this line manually under volumes:"
-    echo "      - ${KEY_PATH}:${CONTAINER_KEY_PATH}:ro"
-  fi
-fi
+add_key_volume "$COMPOSE_FILE"
 
 # ── Step 4: Save settings to CookDex ───────────────────────────
 step "4/5: Configure CookDex Settings"

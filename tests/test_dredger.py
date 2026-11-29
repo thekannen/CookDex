@@ -390,7 +390,7 @@ def test_crawler_filters_private_urls_from_sitemaps(store, monkeypatch):
     """
     crawler = SitemapCrawler(_FakeSession(_FakeResponse(200, xml)), store)
 
-    urls = crawler.fetch_sitemap_urls("https://example.com/sitemap.xml")
+    urls = crawler._collect_sitemap_urls("https://example.com/sitemap.xml", 0, [])
 
     assert urls == ["https://example.com/recipe"]
 
@@ -1211,7 +1211,7 @@ def test_gzip_sitemap_is_read(store, monkeypatch):
     url = "https://example.com/sitemap.xml.gz"
     crawler = SitemapCrawler(_FakeSession(_BytesResponse(200, gzip.compress(xml), url=url)), store)
 
-    assert crawler.fetch_sitemap_urls(url) == ["https://example.com/soup"]
+    assert crawler._collect_sitemap_urls(url, 0, []) == ["https://example.com/soup"]
 
 
 def test_oversized_gzip_sitemap_is_refused(store, monkeypatch):
@@ -1225,7 +1225,7 @@ def test_oversized_gzip_sitemap_is_refused(store, monkeypatch):
     url = "https://example.com/sitemap.xml.gz"
     crawler = SitemapCrawler(_FakeSession(_BytesResponse(200, gzip.compress(xml), url=url)), store)
 
-    assert crawler.fetch_sitemap_urls(url) == []
+    assert crawler._collect_sitemap_urls(url, 0, []) == []
 
 
 def test_per_site_limit_of_zero_means_no_limit(store, monkeypatch):

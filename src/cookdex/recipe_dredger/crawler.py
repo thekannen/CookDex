@@ -118,9 +118,6 @@ class SitemapCrawler:
 
         return None
 
-    def fetch_sitemap_urls(self, url: str, depth: int = 0) -> List[str]:
-        return self._collect_sitemap_urls(url, depth, failures=[])
-
     def _collect_sitemap_urls(self, url: str, depth: int, failures: List[str], section: str = "") -> List[str]:
         """URLs from a sitemap or sitemap index. Sitemaps that couldn't be
         fetched or read are added to ``failures``, so a partial or empty

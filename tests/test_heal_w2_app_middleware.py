@@ -53,3 +53,39 @@ def test_hsts_when_tls_is_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     with TestClient(make_app(tmp_path, monkeypatch, WEB_SSL="true")[0]) as client:
         response = client.get(f"{BASE}/health")
     assert response.headers["strict-transport-security"].startswith("max-age=")
+
+
+def test_a_chunked_body_with_a_small_content_length_is_still_counted() -> None:
+    """R5: with both headers the chunked body was delivered uncounted."""
+    import asyncio
+
+    from cookdex.webui_server.app import BodySizeLimitMiddleware
+
+    seen = {"bytes": 0}
+
+    async def app(scope, receive, send):
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            seen["bytes"] += len(message.get("body", b""))
+            if not message.get("more_body"):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    chunks = [b"x" * 1024 for _ in range(4)]
+    messages = [{"type": "http.request", "body": chunk, "more_body": i < len(chunks) - 1} for i, chunk in enumerate(chunks)]
+    sent: list[dict] = []
+
+    async def receive():
+        return messages.pop(0) if messages else {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "path": "/cookdex/api/v1/auth/login", "method": "POST",
+             "headers": [(b"content-length", b"10"), (b"transfer-encoding", b"chunked")]}
+    asyncio.run(BodySizeLimitMiddleware(app, max_bytes=2048)(scope, receive, send))
+    assert sent[0]["status"] == 413
+    assert seen["bytes"] <= 2048

@@ -69,8 +69,11 @@ class BodySizeLimitMiddleware:
         if scope["type"] != "http" or "/api/" not in scope.get("path", ""):
             await self.app(scope, receive, send)
             return
-        declared = next((value for name, value in scope["headers"] if name == b"content-length"), b"")
-        if declared.isdigit():
+        headers = dict(scope["headers"])
+        declared = headers.get(b"content-length", b"")
+        # Content-Length is trusted only on its own: with Transfer-Encoding
+        # as well, the server delivers the chunked body, whatever it says.
+        if declared.isdigit() and b"transfer-encoding" not in headers:
             if int(declared) > self.max_bytes:
                 await self._reject(scope, receive, send)
             else:

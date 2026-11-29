@@ -28,6 +28,7 @@ from typing import Any, Mapping
 import requests
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path
 from .reporting import emit_summary
 
@@ -62,9 +63,7 @@ def read_ledger(path: Path) -> list[dict[str, Any]]:
 
 def write_ledger(path: Path, entries: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"backups": entries}, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps({"backups": entries}, indent=2) + "\n")
 
 
 # ── Mealie calls ─────────────────────────────────────────────────────

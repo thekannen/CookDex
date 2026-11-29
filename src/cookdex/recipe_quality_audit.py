@@ -30,6 +30,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_repo_path
 from .db_client import resolve_db_client, wants_db
 from .reporting import emit_summary
@@ -311,15 +312,15 @@ class RecipeQualityAuditor:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         missing_by_dim: dict[str, list[dict[str, str]]] = {d: [] for d in GOLD_DIMS}
         for r in sorted(recipe_scores, key=lambda x: x.name.lower()):
             for d in r.missing:
                 missing_by_dim.setdefault(d, []).append({"slug": r.slug, "name": r.name})
         missing_file = self.report_file.parent / MISSING_REPORT_NAME
-        missing_file.write_text(
+        atomic_write_text(
+            missing_file,
             json.dumps({"recipe_link": self._recipe_link(), "missing": missing_by_dim}, ensure_ascii=False),
-            encoding="utf-8",
         )
         g = tier_counts["gold"]
         s = tier_counts["silver"]

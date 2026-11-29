@@ -39,6 +39,7 @@ from typing import Any
 
 from . import kept_recipes
 from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_repo_path, to_bool
 from .deleted_recipes import CopyError, RecipeArchive
 from .mealie_placeholders import without_placeholders
@@ -845,7 +846,7 @@ class RecipeJunkFilter:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         top_reason = max(by_reason, key=by_reason.get) if by_reason else "none"
         print(

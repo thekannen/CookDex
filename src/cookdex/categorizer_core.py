@@ -11,6 +11,7 @@ import requests
 from json_repair import loads as repair_json_loads
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .categorize_preview import PROMPT_VERSION, SuggestionCache, digest, load_preview, save_preview
 from .config import env_or_config, require_float, require_int
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
@@ -469,8 +470,7 @@ class MealieCategorizer:
             return
         try:
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            with self.cache_file.open("w", encoding="utf-8") as f:
-                json.dump(self.cache, f, indent=2)
+            atomic_write_text(self.cache_file, json.dumps(self.cache, indent=2))
         except OSError as exc:
             self.cache_enabled = False
             self.log(f"[warn] Cache disabled: cannot write '{self.cache_file}': {exc}")

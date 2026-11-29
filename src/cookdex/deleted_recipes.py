@@ -45,6 +45,7 @@ import requests
 from slugify import slugify
 
 from .api_client import MealieApiClient, mealie_unreachable
+from .atomic_write import atomic_write_bytes
 from .config import env_int, state_db_path
 from .mealie_placeholders import is_placeholder_ingredients, is_placeholder_steps
 
@@ -120,17 +121,8 @@ def _entry_dir(root: Path, entry_id: str) -> Path:
     return Path(folder)
 
 
-def _write_bytes(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
-
-
 def _write_json(path: Path, value: Any) -> None:
-    _write_bytes(path, json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8"))
+    atomic_write_bytes(path, json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8"))
 
 
 def _dir_size(path: Path) -> int:
@@ -264,13 +256,13 @@ class RecipeArchive:
             folder.mkdir(parents=True, exist_ok=False)
             _write_json(folder / "recipe.json", recipe)
             if archive is not None:
-                _write_bytes(folder / "export.zip", archive)
+                atomic_write_bytes(folder / "export.zip", archive)
             if image is not None:
-                _write_bytes(folder / "image.webp", image)
+                atomic_write_bytes(folder / "image.webp", image)
             if assets:
                 (folder / ASSETS_DIR).mkdir()
                 for file_name, data in assets.items():
-                    _write_bytes(folder / ASSETS_DIR / file_name, data)
+                    atomic_write_bytes(folder / ASSETS_DIR / file_name, data)
             meta["size_bytes"] = _dir_size(folder)
             _write_json(folder / "meta.json", meta)
             self._verify(folder, recipe, archive, image, assets)

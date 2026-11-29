@@ -34,6 +34,7 @@ from titlecase import titlecase
 
 from . import kept_recipes
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_repo_path, to_bool
 from .reporting import emit_items, emit_summary, load_apply_plan
 from .slug_repair import mealie_slug
@@ -644,7 +645,7 @@ class RecipeNameNormalizer:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         scope = "all" if self.force_all else "lowercase-only"
         print(

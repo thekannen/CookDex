@@ -7,6 +7,8 @@ import json
 import unicodedata
 from pathlib import Path
 
+from .atomic_write import atomic_write_text
+
 
 class MergeCheckpointMixin:
     checkpoint_dir: Path
@@ -32,4 +34,4 @@ class MergeCheckpointMixin:
     def save_checkpoint(self, merged_source_ids: set[str]) -> None:
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         payload = {"merged_source_ids": sorted(merged_source_ids)}
-        self.checkpoint_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        atomic_write_text(self.checkpoint_path, json.dumps(payload, indent=2))

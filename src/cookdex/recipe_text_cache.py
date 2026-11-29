@@ -8,12 +8,12 @@ kept here per slug and reused until the recipe's updatedAt changes.
 from __future__ import annotations
 
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_repo_path
 from .reporting import Progress
 
@@ -71,9 +71,7 @@ def write_versioned_cache(
     next run some time, so a failure is a ``[warn]`` line, not an error."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"version": version, "recipes": recipes}), encoding="utf-8")
-        os.replace(tmp, path)
+        atomic_write_text(path, json.dumps({"version": version, "recipes": recipes}))
     except OSError as exc:
         print(f"[warn] Couldn't save the {name} ({exc}); {consequence}.", flush=True)
 

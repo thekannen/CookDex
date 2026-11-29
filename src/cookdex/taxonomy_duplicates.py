@@ -22,6 +22,7 @@ from typing import Any, Callable
 import requests
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .cookbook_filters import CookbookFilterParseError, normalize_query_filter_string, parse_cookbook_filter
 from .config import (
     env_or_config,
@@ -188,9 +189,7 @@ class CookbookRepointer:
             self.pending_file.unlink(missing_ok=True)
             return
         self.pending_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.pending_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.pending, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(self.pending_file)
+        atomic_write_text(self.pending_file, json.dumps(self.pending, indent=2, sort_keys=True))
 
     def merge_and_repoint(
         self,
@@ -537,7 +536,7 @@ class TaxonomyDuplicatesManager:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2))
         s = report["summary"]
         print(
             f"[done] {s['merge_candidates_total']} merge candidate(s) across "

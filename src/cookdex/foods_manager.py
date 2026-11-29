@@ -9,6 +9,7 @@ from typing import Any
 from rapidfuzz import fuzz
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import (
     env_or_config,
     require_int,
@@ -236,7 +237,7 @@ class FoodsCleanupManager(MergeCheckpointMixin):
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2))
         s = report["summary"]
         print(
             f"[done] {s['merge_candidates_total']} merge candidate(s) across "

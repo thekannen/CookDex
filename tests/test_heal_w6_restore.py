@@ -203,12 +203,12 @@ def test_an_older_copy_lists_attached_files_as_not_restored(tmp_path):
 def test_a_truncated_write_means_no_copy_and_no_delete(tmp_path, monkeypatch):
     mealie = _junk_mealie()
     mealie.recipes["about-us"]["image"] = None
-    real_write = deleted_recipes._write_bytes
+    real_write = deleted_recipes.atomic_write_bytes
 
     def truncated(path, data):
         real_write(path, data[: len(data) // 2] if path.name == "export.zip" else data)
 
-    monkeypatch.setattr(deleted_recipes, "_write_bytes", truncated)
+    monkeypatch.setattr(deleted_recipes, "atomic_write_bytes", truncated)
     archive = RecipeArchive(tmp_path / "copies", mealie)
     with pytest.raises(CopyError, match="zip doesn't match"):
         archive.save("about-us", reason="r", reason_code="c")

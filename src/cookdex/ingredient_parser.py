@@ -12,6 +12,7 @@ from typing import Any
 import requests
 
 from .api_client import MealieApiClient, _short_text, mealie_unreachable
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, to_bool
 from .config import require_float, require_int
 from .local_ingredient_parser import LocalIngredientParser, LocalParserUnavailable
@@ -1006,7 +1007,7 @@ def _load_scan_cache(path: Path) -> dict[str, dict[str, str]]:
 
 def _save_scan_cache(path: Path, cache: dict[str, dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
+    atomic_write_text(path, json.dumps(cache, indent=2, sort_keys=True))
 
 
 def _set_scan_cache(
@@ -1586,11 +1587,11 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
 
     if successes:
         success_path = config.output_dir / config.success_log_filename
-        success_path.write_text("\n".join(successes), encoding="utf-8")
+        atomic_write_text(success_path, "\n".join(successes))
         print(f"[done] Parsed {len(successes)} recipes. Wrote {success_path}", flush=True)
     if reviews:
         review_path = config.output_dir / config.low_confidence_filename
-        review_path.write_text(json.dumps(reviews, indent=2), encoding="utf-8")
+        atomic_write_text(review_path, json.dumps(reviews, indent=2))
         # Recipes waiting on the AI are retried next run; no one needs to look at them.
         summary.requires_review = sum(1 for review in reviews if review.get("reason") != "ai_no_answer")
         summary.failed = sum(1 for review in reviews if review.get("reason") in FAILURE_REVIEW_REASONS)

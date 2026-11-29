@@ -518,15 +518,10 @@ def test_update_recipe_metadata_cache_write_permission_error_does_not_crash(monk
         dry_run=False,
     )
 
-    original_open = type(categorizer.cache_file).open
+    def refuse(_path, _text):
+        raise PermissionError("permission denied")
 
-    def fake_open(path_obj, *args, **kwargs):
-        mode = args[0] if args else kwargs.get("mode", "r")
-        if path_obj == categorizer.cache_file and "w" in mode:
-            raise PermissionError("permission denied")
-        return original_open(path_obj, *args, **kwargs)
-
-    monkeypatch.setattr("pathlib.Path.open", fake_open)
+    monkeypatch.setattr("cookdex.categorizer_core.atomic_write_text", refuse)
 
     recipe = {"slug": "perm-denied-recipe", "recipeCategory": [], "tags": [], "tools": []}
     categories_by_name = {"dinner": {"id": "1", "name": "Dinner", "slug": "dinner", "groupId": None}}

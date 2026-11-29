@@ -34,6 +34,7 @@ from typing import Any
 
 from . import kept_recipes
 from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_repo_path, to_bool
 from .db_client import resolve_db_client, wants_db
 from .deleted_recipes import CopyError, RecipeArchive
@@ -387,7 +388,7 @@ class RecipeDeduplicator:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         print(
             f"[done] {total_dupes} duplicate(s) across {len(groups)} group(s) — "

@@ -31,7 +31,10 @@ if [ "$(id -u)" = "0" ]; then
   if [ -d /app/.ssh ]; then
     SSH_DIR="/app/.ssh"
     # shellcheck disable=SC2016  # expanded by the app user's shell, not this one
-    if ! gosu app sh -c 'for k in /app/.ssh/*; do [ ! -f "$k" ] || [ -r "$k" ] || exit 1; done'; then
+    # A folder the app user can't open or list counts as unreadable too: its
+    # glob wouldn't expand, so the loop alone would pass it.
+    if ! gosu app sh -c '[ -x /app/.ssh ] && [ -r /app/.ssh ] || exit 1
+        for k in /app/.ssh/*; do [ ! -f "$k" ] || [ -r "$k" ] || exit 1; done'; then
       SSH_DIR="/dev/shm/cookdex-ssh"
       rm -rf "$SSH_DIR"
       if (umask 077 && mkdir -p "$SSH_DIR" && cp -a /app/.ssh/. "$SSH_DIR/") 2>/dev/null; then

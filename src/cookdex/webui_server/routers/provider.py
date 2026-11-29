@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...providers import BACKENDS, ProviderError, describe_backend, get_provider
+from ...providers.mealie import untested_version_note
 from ..deps import Services, build_runtime_env, require_session, require_services
 
 router = APIRouter(tags=["provider"])
@@ -62,7 +63,10 @@ def get_provider_status(
     else:
         try:
             info = provider.health()
-            value = {"configured": True, "ok": True, "detail": "", "version": info.version}
+            value = {
+                "configured": True, "ok": True, "detail": "", "version": info.version,
+                "version_note": untested_version_note(info.version),
+            }
         except ProviderError as exc:
             value = {"configured": True, "ok": False, "detail": str(exc)}
     with _status_lock:

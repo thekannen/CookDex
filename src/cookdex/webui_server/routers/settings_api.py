@@ -14,6 +14,7 @@ from ...db_client import build_db_url, legacy_db_fields, parse_db_url
 from ...deleted_recipes import MAX_KEEP_DAYS
 from ...mealie_backup import MAX_BACKUP_TIMEOUT_MINUTES
 from ...mealie_slots import MAX_LIMIT as MAX_PARALLEL_REQUESTS
+from ...providers.mealie import untested_version_note
 from ...url_security import check_url_shape, request_with_url_validation, validate_service_url
 from ..db_detect import (
     _HostKeyChangedError,
@@ -141,6 +142,9 @@ def _test_mealie_connection(url: str, api_key: str) -> tuple[bool, str, dict[str
     detail = f"Connected to Mealie{who}."
     if capabilities.get("version"):
         detail = f"Connected to Mealie {capabilities['version']}{who}."
+        note = untested_version_note(str(capabilities["version"]))
+        if note:
+            detail = f"{detail} {note}"
     return True, detail, capabilities
 
 

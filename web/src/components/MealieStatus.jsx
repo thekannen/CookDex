@@ -14,6 +14,14 @@ export default function MealieStatus({ isOwner, onOpenSettings }) {
     retry: false,
   });
   const data = status.data;
+  if (data?.ok && data.version_note && isOwner) {
+    return (
+      <div className="mealie-status" role="status">
+        <Icon name="info" />
+        <p>{data.version_note}</p>
+      </div>
+    );
+  }
   if (!data || data.ok || !data.configured) return null;
   return (
     <div className="mealie-status" role="alert">

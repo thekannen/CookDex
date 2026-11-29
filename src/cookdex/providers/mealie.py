@@ -71,6 +71,34 @@ def _unscrapable(body: str) -> bool:
     return "unknown error" in lowered or "noresultfound" in lowered or "no result found" in lowered
 
 
+# The Mealie releases CookDex is tested with, oldest and newest (major,
+# minor). README.md shows the same range; a test keeps the two in step.
+TESTED_VERSIONS = ((3, 21), (3, 31))
+_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)")
+
+
+def tested_range_text() -> str:
+    (low_major, low_minor), (high_major, high_minor) = TESTED_VERSIONS
+    return f"{low_major}.{low_minor} to {high_major}.{high_minor}"
+
+
+def untested_version_note(version: str) -> str:
+    """A sentence when *version* is outside the tested range, else "".
+
+    Versions that don't start with a number (a nightly build) aren't judged.
+    """
+    match = _VERSION_RE.match(str(version or "").strip())
+    if not match:
+        return ""
+    found = (int(match.group(1)), int(match.group(2)))
+    if TESTED_VERSIONS[0] <= found <= TESTED_VERSIONS[1]:
+        return ""
+    return (
+        f"CookDex is tested with Mealie {tested_range_text()}, and this is Mealie {version}. "
+        "Most jobs should still work; preview before you apply changes."
+    )
+
+
 class MealieProvider:
     kind = "mealie"
     display_name = "Mealie"

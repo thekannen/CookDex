@@ -54,7 +54,7 @@ from typing import Any, Callable, Optional
 import requests as _requests
 
 from .api_client import MealieApiClient
-from .config import resolve_mealie_api_key, resolve_mealie_url
+from .config import preview_only, resolve_mealie_api_key, resolve_mealie_url
 from .db_client import MealieDBClient, db_fallback_warning, is_db_enabled, wants_db
 from .tag_rules_generation import build_default_tag_rules
 from .providers import MealieProvider, ProviderError, RecipeProvider
@@ -726,14 +726,14 @@ def main() -> int:
 
     if args.from_taxonomy:
         tagger = RecipeRuleTagger.from_taxonomy(
-            dry_run=not args.apply,
+            dry_run=preview_only(args.apply),
             use_db=wants_db(args.use_db),
             missing_targets=args.missing_targets,
         )
     else:
         tagger = RecipeRuleTagger(
             rules_file=args.config,
-            dry_run=not args.apply,
+            dry_run=preview_only(args.apply),
             use_db=wants_db(args.use_db),
             missing_targets=args.missing_targets,
         )

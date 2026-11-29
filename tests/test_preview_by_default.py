@@ -83,11 +83,33 @@ def _tag_pipeline(monkeypatch, argv: list[str]) -> bool:
     return ai_dry_run
 
 
+def _rule_tagger(monkeypatch, argv: list[str]) -> bool:
+    monkeypatch.setattr(
+        rule_tagger.RecipeRuleTagger, "from_taxonomy", classmethod(lambda cls, **kwargs: _stop(kwargs["dry_run"]))
+    )
+    monkeypatch.setattr(sys, "argv", ["rule_tagger", "--from-taxonomy", *argv])
+    with pytest.raises(_Seen) as seen:
+        rule_tagger.main()
+    return seen.value.dry_run
+
+
+def _slug_repair(monkeypatch, argv: list[str]) -> bool:
+    from cookdex import slug_repair
+
+    monkeypatch.setattr(slug_repair, "safe_print", lambda message: _stop("dry_run=True" in message))
+    with pytest.raises(_Seen) as seen:
+        slug_repair.main(argv)
+    return seen.value.dry_run
+
+
 RUNNERS = {
     "cookdex.ingredient_parser": _ingredient_parser,
     "cookdex.recipe_categorizer": _categorizer,
     "cookdex.recipe_dredger": _dredger,
     "cookdex.tag_pipeline": _tag_pipeline,
+    # R5: these two read only --apply and ignored DRY_RUN=true.
+    "cookdex.rule_tagger": _rule_tagger,
+    "cookdex.slug_repair": _slug_repair,
 }
 UI_JOBS = [
     ("ingredient-parse", {}, "cookdex.ingredient_parser"),

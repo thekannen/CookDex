@@ -225,6 +225,9 @@ class TestAnalyzeRecipe:
         ("Makes 8 (4 oz) burgers", 8),
         ("16 (2-inch) squares", 16),
         ("2 dozen (1 tbsp each)", 24),
+        # Wholly in brackets: the brackets are the only thing to drop.
+        ("(4 servings)", 4),
+        ("(makes 12)", 12),
     ],
 )
 def test_a_size_per_serving_doesnt_hide_the_count(text, expected):
@@ -232,6 +235,6 @@ def test_a_size_per_serving_doesnt_hide_the_count(text, expected):
     assert yield_normalizer._parse_yield_text(text) == expected
 
 
-@pytest.mark.parametrize("text", ["One 9-inch pie", "1 1/2 cups", "500 ml", "9x13 pan"])
+@pytest.mark.parametrize("text", ["One 9-inch pie", "(9-inch pie)", "1 1/2 cups", "500 ml", "9x13 pan"])
 def test_a_measure_is_still_left_for_review(text):
     assert yield_normalizer._parse_yield_text(text) is None

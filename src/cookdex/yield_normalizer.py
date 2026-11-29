@@ -152,8 +152,13 @@ _ASIDE_RE = re.compile(r"\([^)]*\)|,[^,]*\beach\b[^,]*", re.IGNORECASE)
 
 
 def _count_part(text: str) -> str:
-    """*text* without asides, so their sizes don't hide the count."""
-    return re.sub(r"\s+", " ", _ASIDE_RE.sub(" ", text)).strip()
+    """*text* without asides, so their sizes don't hide the count.
+
+    A yield written wholly in brackets, like "(4 servings)", is its own
+    count: then only the brackets go.
+    """
+    without = re.sub(r"\s+", " ", _ASIDE_RE.sub(" ", text)).strip()
+    return without or re.sub(r"\s+", " ", re.sub(r"[()]", " ", text)).strip()
 
 
 def _is_measure(text: str) -> bool:

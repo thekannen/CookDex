@@ -191,6 +191,43 @@ jobs:
           docker logs cookdex-ci
           exit 1
 
+      # How the entrypoint treats a mounted SSH key (scripts/docker/entrypoint.sh):
+      # one the app user can't read is copied to memory, owner-only; one it can
+      # read is used where it is; nothing is ever copied to /tmp.
+      - name: SSH key handling
+        run: |
+          set -eu
+          start() {  # name, host folder
+            docker run -d --name "$1" -e WEB_SSL=false -v "$2:/app/.ssh:ro" cookdex:ci >/dev/null
+            for i in $(seq 1 30); do
+              docker exec "$1" true 2>/dev/null && return 0
+              sleep 1
+            done
+            docker logs "$1"; return 1
+          }
+          mkdir -p keys/root600 keys/plain644 keys/locked700
+          echo "not a real key" > keys/root600/cookdex_mealie
+          echo "not a real key" > keys/plain644/cookdex_mealie
+          echo "not a real key" > keys/locked700/cookdex_mealie
+          sudo chown -R root:root keys/root600 keys/locked700
+          sudo chmod 600 keys/root600/cookdex_mealie
+          chmod 644 keys/plain644/cookdex_mealie
+          sudo chmod 700 keys/locked700
+          sudo chmod 644 keys/locked700/cookdex_mealie
+
+          start key600 "$PWD/keys/root600"
+          test "$(docker exec key600 stat -c '%U %a' /dev/shm/cookdex-ssh/cookdex_mealie)" = "app 600"
+          docker exec key600 test ! -e /tmp/.ssh-app
+
+          start key644 "$PWD/keys/plain644"
+          docker exec key644 test ! -e /dev/shm/cookdex-ssh
+          docker exec key644 test ! -e /tmp/.ssh-app
+
+          # A folder the app user can't open counts as unreadable, so it's copied too.
+          start key700 "$PWD/keys/locked700"
+          test "$(docker exec key700 stat -c '%U %a' /dev/shm/cookdex-ssh/cookdex_mealie)" = "app 600"
+          echo "SSH key handling: ok"
+
   webui-qa:
     name: Web UI QA (cookbook dry-run)
     runs-on: ubuntu-24.04  # Playwright has no Chromium build for 26.04 yet

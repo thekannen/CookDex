@@ -11,7 +11,6 @@ import pytest
 from cookdex import db_client
 from cookdex.webui_server import db_detect
 
-ROOT = Path(__file__).resolve().parents[1]
 
 # ssh's own key checks, and these tests of them, rely on POSIX file modes.
 POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX only")
@@ -87,11 +86,3 @@ def test_keys_are_looked_for_in_the_mount_and_the_memory_copy_not_tmp(tmp_path: 
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "nonexistent"))  # what expanduser reads on Windows
     monkeypatch.setattr(db_detect, "SSH_KEY_DIRS", (str(mount),))
     assert db_detect._validated_ssh_key_path("/app/.ssh/cookdex_mealie") == os.path.realpath(mount / "cookdex_mealie")
-
-
-def test_the_entrypoint_leaves_no_copy_on_disk() -> None:
-    script = (ROOT / "scripts" / "docker" / "entrypoint.sh").read_text()
-    assert "rm -rf /tmp/.ssh-app" in script
-    assert 'SSH_DIR="/tmp/.ssh-app"' not in script
-    assert 'SSH_DIR="/dev/shm/cookdex-ssh"' in script
-    assert '[ -r "$k" ]' in script and "gosu app sh -c" in script  # no copy when the app user can read the mount

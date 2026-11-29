@@ -275,7 +275,7 @@ def run(args: argparse.Namespace) -> int:
 
     # One quick request before crawling, so an unreachable Mealie or a bad
     # token fails the run now rather than after minutes of scanning. A dry
-    # run doesn't import, so it doesn't need Mealie.
+    # run doesn't import, so it runs without Mealie, only less exactly.
     if not dry_run:
         try:
             provider.health()
@@ -288,6 +288,14 @@ def run(args: argparse.Namespace) -> int:
         except DuplicateCheckUnavailable as exc:
             _log("error", f"{exc}. Stopped before importing anything, so nothing is imported twice.")
             return 1
+    elif precheck_duplicates:
+        # A preview imports nothing, but it shouldn't list recipes Mealie
+        # already has either: a live run would skip them.
+        try:
+            importer.load_source_index(retry_slowly=False)
+        except DuplicateCheckUnavailable as exc:
+            _log("warn", f"{exc}. This preview may list recipes that are already in Mealie.")
+            importer.precheck_duplicates = False
 
     mode_label = "DRY RUN" if dry_run else "LIVE"
     lang_label = target_language if language_filter else "off"

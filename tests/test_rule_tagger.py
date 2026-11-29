@@ -302,4 +302,5 @@ def test_api_retries_a_rejected_save_from_a_fresh_copy(monkeypatch, tmp_path) ->
     )
     _api_run(monkeypatch, tmp_path, client, {"text_tags": [{"tag": "Breakfast", "pattern": "breakfast"}]})
     assert client.opened == ["r1", "r1"]
-    assert client.patched["r1"] == {"tags": [BREAKFAST]}
+    # The fresh copy already has every link, so there's nothing left to send.
+    assert "r1" not in client.patched

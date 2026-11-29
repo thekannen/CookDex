@@ -146,7 +146,8 @@ def test_an_approval_covers_the_steps_it_was_given(tmp_path: Path):
     record = store.new_record(store.BUILTINS[0])
     store.set_approved(state, record, True)
     assert store.is_approved(state, record)
-    for change in ({"steps": [{"task_id": "clean-recipes", "options": {}}]}, {"backup_first": True}, {"mode": "preview"}):
+    for change in ({"steps": [{"task_id": "clean-recipes", "options": {}}]}, {"backup_first": True}, {"mode": "preview"},
+                   {"stop_on_error": False}):
         assert not store.is_approved(state, {**record, **change})
     # A new name isn't a new job.
     assert store.is_approved(state, {**record, "name": "Renamed"})
@@ -555,3 +556,69 @@ def test_the_policy_key_names_the_automation_and_its_steps():
     key = policy_key(WORKFLOW_TASK, store.workflow_options(record))
     assert key.startswith(f"workflow:{record['id']}:") and len(key.split(":")[-1]) == 16
     assert policy_key(WORKFLOW_TASK, {}) == "workflow:"
+
+
+def test_the_listing_says_when_an_approval_was_withdrawn(tmp_path: Path, monkeypatch):
+    """#241: an automation that is on but lost its approval has its scheduled runs skipped."""
+    app, _ = _make_app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        _login(client)
+        backup = next(i for i in client.get(f"{API}/automations").json()["items"] if i["builtin"] == "nightly-backup")
+        assert backup["approval_withdrawn"] is False
+        on = client.post(f"{API}/automations/{backup['id']}/enabled",
+                         json={"enabled": True, "start_at": START, "allow_changes": True}, headers=_CSRF)
+        assert _by_name(on.json(), backup["name"])["approval_withdrawn"] is False
+
+        state = app.state.services.state
+        record = store.load(state)["items"][backup["id"]]
+        store.set_approved(state, record, False)
+        listed = _by_name(client.get(f"{API}/automations").json(), backup["name"])
+        assert listed["enabled"] is True and listed["approved"] is False
+        assert listed["approval_withdrawn"] is True
+
+        off = client.post(f"{API}/automations/{backup['id']}/enabled", json={"enabled": False}, headers=_CSRF)
+        assert _by_name(off.json(), backup["name"])["approval_withdrawn"] is False
+
+
+def _upgraded_from_2026_11_4(tmp_path: Path):
+    """An automations document as 2026.11.4 left it: no repair flags, a backup-only automation unapproved."""
+    state, registry = _state(tmp_path)
+    store.migrate(state, FakeScheduler(state), registry)
+    doc = store.load(state)
+    doc.pop("adopted_repaired", None)
+    doc.pop(store.BACKUP_APPROVALS_FLAG, None)
+
+    def add(name, steps, **extra):
+        record = {**store.new_record({"name": name, "trigger": {"type": "manual"}, "mode": "apply", "steps": steps}),
+                  "enabled": True, **extra}
+        doc["items"][record["id"]] = record
+        doc["order"].append(record["id"])
+        return record["id"]
+
+    ids = {
+        "backup": add("Backup", [{"task_id": "mealie-backup", "options": {}}], backup_first=False),
+        "adopted": add("Adopted backup", [{"task_id": "mealie-backup", "options": {}}], description=store.ADOPTED, mode="preview"),
+        "mixed": add("Backup and clean", [{"task_id": "mealie-backup", "options": {}}, {"task_id": "clean-recipes", "options": {}}]),
+        "off": add("Off backup", [{"task_id": "mealie-backup", "options": {}}], enabled=False),
+    }
+    store.save(state, doc)
+    return state, registry, ids
+
+
+def test_backup_only_automations_keep_running_after_the_upgrade(tmp_path: Path):
+    """R5: a backup didn't need approval in 2026.11.4; without one carried over, every run is skipped."""
+    state, registry, ids = _upgraded_from_2026_11_4(tmp_path)
+    items = store.load(state)["items"]
+    assert not any(store.is_approved(state, items[rid]) for rid in ids.values())
+
+    store.migrate(state, FakeScheduler(state), registry)
+    items = store.load(state)["items"]
+    assert store.is_approved(state, items[ids["backup"]])
+    assert store.is_approved(state, items[ids["adopted"]])  # repaired to apply first, then carried over
+    assert not store.is_approved(state, items[ids["mixed"]])  # it changes the library: an owner decides
+    assert not store.is_approved(state, items[ids["off"]])
+
+    # Once only: an approval withdrawn later stays withdrawn.
+    store.set_approved(state, items[ids["backup"]], False)
+    store.migrate(state, FakeScheduler(state), registry)
+    assert not store.is_approved(state, store.load(state)["items"][ids["backup"]])

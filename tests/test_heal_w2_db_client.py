@@ -74,6 +74,7 @@ def known_hosts(tmp_path, monkeypatch):
     pytest.importorskip("paramiko")
     path = tmp_path / "known_hosts"
     monkeypatch.setattr(db_client, "_known_hosts_path", lambda: str(path))
+    monkeypatch.setattr(db_client, "_personal_known_hosts", lambda: "")  # never your own ~/.ssh
     return path
 
 
@@ -107,14 +108,95 @@ def _wrapper(ssh_key: str) -> db_client.DBWrapper:
     return wrapper
 
 
-def test_tunnel_refuses_a_host_with_no_saved_key(known_hosts, fake_tunnel) -> None:
+def _serve_key(monkeypatch, key, built=None):
+    """Stand in for paramiko.Transport: the host shows *key*, nothing is dialled.
+
+    Returns the list of handshakes made. With *built* (from fake_tunnel), the
+    fake tunnel also refuses to start when it was given a different key, as
+    the real one does.
+    """
+    import paramiko
+
+    handshakes: list[tuple] = []
+
+    class Transport:
+        def __init__(self, sock):
+            self.options = types.SimpleNamespace(key_types=[])
+
+        def get_security_options(self):
+            return self.options
+
+        def start_client(self, timeout=None):
+            return None
+
+        def get_remote_server_key(self):
+            return key
+
+        def close(self):
+            return None
+
+    class Socket:
+        def close(self):
+            return None
+
+    def connect(address, timeout=None):
+        assert timeout, "the handshake's connect needs a timeout"
+        handshakes.append(address)
+        return Socket()
+
+    monkeypatch.setattr(paramiko, "Transport", Transport)
+    monkeypatch.setattr(db_client.socket, "create_connection", connect)
+    if built is not None:
+        forwarder = sys.modules["sshtunnel"].SSHTunnelForwarder
+
+        class Checking(forwarder):
+            def start(self):
+                if built[-1]["ssh_host_key"].asbytes() != key.asbytes():
+                    raise RuntimeError("Could not establish session to SSH gateway")
+
+        monkeypatch.setitem(sys.modules, "sshtunnel", types.SimpleNamespace(SSHTunnelForwarder=Checking))
+    return handshakes
+
+
+def test_an_upgraded_install_trusts_the_host_on_first_connect(known_hosts, fake_tunnel, monkeypatch, capsys) -> None:
+    """Settings saved by 2026.11.4, no known_hosts yet: one handshake records the key, then none."""
+    import paramiko
+
     built, key = fake_tunnel
-    with pytest.raises(RuntimeError, match="Detect"):
+    shown = paramiko.RSAKey.generate(1024)
+    handshakes = _serve_key(monkeypatch, shown, built)
+
+    assert _wrapper(key)._resolve_pg_endpoint() == ("127.0.0.1", 15432)
+    assert len(handshakes) == 1
+    assert built[0]["ssh_host_key"].asbytes() == shown.asbytes()
+    assert (paramiko.HostKeys(str(known_hosts)).lookup("mealie.lan") or {}).get(shown.get_name()) == shown
+    out = capsys.readouterr().out
+    assert "[warn] Trusted mealie.lan's SSH host key on first connect: ssh-rsa SHA256:" in out
+
+    # The next connect, with the same key, makes no extra connection and says nothing about trust.
+    assert _wrapper(key)._resolve_pg_endpoint() == ("127.0.0.1", 15432)
+    assert len(handshakes) == 1
+    assert "Trusted" not in capsys.readouterr().out
+
+
+def test_the_tunnel_refuses_a_changed_key_with_a_plain_reason(known_hosts, fake_tunnel, monkeypatch) -> None:
+    import paramiko
+
+    built, key = fake_tunnel
+    saved, other = paramiko.RSAKey.generate(1024), paramiko.RSAKey.generate(1024)
+    host_keys = paramiko.HostKeys()
+    host_keys.add("mealie.lan", saved.get_name(), saved)
+    host_keys.save(str(known_hosts))
+
+    handshakes = _serve_key(monkeypatch, other, built)
+    with pytest.raises(db_client.HostKeyChangedError) as caught:
         _wrapper(key)._resolve_pg_endpoint()
-    assert built == []
+    assert len(handshakes) == 1  # one diagnostic exchange, only because the tunnel failed
+    reason = db_client.describe_connection_error(caught.value, ssh="cookdex@mealie.lan")
+    assert reason.startswith("The SSH host's key changed since CookDex first trusted it (cookdex@mealie.lan).")
 
 
-def test_tunnel_checks_the_saved_host_key(known_hosts, fake_tunnel) -> None:
+def test_a_failed_tunnel_with_an_unchanged_key_keeps_its_own_error(known_hosts, fake_tunnel, monkeypatch) -> None:
     import paramiko
 
     built, key = fake_tunnel
@@ -122,7 +204,60 @@ def test_tunnel_checks_the_saved_host_key(known_hosts, fake_tunnel) -> None:
     host_keys = paramiko.HostKeys()
     host_keys.add("mealie.lan", saved.get_name(), saved)
     host_keys.save(str(known_hosts))
+    handshakes = _serve_key(monkeypatch, saved)
+
+    class Refused(sys.modules["sshtunnel"].SSHTunnelForwarder):
+        def start(self):
+            raise RuntimeError("Could not establish session to SSH gateway")
+
+    monkeypatch.setitem(sys.modules, "sshtunnel", types.SimpleNamespace(SSHTunnelForwarder=Refused))
+    with pytest.raises(RuntimeError, match="Could not establish"):
+        _wrapper(key)._resolve_pg_endpoint()
+    assert len(handshakes) == 1
+
+
+def test_tunnel_checks_the_saved_host_key(known_hosts, fake_tunnel, monkeypatch, capsys) -> None:
+    import paramiko
+
+    built, key = fake_tunnel
+    saved = paramiko.RSAKey.generate(1024)
+    handshakes = _serve_key(monkeypatch, saved)
+    host_keys = paramiko.HostKeys()
+    host_keys.add("mealie.lan", saved.get_name(), saved)
+    host_keys.save(str(known_hosts))
 
     assert _wrapper(key)._resolve_pg_endpoint() == ("127.0.0.1", 15432)
     assert built[0]["host"] == "mealie.lan"
     assert built[0]["ssh_host_key"].asbytes() == saved.asbytes()
+    assert "Trusted" not in capsys.readouterr().out
+    assert handshakes == []  # a stored key needs no extra connection
+
+
+def test_a_pinned_host_offering_another_key_type_is_refused(known_hosts) -> None:
+    """R5: lookup was by key type, so a new type for a pinned host was simply added."""
+    import paramiko
+
+    rsa = paramiko.RSAKey.generate(1024)
+    assert db_client.check_or_trust_host_key("mealie.lan", rsa) is False
+
+    class OtherType:
+        def get_name(self):
+            return "ssh-ed25519"
+
+        def asbytes(self):
+            return b"other"
+
+    with pytest.raises(db_client.HostKeyChangedError, match="different key type"):
+        db_client.check_or_trust_host_key("mealie.lan", OtherType())
+    assert set(paramiko.HostKeys(str(known_hosts)).lookup("mealie.lan") or {}) == {rsa.get_name()}
+
+
+def test_the_real_sshtunnel_takes_the_keywords_cookdex_passes() -> None:
+    """The fake above accepts anything; this keeps it honest where sshtunnel is installed."""
+    import inspect
+
+    sshtunnel = pytest.importorskip("sshtunnel")
+    params = inspect.signature(sshtunnel.SSHTunnelForwarder.__init__).parameters
+    for keyword in ("ssh_username", "ssh_pkey", "remote_bind_address", "allow_agent", "host_pkey_directories",
+                    "ssh_host_key", "set_keepalive"):
+        assert keyword in params, keyword

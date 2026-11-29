@@ -234,7 +234,12 @@ function AutomationCard({ item, taskTitle, busy, isOwner, onToggle, onEdit, onRu
             );
           })}
         </ol>
-        {item.needs_approval ? (
+        {item.approval_withdrawn ? (
+          <p className="tiny danger-text routine-writes">
+            <Icon name="shield" /> Its approval to change Mealie was withdrawn, so it won't run on its own.{" "}
+            {isOwner ? "Edit and save it to approve it again." : "An owner has to approve it again."}
+          </p>
+        ) : item.needs_approval ? (
           <p className="tiny routine-writes">
             <Icon name="shield" /> {isOwner ? "You'll be asked to approve it changing Mealie on its own." : "Changes Mealie, so an owner has to turn it on."}
           </p>

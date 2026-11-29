@@ -48,6 +48,7 @@ from .api_client import MealieApiClient, mealie_unreachable
 from .atomic_write import atomic_write_bytes
 from .config import env_int, state_db_path
 from .mealie_placeholders import is_placeholder_ingredients, is_placeholder_steps
+from .recipe_text_cache import stamp
 
 DIR_NAME = "deleted-recipes"
 KEEP_DAYS_ENV = "DELETED_RECIPES_KEEP_DAYS"
@@ -250,6 +251,9 @@ class RecipeArchive:
             "has_image": archive is not None and _zip_image(archive) is not None or image is not None,
             "assets": len(assets),
             "not_restored": _not_restored(recipe, assets_saved=True),
+            # When Mealie last changed the recipe the copy is of, so a caller
+            # can tell whether it changed since the caller looked at it.
+            "updated_at": stamp(recipe),
             **_counts(recipe),
         }
         try:

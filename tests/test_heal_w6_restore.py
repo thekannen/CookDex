@@ -241,3 +241,27 @@ def test_restore_while_mealie_is_unreachable_keeps_the_copy(tmp_path):
         archive.restore(meta["id"])
     assert archive.get(meta["id"]) is not None
     assert "import zip" not in mealie.calls
+
+
+def test_a_renamed_upload_is_repointed_in_the_steps(tmp_path):
+    """Mealie may store an upload under a new name; the step image must follow it."""
+    mealie = FakeMealie(zip_import=False)
+    _with_assets(mealie)
+    archive, meta = _saved(mealie, tmp_path)
+    mealie.rename_assets = {"step-photo.png": "step-photo-1.png"}
+    restored = mealie.recipes[archive.restore(meta["id"])["slug"]]
+    assert mealie.assets[(restored["id"], "step-photo-1.png")] == PHOTO
+    text = restored["recipeInstructions"][0]["text"]
+    assert f"/api/media/recipes/{restored['id']}/assets/step-photo-1.png" in text
+    assert "step-photo.png" not in text
+
+
+def test_a_failed_upload_takes_the_recipe_back_and_keeps_the_copy(tmp_path):
+    mealie = FakeMealie(zip_import=False)
+    _with_assets(mealie)
+    archive, meta = _saved(mealie, tmp_path)
+    mealie.asset_upload_fails = True
+    with pytest.raises(CopyError, match="copy was kept"):
+        archive.restore(meta["id"])
+    assert "chili" not in mealie.recipes  # no half-made recipe left
+    assert (archive.root / meta["id"]).is_dir()  # the copy is kept for another try

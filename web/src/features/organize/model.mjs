@@ -39,6 +39,16 @@ export function stagedSummary(changes) {
   return `${plural(changes.length, "change")} staged: ${parts.join(", ")}`;
 }
 
+/** The question asked before staged changes are thrown away. */
+export function discardQuestion(changes, backend = "Mealie") {
+  return {
+    title: `Discard ${plural(changes.length, "staged change")}?`,
+    message: `Nothing has been sent to ${backend} yet. Discarding drops them, and you'd have to stage them again.`,
+    confirmLabel: "Discard",
+    danger: true,
+  };
+}
+
 // Group for the confirmation dialog, e.g. [["Tags: merges", [...]], ...].
 export function groupChanges(changes) {
   const order = ["merge", "rename", "create", "update", "delete"];

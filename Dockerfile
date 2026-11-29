@@ -18,14 +18,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends bash curl ca-certificates gosu \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml README.md VERSION ./
+COPY pyproject.toml constraints.txt README.md VERSION ./
 COPY src ./src
 COPY scripts ./scripts
 COPY configs ./configs
 COPY --from=web-build /web/dist ./web/dist
 
 RUN python -m pip install --upgrade pip \
-    && pip install --no-cache-dir '.[db]' \
+    && pip install --no-cache-dir -c constraints.txt '.[db]' \
     && rm -rf build src/*.egg-info
 
 # The tagger data the ingredient parser needs; without it the library tries

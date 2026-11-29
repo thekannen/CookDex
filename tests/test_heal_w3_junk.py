@@ -89,3 +89,26 @@ def test_balanced_run_sends_foreign_recipes_to_review(tmp_path):
                               report_file=tmp_path / "r.json", archive=_Archive()).run()
     assert client.deleted == []
     assert report["summary"]["deleted"] == 0
+
+
+@pytest.mark.parametrize(("copy_stamp", "deleted"), [("2026-11-29T10:00:00", True), ("2026-11-29T10:30:00", False)])
+def test_a_page_edited_since_the_scan_isnt_deleted(tmp_path, copy_stamp, deleted):
+    """R5: the delete went ahead on the start-of-run verdict."""
+    page = {"slug": "click-here", "name": "Click here", "updatedAt": "2026-11-29T10:00:00",
+            "recipeIngredient": [], "recipeInstructions": []}
+    forgotten = []
+
+    class Archive:
+        def save(self, slug, **_):
+            return {"id": slug, "updated_at": copy_stamp}  # as it was read just now
+
+        def forget(self, copy_id):
+            forgotten.append(copy_id)
+
+    client = _Client([page])
+    client.get_recipes = lambda: [dict(page)]
+    report = RecipeJunkFilter(client, apply=True, dry_run=False, strength="cautious",
+                              report_file=tmp_path / "r.json", archive=Archive()).run()
+    assert (client.deleted == ["click-here"]) is deleted
+    assert forgotten == ([] if deleted else ["click-here"])
+    assert report["summary"]["deleted"] == (1 if deleted else 0)

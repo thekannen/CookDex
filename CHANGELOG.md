@@ -4,6 +4,49 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.1-beta.2] - 2026-11-29
+
+The second 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.2` only; `latest` stays on 2026.11.4. It brings the follow-ups from testing the first beta against a real Mealie library, mostly in Direct database mode and Settings.
+
+### Security
+- **Detect no longer sends the database password to the browser** — In 2026.11.4 and the 2026.12.1 beta, Detect (Settings, Direct database) answered with the whole connection string, password included, and the page held it until it was saved. Detect, now "Find and save over SSH", saves what it finds straight away, on the server and encrypted like any other key, with the SSH host, user and key it came through. It replaces a connection string saved before, and says so when it does. It shows only the host, port, database, user and whether a password was found. Use Test connection afterwards to check it.
+- **The SSH key is no longer copied into the container's `/tmp`** — The container copied the mounted key to `/tmp/.ssh-app` so CookDex could read it. A key CookDex can read is now used where it is mounted; one it can't (owned by root, mode 600) is kept in memory only (`/dev/shm`), gone when the container stops. A copy left in `/tmp/.ssh-app` by an earlier version is removed at startup.
+
+- **A request can't slip past the size limit** by sending a chunked body with a small `Content-Length` as well.
+- **A trusted host showing a different kind of SSH key is refused,** like a changed key, instead of the new key being added.
+- **The image's HTML parser is up to date** — `soupsieve` 4.1.3 instead of 2.10, which had three advisories. CI now also checks every package the image installs.
+
+### Fixed
+- **Backup automations keep running after the upgrade** — A backup didn't need approval in 2026.11.4, so an automation or schedule that only backs up never got one, and since a backup now counts as a change every scheduled run was skipped. On the first start of this version, enabled automations whose only approval-gated steps are backups are approved once. Anything that changes recipes or tags still needs an owner.
+- **The AI tagger leaves a recipe edited during the run alone** — It read each recipe again just before saving and skips one that changed, as the rule tagger does, instead of putting back the lists it read at the start.
+- **Detect in Docker says what went wrong** — the image has no `ssh` program, so a refused login read "key not found or path not allowed". A Mealie on SQLite no longer gets a useless connection string saved over yours; Detect saves nothing and says why.
+- **Back Up Mealie can't be started by an editor without approval** — Run now and Save automation are switched off with the reason, instead of failing with "forbidden".
+- **Yields with a size per serving are read** — "4 servings (1 cup each)", "Makes 8 (4 oz) burgers" and "2 dozen (1 tbsp each)" become a servings count instead of being left for review. "One 9-inch pie" is still left for review.
+- **Edits made in Mealie during a run are kept** by the junk filter (a recipe changed since it was checked isn't deleted) and when cookbook filters are repointed after a merge (each cookbook is read again first).
+- **The rule tagger and slug repair honour `DRY_RUN=true`** when run from the command line, and the rule tagger no longer reports its own saved change as "changed in Mealie" after a save that timed out.
+- **Settings** — An infinite Discover crawl delay is refused; Ollama's "no limit" (-1) and "decide yourself" (0) values are accepted. The OpenAI connection test fails on a redirect instead of passing. The reason a job couldn't use the database clears when you change a database setting or Test connection works.
+- **Discover tries a page again when its download stalls** instead of rejecting it for good, and reads a page that names a character set Python doesn't know.
+- **Database mode doesn't stop or slow down silently** — Since the 2026.12.1 beta the database tunnel refused a host until Detect had been run, so an install set up with 2026.11.4 lost database mode on upgrading. The tunnel now trusts the host on first connect, as Detect always has. A job that can't use the database for any reason now says why under "Worth a look" and in Settings, Direct database, instead of quietly using Mealie's API.
+- **Test DB and Detect say why a connection was refused** — the host key changed, the key file can't be read, the login was refused, or the host didn't answer, instead of an error's class name or "SSH connection failed".
+- **Settings refuse values jobs can't use** — A language or yes/no value outside its list, a number setting that isn't a number or is out of range (like Requests to Mealie at once), and an address that isn't http or https with a host name are refused when saved. Values saved earlier keep working. Pasted keys are trimmed when saved through the API too, not only on the Settings page.
+- **The Automations page says when an automation's approval was withdrawn,** so its scheduled runs are skipped, and how to approve it again.
+- **A parser preview capped to a few recipes counts only those** in "Parsed", and a parsed line keeps its original text as written ("1 ½ cups milk" stayed "1 ½", not "1 1/2").
+- **A Discover preview leaves out recipes Mealie already has,** as a live run does. When it can't read Mealie's list it says the preview may include some.
+- **The recipe list is read from Mealie in a stable order** (by web address, so roughly by name), so no recipe is missed between pages. A run capped to a few recipes (the parser's, the AI tagger's or re-import's "at most") now takes them in that order rather than the order Mealie picked, which was often newest first. Later capped runs still reach the rest: recipes a run finished drop out of the next one.
+- **Discarding staged changes on Organize asks first.**
+- **A trusted SSH host key is kept when the container is recreated** — Detect and the database tunnel kept trusted host keys in `/tmp` inside the image, so a recreated container forgot them and the next Detect trusted whatever key the host showed. They are now kept in `known_hosts` next to `state.db` (`/app/cache/webui`), readable only by CookDex. Nothing to do after upgrading: the first database connection trusts the host's key, records it and says so in that run's log with its fingerprint; after that a different key is refused. Outside Docker, keys already in your own `~/.ssh/known_hosts` still count, and CookDex never writes there.
+- **The database tunnel setup script works on macOS and with a key that has no `.pub`** — It makes the missing public key from the private key, and edits `compose.yaml` without GNU-only `sed -i`.
+- **Load models for OpenAI lists the models your key can use,** newest included, instead of a fixed list that offered `o4-mini` and `o3-mini`. A model the key can't use now says so instead of "Request failed with HTTP 404."
+- The Discover "At most" choice has its own name for screen readers, and Recently deleted now says a restored recipe gets its attached files back too.
+
+### Added
+- **A note when Mealie is older or newer than the tested range** (3.21 to 3.31), in the connection test and at the top of each page for owners until they dismiss it. It comes back once for each new Mealie version.
+- **A hint when `MEALIE_BASE_URL` or `MEALIE_API_TOKEN` is still set** — at startup and in the Mealie connection test, saying to use `MEALIE_URL` and `MEALIE_API_KEY`. They are still not read.
+
+### Changed
+- The Docker image installs exact Python package versions from `constraints.txt`, so rebuilding a release gets the same packages.
+- The unused `configs/taxonomy` files moved to `docs/archive/taxonomy`.
+
 ## [2026.12.1-beta.1] - 2026-11-28
 
 The first 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.1` only; `latest` stays on 2026.11.4. It brings the fixes from a whole-repo review of security, data safety, correctness, tests and upkeep. It hasn't been tested against a real Mealie library yet; that is what this beta is for.

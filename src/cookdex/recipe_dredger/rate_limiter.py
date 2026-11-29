@@ -9,6 +9,7 @@ from urllib import robotparser
 from urllib.parse import urlparse
 
 import requests
+import urllib3
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -115,12 +116,27 @@ def read_capped(response: requests.Response, limit: int) -> bytes:
     """A streamed response's body, decoded, or ValueError past *limit* bytes.
 
     Counts the decoded bytes, so a gzip-encoded body can't expand past it.
+    A body that stalls or breaks off partway raises the ConnectionError a
+    request would, so callers treat it as worth trying again, not as a
+    verdict on the page.
     """
-    body = response.raw.read(limit + 1, decode_content=True)
-    response.close()
+    try:
+        body = response.raw.read(limit + 1, decode_content=True)
+    except urllib3.exceptions.HTTPError as exc:  # ReadTimeoutError, ProtocolError, ...
+        raise requests.exceptions.ConnectionError(f"the page stopped arriving: {exc}") from exc
+    finally:
+        response.close()
     if len(body) > limit:
         raise ValueError(f"response is larger than {limit} bytes")
     return body
+
+
+def decode_body(body: bytes, encoding: str | None) -> str:
+    """*body* as text in the charset the server named, or UTF-8 when it named one Python doesn't know."""
+    try:
+        return body.decode(encoding or "utf-8", errors="replace")
+    except LookupError:
+        return body.decode("utf-8", errors="replace")
 
 
 def read_robots_txt(session: requests.Session, url: str) -> str | None:
@@ -129,7 +145,7 @@ def read_robots_txt(session: requests.Session, url: str) -> str | None:
     if response.status_code != 200:
         response.close()
         return None
-    return read_capped(response, MAX_ROBOTS_BYTES).decode(response.encoding or "utf-8", errors="replace")
+    return decode_body(read_capped(response, MAX_ROBOTS_BYTES), response.encoding)
 
 
 def get_crawl_session(*, retry: bool = True) -> requests.Session:

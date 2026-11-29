@@ -32,6 +32,7 @@ from uuid import UUID
 from slugify import slugify
 
 from .api_client import MealieApiClient
+from .config import preview_only
 from .db_client import wants_db
 from .reporting import emit_summary, safe_print
 
@@ -214,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    dry_run = not args.apply
+    dry_run = preview_only(args.apply)
     use_db = wants_db(args.use_db)
     safe_print(f"[start] Slug Repair -- dry_run={dry_run}" + (" via database" if use_db and not dry_run else ""))
 

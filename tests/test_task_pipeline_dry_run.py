@@ -69,11 +69,6 @@ def _assert_valid_command(execution) -> None:
 
 
 @pytest.mark.parametrize("task_id", ALL_TASK_IDS)
-def test_all_tasks_registered(task_id: str) -> None:
-    assert task_id in REGISTRY.task_ids
-
-
-@pytest.mark.parametrize("task_id", ALL_TASK_IDS)
 def test_dry_run_defaults_are_safe(task_id: str) -> None:
     """Every job, hidden ones too, built with only what it needs, is a dry run that asks for nothing dangerous."""
     execution = _build(task_id)

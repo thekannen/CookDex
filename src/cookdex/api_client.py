@@ -31,6 +31,11 @@ def _item_key(item: Any) -> str | None:
     return None
 
 
+# Recipe lists are read sorted on the slug, which is unique, so paging is
+# stable and progress reads in a predictable order.
+RECIPE_ORDER = "slug"
+
+
 def collect_pages(fetch, url, on_page=None):
     """Collect Mealie envelopes using one shared next-link policy.
 
@@ -310,15 +315,35 @@ class MealieApiClient:
             raise requests.HTTPError(f"{method} {response.url} returned non-JSON response") from exc
 
     def get_paginated(
-        self, path_or_url: str, *, per_page: int = 1000, timeout: int | None = None, on_page=None
+        self,
+        path_or_url: str,
+        *,
+        per_page: int = 1000,
+        timeout: int | None = None,
+        on_page=None,
+        order_by: str | None = None,
     ) -> list[dict[str, Any]]:
+        """Every item of a Mealie collection, page by page.
+
+        *order_by* names a unique field to sort on; recipe lists default to
+        the slug. Without one Mealie leaves the order to the database, which
+        can move rows between pages while they are read.
+        """
         next_url = self._make_url(path_or_url)
+        if order_by is None and urlsplit(next_url).path.rstrip("/").endswith("/recipes"):
+            order_by = RECIPE_ORDER
 
         if "perPage=" not in next_url and "per_page=" not in next_url:
             join_char = "&" if "?" in next_url else "?"
             next_url = f"{next_url}{join_char}perPage={per_page}"
+        def ordered(url: str) -> str:
+            # Every page, not only the first: a next link that leaves the
+            # order out would otherwise read the rest unsorted.
+            if order_by and "orderBy=" not in url:
+                url = f"{url}{'&' if '?' in url else '?'}orderBy={order_by}&orderDirection=asc"
+            return url
 
-        data = collect_pages(lambda url: self.request_json("GET", url, timeout=timeout), next_url, on_page)
+        data = collect_pages(lambda url: self.request_json("GET", ordered(url), timeout=timeout), next_url, on_page)
         return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
     def count_paginated(self, path_or_url: str, *, timeout: int | None = None) -> int:
@@ -699,6 +724,12 @@ class MealieApiClient:
 
     def list_cookbooks(self, *, per_page: int = 1000) -> list[dict[str, Any]]:
         return self.get_paginated("/households/cookbooks", per_page=per_page, timeout=60)
+
+    def get_cookbook(self, cookbook_id: str) -> dict[str, Any]:
+        data = self.request_json("GET", f"/households/cookbooks/{cookbook_id}", timeout=60)
+        if not isinstance(data, dict):
+            raise requests.HTTPError(f"Mealie sent no cookbook for {cookbook_id}.")
+        return data
 
     def update_cookbook(self, cookbook: dict[str, Any]) -> dict[str, Any]:
         data = self.request_json("PUT", f"/households/cookbooks/{cookbook['id']}", json=cookbook, timeout=60)

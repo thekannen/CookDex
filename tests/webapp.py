@@ -28,7 +28,9 @@ def seed_config_root(root: Path) -> None:
         "units_aliases": [],
     }
     for name, data in taxonomy.items():
-        # Write to both configs/taxonomy/ (legacy) and taxonomy/ (for create_app() seeding).
+        # Old taxonomy file layouts; nothing reads configs/taxonomy/ any more
+        # (archived in docs/archive/taxonomy), kept so tests start from a
+        # config root shaped like an upgraded install.
         write_json(root / "configs" / "taxonomy" / f"{name}.json", data)
         write_json(root / "taxonomy" / f"{name}.json", data)
 

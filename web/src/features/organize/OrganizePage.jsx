@@ -15,7 +15,7 @@ import ImportExport from "./ImportExport";
 import IngredientsPanel from "./IngredientsPanel";
 import LabelsPanel from "./LabelsPanel";
 import StarterPacks, { SPARSE_BELOW } from "./StarterPacks";
-import { applyBackupFirst, applyOutcome, bulkSuggestedMerges, bulkUnusedDeletes, dependencyProblem, describeChange, groupChanges, isUnused, needsBackup, stagedSummary } from "./model.mjs";
+import { applyBackupFirst, applyOutcome, bulkSuggestedMerges, bulkUnusedDeletes, dependencyProblem, describeChange, discardQuestion, groupChanges, isUnused, needsBackup, stagedSummary } from "./model.mjs";
 
 const FINISHED = new Set(["succeeded", "failed", "canceled"]);
 
@@ -316,7 +316,13 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
           </span>
           {!applying ? (
             <span className="organize-tray-actions">
-              <button type="button" className="ghost" onClick={() => setStaged({})}>Discard</button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => onConfirm({ ...discardQuestion(changes, provider.vocabulary.backend), action: () => setStaged({}) })}
+              >
+                Discard
+              </button>
               <button type="button" className="primary" onClick={() => setReviewOpen(true)}>Review and apply</button>
             </span>
           ) : (

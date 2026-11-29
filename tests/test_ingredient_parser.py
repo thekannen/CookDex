@@ -782,3 +782,63 @@ def test_ai_answering_unsure_still_goes_to_review(tmp_path):
 
     assert summary.tagged_for_review == 1
     assert summary.ai_no_answer == 0
+
+
+def test_a_capped_preview_reports_only_this_run(tmp_path):
+    """#241: two candidates, earlier previews' recipes not added to "Parsed"."""
+    earlier = {"updated_at": "2026-01-01T00:00:00Z", "status": "planned_parse", "checked_at": "x"}
+    recipes = []
+    for slug in ("seen-1", "seen-2", "new-1", "new-2", "new-3"):
+        recipe = _plain_recipe(slug)
+        recipe["updatedAt"] = "2026-01-01T00:00:00Z"
+        del recipe["hasParsedIngredients"]  # the scan cache is used only then
+        recipes.append(recipe)
+    (tmp_path / "cache.json").write_text(json.dumps({"seen-1": earlier, "seen-2": earlier}))
+    base = _run_config(tmp_path, dry_run=True).__dict__
+    client = _run_client(recipes[0], [_parsed("flour"), _parsed("milk")])
+    client.get_recipes.return_value = recipes
+    client.get_recipe.side_effect = lambda slug: next(r for r in recipes if r["slug"] == slug)
+
+    capped = ingredient_parser.run_parser(client, ingredient_parser.ParserRunConfig(**{**base, "no_cache": False, "max_recipes": 2}))
+    assert capped.total_candidates == 2
+    assert capped.planned_earlier == 0
+
+    (tmp_path / "cache.json").write_text(json.dumps({"seen-1": earlier, "seen-2": earlier}))
+    whole = ingredient_parser.run_parser(client, ingredient_parser.ParserRunConfig(**{**base, "no_cache": False}))
+    assert whole.planned_earlier == 2
+
+
+def test_run_parser_keeps_the_line_as_written_in_original_text(tmp_path):
+    """#241: "1 ½ cups milk" stays as written, not the "1 1/2 cups milk" the parser was sent."""
+    recipe = {**_plain_recipe(), "recipeIngredient": [_raw_ing("1 ½ cups milk"), _raw_ing('1" piece ginger')]}
+    milk, ginger = _parsed("milk", 1.5), _parsed("ginger")
+    milk["ingredient"]["originalText"] = "1 1/2 cups milk"
+    ginger["ingredient"]["originalText"] = "1 inch piece ginger"
+    client = _run_client(recipe, [milk, ginger])
+    summary = ingredient_parser.run_parser(client, _run_config(tmp_path))
+    assert summary.parsed_successfully == 1
+    sent_lines = client.parse_ingredients.call_args.args[0]
+    assert sent_lines == ["1 1/2 cups milk", "1 inch piece ginger"]
+    patched = client.patch_recipe_ingredients.call_args.args[1]
+    assert [item["originalText"] for item in patched] == ["1 ½ cups milk", '1" piece ginger']
+
+
+@pytest.mark.parametrize(("now", "saved"), [("t0", True), ("t1", False)])
+def test_the_mid_run_check_works_on_prefetched_recipes(tmp_path, monkeypatch, now, saved):
+    """List rows have no ingredients, so the prefetch reads them; the check before saving must still run."""
+    full = {**_plain_recipe(), "updatedAt": "t0"}
+    row = {"slug": "plain", "name": "plain", "hasParsedIngredients": False, "tags": [], "updatedAt": "t0"}
+
+    class PrefetchClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def get_recipe(self, slug):
+            return dict(full)
+
+    monkeypatch.setattr(ingredient_parser, "MealieApiClient", PrefetchClient)
+    client = _run_client(row, [_parsed("flour"), _parsed("milk")])
+    client.get_recipe.return_value = {**full, "updatedAt": now}  # just before saving
+    summary = ingredient_parser.run_parser(client, _run_config(tmp_path))
+    assert client.patch_recipe_ingredients.called is saved
+    assert summary.changed_during_run == (0 if saved else 1)

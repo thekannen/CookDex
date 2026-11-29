@@ -36,13 +36,38 @@ def reset_module_state():
     if categorizer:
         categorizer._chatgpt_format_index.clear()
         categorizer._chatgpt_no_temperature.clear()
+    provider = sys.modules.get("cookdex.webui_server.routers.provider")
+    if provider:
+        provider._status_cache.update({"key": None, "at": 0.0, "value": None})
 
 
 @pytest.fixture(autouse=True)
 def isolated_state_dir(tmp_path, monkeypatch):
-    """Jobs keep files next to state.db (deleted-recipe copies, dredger.db); keep them out of the repo."""
-    if not __import__("os").environ.get("WEB_STATE_DB_PATH"):
-        monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state-dir" / "state.db"))
+    """Jobs keep files next to state.db (deleted-recipe copies, dredger.db); keep them out of the repo.
+
+    Always set, so a WEB_STATE_DB_PATH in the developer's shell or .env can't
+    point tests at a real state folder.
+    """
+    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state-dir" / "state.db"))
+
+
+# A checkout-root .env is loaded into os.environ when cookdex.config is
+# imported; none of it may reach a test.
+_REAL_CONNECTIONS = (
+    "MEALIE_DB_URL", "MEALIE_DB_TYPE", "MEALIE_DB_SSH_HOST", "MEALIE_DB_SSH_USER", "MEALIE_DB_SSH_KEY",
+    "MEALIE_PG_HOST", "MEALIE_PG_PORT", "MEALIE_PG_DB", "MEALIE_PG_USER", "MEALIE_PG_PASS",
+    "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "OLLAMA_URL",
+    "MEALIE_BASE_URL", "MEALIE_API_TOKEN",
+)
+
+
+@pytest.fixture(autouse=True)
+def no_real_servers(monkeypatch):
+    """Every test starts pointed at nothing real: a Mealie on the discard port, no database, no AI keys."""
+    monkeypatch.setenv("MEALIE_URL", "http://127.0.0.1:9/api")
+    monkeypatch.setenv("MEALIE_API_KEY", "placeholder")
+    for key in _REAL_CONNECTIONS:
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture

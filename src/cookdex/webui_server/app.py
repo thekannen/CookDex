@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import mealie_slots
-from ..config import REPO_ROOT
+from ..config import REPO_ROOT, retired_mealie_env_hint
 from . import responsible_use
 from .automations import migrate as migrate_automations
 from .deps import Services, build_runtime_env, require_services
@@ -69,8 +69,11 @@ class BodySizeLimitMiddleware:
         if scope["type"] != "http" or "/api/" not in scope.get("path", ""):
             await self.app(scope, receive, send)
             return
-        declared = next((value for name, value in scope["headers"] if name == b"content-length"), b"")
-        if declared.isdigit():
+        headers = dict(scope["headers"])
+        declared = headers.get(b"content-length", b"")
+        # Content-Length is trusted only on its own: with Transfer-Encoding
+        # as well, the server delivers the chunked body, whatever it says.
+        if declared.isdigit() and b"transfer-encoding" not in headers:
             if int(declared) > self.max_bytes:
                 await self._reject(scope, receive, send)
             else:
@@ -339,6 +342,10 @@ def create_app() -> FastAPI:
         addr = f"{scheme}://{settings.bind_host}:{settings.bind_port}{settings.base_path}"
         print(f"[start] webui-server listening on {addr}", flush=True)
         logger.info("webui-server started — %s", addr)
+        retired = retired_mealie_env_hint()
+        if retired:
+            print(f"[warn] {retired}", flush=True)
+            logger.warning(retired)
         try:
             yield
         finally:

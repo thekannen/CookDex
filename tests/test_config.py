@@ -90,13 +90,13 @@ def test_require_mealie_url_rejects_non_string():
 
 def test_repo_root_uses_env_override(monkeypatch, tmp_path):
     custom_root = tmp_path / "custom-root"
-    (custom_root / "configs" / "taxonomy").mkdir(parents=True)
+    (custom_root / "configs").mkdir(parents=True)
 
     monkeypatch.setenv("COOKDEX_ROOT", str(custom_root))
     reloaded = importlib.reload(config_module)
     try:
         assert reloaded.REPO_ROOT == custom_root.resolve()
-        assert reloaded.resolve_repo_path("configs/taxonomy") == custom_root.resolve() / "configs" / "taxonomy"
+        assert reloaded.resolve_repo_path("configs/x.json") == custom_root.resolve() / "configs" / "x.json"
     finally:
         monkeypatch.delenv("COOKDEX_ROOT", raising=False)
         importlib.reload(config_module)
@@ -160,3 +160,17 @@ def test_ai_provider_ready_requires_credentials() -> None:
 )
 def test_normalize_ollama_url(entered, expected):
     assert normalize_ollama_url(entered) == expected
+
+
+def test_the_repo_root_is_found_without_the_old_taxonomy_folder(monkeypatch, tmp_path):
+    """#241: configs/taxonomy was archived; the checkout is still found from another folder."""
+    monkeypatch.delenv("COOKDEX_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    reloaded = importlib.reload(config_module)
+    try:
+        assert (reloaded.REPO_ROOT / "configs" / "default_sites.json").is_file()
+        assert not (reloaded.REPO_ROOT / "configs" / "taxonomy").exists()
+        assert reloaded._looks_like_repo_root(reloaded.REPO_ROOT)
+        assert not reloaded._looks_like_repo_root(tmp_path)
+    finally:
+        importlib.reload(config_module)

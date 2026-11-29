@@ -1,19 +1,33 @@
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urljoin, urlsplit
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...api_client import MealieApiClient
-from ...config import normalize_mealie_url, normalize_ollama_url
-from ...db_client import build_db_url, legacy_db_fields, parse_db_url
-from ...url_security import request_with_url_validation, validate_service_url
+from ...config import normalize_mealie_url, normalize_ollama_url, with_retired_mealie_hint
+from ...db_client import (
+    HostKeyChangedError,
+    build_db_url,
+    connection_failure_reason,
+    describe_connection_error,
+    is_db_enabled,
+    last_db_problem,
+    legacy_db_fields,
+    parse_db_url,
+    record_db_problem,
+)
+from ...deleted_recipes import MAX_KEEP_DAYS
+from ...mealie_backup import MAX_BACKUP_TIMEOUT_MINUTES
+from ...mealie_slots import MAX_LIMIT as MAX_PARALLEL_REQUESTS
+from ...providers.mealie import untested_version_note
+from ...url_security import check_url_shape, request_with_url_validation, validate_service_url
 from ..db_detect import (
-    _HostKeyChangedError,
     _detect_db_credentials,
     _parse_mealie_env,  # noqa: F401  -- re-exported for tests
 )
@@ -138,10 +152,14 @@ def _test_mealie_connection(url: str, api_key: str) -> tuple[bool, str, dict[str
     detail = f"Connected to Mealie{who}."
     if capabilities.get("version"):
         detail = f"Connected to Mealie {capabilities['version']}{who}."
+        note = untested_version_note(str(capabilities["version"]))
+        if note:
+            detail = f"{detail} {note}"
     return True, detail, capabilities
 
 
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
+OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
 
 
 def _openai_base_url(url: str) -> str:
@@ -179,7 +197,7 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
     # gateways only know max_tokens, so fall back to it once if refused.
     # A few tokens of room: reasoning models spend some before answering.
     body: dict[str, Any] = {
-        "model": model or "gpt-4o-mini",
+        "model": model or OPENAI_DEFAULT_MODEL,
         "messages": [{"role": "user", "content": "ping"}],
         "max_completion_tokens": 16,
     }
@@ -195,11 +213,26 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
             if _rejected_param(response) != "max_completion_tokens":
                 break
             body["max_tokens"] = body.pop("max_completion_tokens")
+        if 300 <= response.status_code < 400:
+            # Not followed (the key only goes to the checked address), and
+            # raise_for_status lets a 3xx through, so it isn't a pass.
+            where = _redirect_target(response, base_url)
+            return False, f"This address redirects to {where}. Enter that address instead."
         response.raise_for_status()
         if base_url != OPENAI_DEFAULT_BASE_URL:
             return True, f"{urlsplit(base_url).netloc} answered with model {body['model']}."
         return True, "OpenAI API key validated."
     except requests.RequestException as exc:
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            if base_url == OPENAI_DEFAULT_BASE_URL:
+                return False, (
+                    f"The model {body['model']} isn't available to this key (HTTP 404). "
+                    "Load models lists the ones it can use."
+                )
+            return False, (
+                f"{urlsplit(base_url).netloc} has no model {body['model']}, or this isn't its "
+                "OpenAI-compatible address (HTTP 404). Load models lists what it offers."
+            )
         return False, _safe_request_error(exc)
 
 
@@ -279,6 +312,8 @@ def get_settings(
         "env": env_payload(services.state, services.cipher),
         # What the one-time move out of the container environment copied.
         "moved_from_environment": services.state.get_document(MIGRATION_DOC),
+        # Why a job last couldn't use the database, while it's still set up.
+        "db_problem": last_db_problem() if is_db_enabled(build_runtime_env(services.state, services.cipher)) else None,
     }
 
 
@@ -308,37 +343,99 @@ def _require_catalog_spec(key_name: str) -> EnvVarSpec:
     return ENV_SPEC_BY_KEY[key_name]
 
 
+class _Range(NamedTuple):
+    smallest: float
+    largest: float | None = None
+    whole: bool = True
+    # A value below the range that still means something, and what.
+    special: tuple[int, str] | None = None
+
+
+# Number settings and the range a save accepts. Jobs read stored values
+# leniently (out-of-range values are clamped, unreadable ones fall back to
+# the default), so only new saves are checked and nothing already stored
+# needs migrating.
+_NUMBER_RANGES: dict[str, _Range] = {
+    "MAX_RUN_DURATION_SECONDS": _Range(1, MAX_RUN_DURATION_SECONDS_CAP),
+    "MEALIE_MAX_PARALLEL_REQUESTS": _Range(1, MAX_PARALLEL_REQUESTS),
+    "DELETED_RECIPES_KEEP_DAYS": _Range(1, MAX_KEEP_DAYS),
+    "MEALIE_BACKUP_TIMEOUT_MINUTES": _Range(1, MAX_BACKUP_TIMEOUT_MINUTES),
+    "OLLAMA_NUM_CTX": _Range(1),
+    "OLLAMA_NUM_PREDICT": _Range(1, special=(-1, "no limit")),
+    "OLLAMA_BATCH_SIZE": _Range(1),
+    "OLLAMA_NUM_THREAD": _Range(1, special=(0, "Ollama decides")),
+    "OLLAMA_REQUEST_TIMEOUT": _Range(1),
+    "AI_BATCH_HEARTBEAT_SECONDS": _Range(0),
+    "DREDGER_CACHE_EXPIRY_DAYS": _Range(0),
+    "DREDGER_CRAWL_DELAY": _Range(0, whole=False),
+}
+# Other address settings: stored as entered, checked for their shape.
+_URL_KEYS = {"OLLAMA_URL", "OPENAI_BASE_URL"}
+
+
+def _check_url(key_name: str, url: str) -> None:
+    try:
+        check_url_shape(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{_label(key_name)}: {exc}") from exc
+
+
+def _label(key_name: str) -> str:
+    spec = ENV_SPEC_BY_KEY.get(key_name)
+    return f"{spec.label} ({key_name})" if spec else key_name
+
+
+def _number_value(key_name: str, value: str) -> str:
+    smallest, largest, whole, special = _NUMBER_RANGES[key_name]
+    kind = "a whole number" if whole else "a number"
+    bounds = f"from {smallest:g} to {largest:g}" if largest is not None else f"of {smallest:g} or more"
+    if special:
+        bounds += f", or {special[0]} ({special[1]})"
+    message = f"{_label(key_name)} must be {kind} {bounds}."
+    try:
+        number = int(value) if whole else float(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=message) from exc
+    if special and number == special[0]:
+        return str(number)
+    # isfinite also refuses NaN, inf and 1e999 (which float() reads as inf).
+    if not math.isfinite(number) or number < smallest or (largest is not None and number > largest):
+        raise HTTPException(status_code=422, detail=message)
+    return str(number) if whole else value
+
+
 def _validate_env_value(key_name: str, value: str) -> str:
-    if key_name == "MEALIE_URL":
-        return normalize_mealie_url(value)
+    """Check a value a save sends and return what to store.
+
+    Every value is trimmed: a key pasted with a trailing space or newline
+    would otherwise test fine in the page and be saved broken.
+    """
+    value = value.strip()
+    spec = ENV_SPEC_BY_KEY.get(key_name)
     if key_name == "MEALIE_DB_URL":
         try:
             parse_db_url(value)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return value.strip()
-    if key_name != "MAX_RUN_DURATION_SECONDS":
         return value
-
-    try:
-        seconds = int(value.strip())
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail="MAX_RUN_DURATION_SECONDS must be a whole number of seconds.",
-        ) from exc
-
-    if seconds <= 0:
-        raise HTTPException(
-            status_code=422,
-            detail="MAX_RUN_DURATION_SECONDS must be greater than zero.",
-        )
-    if seconds > MAX_RUN_DURATION_SECONDS_CAP:
-        raise HTTPException(
-            status_code=422,
-            detail="MAX_RUN_DURATION_SECONDS cannot exceed 43200 seconds (12 hours).",
-        )
-    return str(seconds)
+    if key_name == "MEALIE_URL":
+        normalized = normalize_mealie_url(value)
+        _check_url(key_name, normalized)
+        return normalized
+    if key_name in _URL_KEYS:
+        _check_url(key_name, value)
+        return value
+    if key_name in _NUMBER_RANGES:
+        return _number_value(key_name, value)
+    if spec is not None and spec.choices:
+        lowered = value.lower()
+        if lowered not in spec.choices:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{_label(key_name)} must be one of: {', '.join(c for c in spec.choices if c)}.",
+            )
+        return lowered
+    return value
 
 
 _DB_URL_KEY = "MEALIE_DB_URL"
@@ -348,6 +445,9 @@ _SSH_HOST_KEY = "MEALIE_DB_SSH_HOST"
 _SSH_ENDPOINT_KEYS = (_SSH_HOST_KEY, "MEALIE_DB_SSH_USER")
 
 
+_WEAK_KEY_DETAIL = "MO_WEBUI_MASTER_KEY is set to a weak default. Set a strong key and restart."
+
+
 @router.put("/settings")
 def put_settings(
     payload: SettingsUpdateRequest,
@@ -355,11 +455,7 @@ def put_settings(
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
     if services.settings.weak_master_key and _payload_has_secret_values(payload):
-        raise HTTPException(
-            status_code=400,
-            detail="Cannot store secrets: MO_WEBUI_MASTER_KEY is set to a weak default. "
-            "Set a strong key and restart.",
-        )
+        raise HTTPException(status_code=400, detail=f"Cannot store secrets: {_WEAK_KEY_DETAIL}")
 
     addresses_before = _key_addresses(services)
     supplied_keys = {
@@ -398,7 +494,8 @@ def put_settings(
                 status_code=422,
                 detail=f"{key_name} is not a secret; send it under 'env' or 'settings'.",
             )
-        changes.append((True, key_name, None if value is None or str(value) == "" else str(value)))
+        text = "" if value is None else str(value).strip()
+        changes.append((True, key_name, _validate_env_value(key_name, text) if text else None))
 
     for key, value in payload.env.items():
         key_name = key.strip().upper()
@@ -409,6 +506,10 @@ def put_settings(
             changes.append((spec.secret, key_name, None))
         else:
             changes.append((spec.secret, key_name, _validate_env_value(key_name, str(value))))
+
+    if any(key_name.startswith(("MEALIE_DB_", "MEALIE_PG_")) for _secret, key_name, _value in changes):
+        # A new database setting gets its own chance; the old reason no longer applies.
+        record_db_problem("")
 
     plain_settings: dict[str, str] = {}
     for is_secret, key_name, value_text in changes:
@@ -463,20 +564,15 @@ def _ssh_endpoint_changed(before: dict[str, str], after: dict[str, str], keys: t
     return any(not key_follows_address(key, before.get(key), after.get(key)) for key in keys)
 
 
-# Recommended chat-capable models for recipe categorization tasks.
-# Kept as an ordered list: best value first. The API response is
-# cross-referenced so only models the key can actually access appear.
-_OPENAI_RECOMMENDED = (
-    "gpt-4o-mini",
-    "gpt-4o",
-    "gpt-4.1-nano",
-    "gpt-4.1-mini",
-    "gpt-4.1",
-    "gpt-4-turbo",
-    "o4-mini",
-    "o3-mini",
-    "gpt-3.5-turbo",
-)
+# Load models lists what OpenAI says the key can use, rather than a list
+# kept here that goes stale as models come and go. Only kinds that can't
+# answer a chat request are left out; the default model goes first.
+_OPENAI_NOT_CHAT = ("embedding", "moderation", "whisper", "tts", "transcribe", "dall-e", "image", "audio", "realtime")
+
+
+def _openai_chat_models(available: set[str]) -> list[str]:
+    chat = (m for m in available if m and not any(word in m.lower() for word in _OPENAI_NOT_CHAT))
+    return sorted(chat, key=lambda m: (m != OPENAI_DEFAULT_MODEL, m))
 
 def _list_openai_models(api_key: str, base_url: str = "") -> list[str]:
     if not api_key:
@@ -495,7 +591,7 @@ def _list_openai_models(api_key: str, base_url: str = "") -> list[str]:
         if base_url != OPENAI_DEFAULT_BASE_URL:
             # A gateway's model names are its own; list them all.
             return sorted(m for m in available if m)
-        return [m for m in _OPENAI_RECOMMENDED if m in available]
+        return _openai_chat_models(available)
     except (requests.RequestException, ValueError, AttributeError):
         return []
 
@@ -584,7 +680,9 @@ def test_mealie_settings(
     if not mealie_url or not mealie_api_key:
         return {
             "ok": False,
-            "detail": "Mealie URL and API key are required. To test a different URL, enter its API key too.",
+            "detail": with_retired_mealie_hint(
+                "Mealie URL and API key are required. To test a different URL, enter its API key too."
+            ),
         }
     ok, detail, capabilities = _test_mealie_connection(mealie_url, mealie_api_key)
     result: dict[str, Any] = {"ok": ok, "detail": detail}
@@ -601,7 +699,7 @@ def test_openai_settings(
 ) -> dict[str, Any]:
     runtime_env = build_runtime_env(services.state, services.cipher)
     openai_api_key = stored_key_for(runtime_env, "OPENAI_API_KEY", payload.openai_api_key, payload.openai_base_url)
-    openai_model = resolve_runtime_value(runtime_env, "OPENAI_MODEL", payload.openai_model) or "gpt-4o-mini"
+    openai_model = resolve_runtime_value(runtime_env, "OPENAI_MODEL", payload.openai_model) or OPENAI_DEFAULT_MODEL
     openai_base_url = resolve_runtime_value(runtime_env, "OPENAI_BASE_URL", payload.openai_base_url)
     ok, detail = _test_openai_connection(openai_api_key, openai_model, openai_base_url)
     return {"ok": ok, "detail": detail, "model": openai_model}
@@ -643,11 +741,12 @@ def _test_db_connection(runtime_env: dict[str, str]) -> tuple[bool, str]:
     if config is None:
         return False, "Add a connection string first."
     try:
-        with MealieDBClient(config) as db:
+        with MealieDBClient(config, record=False) as db:
             row = db._db.execute("SELECT COUNT(*) FROM recipes").fetchone()
     except Exception as exc:
-        return False, f"Couldn't connect to {config.describe()}: {type(exc).__name__}."
+        return False, connection_failure_reason(exc, config)
     count = int(row[0]) if row else 0
+    record_db_problem("")  # it works now, so the last job's reason is out of date
     return True, f"Connected to {config.describe()}. It holds {count:,} recipes."
 
 
@@ -698,21 +797,65 @@ def detect_db_settings(
     if not ssh_host:
         return {"ok": False, "detail": "SSH host is required. Configure it in the fields above.", "detected": {}}
 
+    if services.settings.weak_master_key:
+        return {"ok": False, "detail": f"Detect saves the database password it finds, so it can't run: {_WEAK_KEY_DETAIL}",
+                "detected": {}}
+
     try:
         ok, detail, detected = _detect_db_credentials(ssh_host, ssh_user, ssh_key)
         fields = legacy_db_fields({"MEALIE_DB_TYPE": "postgres", **detected}) if ok else None
         if fields is None:
             return {"ok": ok, "detail": detail, "detected": {}}
-        return {"ok": True, "detail": detail + " Review it, then save.", "detected": {"MEALIE_DB_URL": build_db_url(fields)}}
-    except _HostKeyChangedError:
-        return {
-            "ok": False,
-            "detail": (
-                "The SSH host key changed since the last connection. "
-                "Verify the host is the one you expect, then remove its old known_hosts entry."
+        if fields.get("kind") != "postgres":
+            # Mealie's SQLite file is inside its container, out of the tunnel's
+            # reach; saving it would only replace a working string.
+            return {
+                "ok": False,
+                "detail": "This Mealie keeps its data in SQLite, a file inside its own container that CookDex "
+                "can't reach over SSH. Nothing was saved. Direct database needs Mealie on PostgreSQL.",
+                "detected": {},
+            }
+        # The connection string holds the database password, so it is saved
+        # here, encrypted like any secret, and never sent to the browser.
+        # The SSH host, user and key it came through are saved with it, by
+        # the same save Settings uses: a saved URL belongs to the SSH host
+        # it was found through.
+        found_url = build_db_url(fields)
+        before = services.state.list_encrypted_secrets().get(_DB_URL_KEY)
+        try:
+            replaced = before is not None and services.cipher.decrypt(before) != found_url
+        except ValueError:
+            replaced = True  # unreadable, so it's replaced either way
+        saved = put_settings(
+            SettingsUpdateRequest(
+                settings={_SSH_HOST_KEY: ssh_host, "MEALIE_DB_SSH_USER": ssh_user, "MEALIE_DB_SSH_KEY": ssh_key},
+                secrets={_DB_URL_KEY: found_url},
             ),
-            "detected": {},
+            _session,
+            services,
+        )
+        found = {
+            "host": str(fields.get("host") or ""),
+            "port": int(fields.get("port") or 5432),
+            "database": str(fields.get("database") or ""),
+            "user": str(fields.get("user") or ""),
+            "password_found": bool(fields.get("password")),
         }
+        where = f"{found['user']}@{found['host']}:{found['port']}/{found['database']}"
+        password = "with its password" if found["password_found"] else "but no password was found"
+        return {
+            "ok": True,
+            "detail": (
+                f"{detail} Saved {where}, {password}"
+                + (", replacing the connection string saved before" if replaced else "")
+                + ". Use Test connection to check it."
+            ),
+            "detected": found,
+            "saved": True,
+            "settings": saved,
+        }
+    except HostKeyChangedError as exc:
+        return {"ok": False, "detail": describe_connection_error(exc, ssh=f"{ssh_user}@{ssh_host}"), "detected": {}}
     except Exception:
         return {"ok": False, "detail": "Detection failed unexpectedly.", "detected": {}}
 

@@ -18,6 +18,9 @@ const FIELD_ORDER = [
   "UPDATE_CHECK_ENABLED", "MAX_RUN_DURATION_SECONDS", "DELETED_RECIPES_KEEP_DAYS", "MEALIE_MAX_PARALLEL_REQUESTS",
 ];
 
+// What Detect saves along with the connection string it finds.
+const DB_DETECT_SAVES = ["MEALIE_DB_SSH_HOST", "MEALIE_DB_SSH_USER", "MEALIE_DB_SSH_KEY"];
+
 // Tuning most people never change. Shown under "More" in their section.
 const ADVANCED_KEYS = new Set([
   "AI_BATCH_HEARTBEAT_SECONDS", "OLLAMA_NUM_CTX", "OLLAMA_NUM_PREDICT", "OLLAMA_BATCH_SIZE",
@@ -91,6 +94,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
   const [envDraft, setEnvDraft] = useState({});
   const [envClear, setEnvClear] = useState({});
   const [moved, setMoved] = useState(null);
+  const [dbProblem, setDbProblem] = useState(null);
   const [movedNoteSeen, setMovedNoteSeen] = useState(() => readFlag(MOVED_NOTE_KEY));
   const [connectionChecks, setConnectionChecks] = useState({});
   const [availableModels, setAvailableModels] = useState({ openai: [], ollama: [], anthropic: [] });
@@ -147,6 +151,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     // Loaded, saved or discarded: the picker goes back to what the address says.
     setAiServiceChoice(null);
     setMoved(settingsPayload?.moved_from_environment || null);
+    setDbProblem(settingsPayload?.db_problem || null);
   }
 
   async function loadSettings() {
@@ -239,15 +244,24 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
         ssh_key: draftOverrideValue("MEALIE_DB_SSH_KEY"),
       };
       const result = await api("/settings/detect/db", { method: "POST", body });
-      const found = result.ok ? result.detected?.MEALIE_DB_URL : "";
+      // The server saves what it found; the password never comes to the page.
+      const found = Boolean(result.ok && result.saved);
       if (found) {
-        setEnvDraft((prev) => ({ ...prev, MEALIE_DB_URL: String(found) }));
+        // Take the saved database fields as they are now; other unsaved edits stay.
+        const env = result.settings?.env || {};
+        setEnvSpecs(env);
+        setEnvDraft((prev) => {
+          const next = { ...prev, MEALIE_DB_URL: "" };
+          for (const key of DB_DETECT_SAVES) next[key] = String(env[key]?.value ?? "");
+          return next;
+        });
         setEnvClear((prev) => ({ ...prev, MEALIE_DB_URL: false }));
+        onSettingsSaved?.();
       }
       setCheck("dbDetect", {
         loading: false,
-        ok: Boolean(found),
-        detail: String(result.detail || (found ? "Found it. Review the connection string, then save." : "Couldn't find it.")),
+        ok: found,
+        detail: String(result.detail || (found ? "Found and saved it. Use Test connection to check it." : "Couldn't find it.")),
       });
     } catch (exc) {
       setCheck("dbDetect", { loading: false, ok: false, detail: normalizeErrorMessage(exc?.message || exc) });
@@ -337,7 +351,12 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     ],
     database: [
       { id: "db", label: "Test connection", hint: "Connects and counts the recipes it finds." },
-      { id: "dbDetect", label: "Find it over SSH", hint: "Reads Mealie's database settings from its container.", requiresSsh: true },
+      {
+        id: "dbDetect",
+        label: "Find and save over SSH",
+        hint: "Reads Mealie's database settings from its container and saves them, replacing a connection string saved before.",
+        requiresSsh: true,
+      },
     ],
   };
 
@@ -348,8 +367,17 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       return true;
     });
     if (tests.length === 0) return null;
+    // A job that couldn't use the database carried on through the API; say why here.
+    const lastDbProblem = sectionId === "database" && dbProblem && !connectionChecks.db?.ok ? dbProblem : null;
     return (
       <div className="settings-group-tests">
+        {lastDbProblem ? (
+          <p className="tiny danger-text" role="status">
+            <Icon name="alert-triangle" /> A job couldn't use the database
+            {lastDbProblem.at ? ` (${new Date(lastDbProblem.at).toLocaleString()})` : ""} and used Mealie's API instead:{" "}
+            {lastDbProblem.reason}
+          </p>
+        ) : null}
         {tests.map((test) => {
           const state = connectionChecks[test.id] || {};
           const detect = test.id === "dbDetect";

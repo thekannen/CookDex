@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { groupJobs } from "../src/features/tools/catalog.mjs";
+import { groupJobs, jobInfo, needsOwnerApproval } from "../src/features/tools/catalog.mjs";
 
 const ids = (groups) => groups.flatMap((goal) => goal.jobs.map((job) => job.task.task_id));
 
@@ -18,4 +18,11 @@ test("Tools leaves out jobs the server hides", () => {
 test("Jobs other pages run stay off Tools even when the server lists them", () => {
   const tasks = [{ task_id: "organize-apply", options: [] }, { task_id: "data-maintenance", options: [] }];
   assert.deepEqual(groupJobs(tasks), []);
+});
+
+test("an editor without approval can't run or schedule a backup", () => {
+  const backup = jobInfo({ task_id: "mealie-backup", title: "Back up", options: [] });
+  assert.equal(needsOwnerApproval(backup.kind, false), true);
+  assert.equal(needsOwnerApproval(backup.kind, true), false);
+  assert.equal(needsOwnerApproval("check", false), false);
 });

@@ -28,15 +28,18 @@ class TestLoginRateLimiter:
         passed = 0
         refused = 0
         barrier = threading.Barrier(20)
+        counted = threading.Lock()  # += isn't atomic across threads
 
         def attempt():
             nonlocal passed, refused
             barrier.wait()
             try:
                 limiter.check("10.0.0.1", "victim")
-                passed += 1
+                with counted:
+                    passed += 1
             except HTTPException:
-                refused += 1
+                with counted:
+                    refused += 1
 
         threads = [threading.Thread(target=attempt) for _ in range(20)]
         for t in threads:

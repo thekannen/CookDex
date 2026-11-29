@@ -1,0 +1,76 @@
+# Exact versions for the Docker image, so two builds of one commit get the
+# same packages. Used as a pip constraints file (pip install -c), so it pins
+# versions without adding packages. Made for the image's Python 3.11 (3.11.5 or newer) on Linux.
+#
+# After changing dependencies in pyproject.toml, regenerate it with:
+#   uv pip compile pyproject.toml --extra db --python-version 3.11.5 \
+#     --python-platform x86_64-unknown-linux-gnu --no-header --no-annotate -o constraints.txt
+# and keep this header. tests/test_constraints.py checks it still fits pyproject.toml.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+apscheduler==3.11.3
+bcrypt==5.0.0
+beautifulsoup4==4.15.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cloudpickle==3.1.3
+cryptography==50.0.2
+defusedxml==0.7.1
+extruct==0.18.0
+fastapi==0.165.0
+flexcache==0.3
+flexparser==0.4
+frostwork==0.2.2
+h11==0.16.0
+html-text==0.7.1
+html5lib==1.1
+idna==3.20
+ingredient-parser-nlp==2.9.2
+isodate==0.7.2
+joblib==1.6.0
+json-repair==0.64.9
+jstyleson==0.0.2
+langdetect==1.0.9
+lark==1.3.1
+lxml==6.2.1
+lxml-html-clean==0.4.7
+mf2py==2.0.2
+nltk==3.10.4
+numpy==2.4.6
+opentelemetry-api==1.45.2
+paramiko==3.5.1
+pint==0.25.3
+platformdirs==4.14.9
+psycopg2-binary==2.9.13
+pycparser==3.12
+pydantic==2.14.4
+pydantic-core==2.50.5
+pynacl==1.6.2
+pyparsing==3.3.3
+pyrdfa3==3.6.5
+python-dotenv==1.2.4
+python-slugify==9.2.0
+pyyaml==6.0.4
+rapidfuzz==3.14.6
+rdflib==7.6.0
+recipe-scrapers==15.14.0
+regex==2026.11.25
+requests==2.34.2
+six==1.17.0
+soupsieve==4.1.3
+sshtunnel==0.5.1
+starlette==1.10.0
+text-unidecode==1.3
+titlecase==2.4.1
+tqdm==4.70.1
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6
+tzlocal==5.4.5
+urllib3==2.8.0
+uvicorn==0.55.0
+w3lib==2.6.0
+webencodings==0.6.1

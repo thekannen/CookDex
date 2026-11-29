@@ -51,6 +51,8 @@ class ProviderInfo:
     name: str           # display name, e.g. "Mealie"
     version: str = ""
     user: str = ""
+    # Set when the version is outside the range CookDex is tested with.
+    version_note: str = ""
 
 
 @dataclass

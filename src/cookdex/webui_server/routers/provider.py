@@ -62,7 +62,10 @@ def get_provider_status(
     else:
         try:
             info = provider.health()
-            value = {"configured": True, "ok": True, "detail": "", "version": info.version}
+            value = {
+                "configured": True, "ok": True, "detail": "", "version": info.version,
+                "version_note": info.version_note,
+            }
         except ProviderError as exc:
             value = {"configured": True, "ok": False, "detail": str(exc)}
     with _status_lock:

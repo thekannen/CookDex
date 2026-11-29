@@ -216,3 +216,12 @@ export function groupJobs(tasks) {
   }
   return GOALS.map((goal) => ({ ...goal, jobs: byGoal.get(goal.id) })).filter((goal) => goal.jobs.length > 0);
 }
+
+/**
+ * Whether a job's Run now and Save automation need an owner's approval this
+ * person doesn't have. A backup ("action") writes to Mealie's server, so it
+ * does, even without pruning; the server would answer 403.
+ */
+export function needsOwnerApproval(kind, canApply) {
+  return kind === "action" && !canApply;
+}

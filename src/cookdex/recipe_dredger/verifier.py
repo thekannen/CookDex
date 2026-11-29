@@ -17,7 +17,7 @@ except Exception:
 
 from ..url_security import request_with_url_validation, validate_service_url
 from .language import detect_language_from_html
-from .rate_limiter import read_capped
+from .rate_limiter import decode_body, read_capped
 from .patterns import (
     BAD_KEYWORDS,
     HOW_TO_COOK_REGEX,
@@ -303,7 +303,7 @@ class RecipeVerifier:
                 body = read_capped(response, MAX_PAGE_BYTES)
             except ValueError:
                 return False, f"Page larger than {MAX_PAGE_BYTES // (1024 * 1024)} MB", False
-            text = body.decode(response.encoding or "utf-8", errors="replace")
+            text = decode_body(body, response.encoding)
             soup = BeautifulSoup(body, "lxml")
             scraper_recipe_payload = self._recipe_scraper_signal(text, response.url or url)
             has_recipe_card = bool(soup.find(class_=RECIPE_CLASS_PATTERN))

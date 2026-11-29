@@ -105,6 +105,9 @@ def _describe(
         "writes": changes,
         "approved": approved,
         "needs_approval": changes and not approved,
+        # Switching on needs the approval, so an automation that is on and
+        # lacks one had it withdrawn: its scheduled runs are skipped.
+        "approval_withdrawn": bool(record.get("enabled")) and changes and not approved,
         "problem": problem or (schedule or {}).get("validation_error") or "",
         "next_run_at": (schedule or {}).get("next_run_at"),
         "last_run": _last_run(services, record),

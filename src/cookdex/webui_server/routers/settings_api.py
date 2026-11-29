@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ...api_client import MealieApiClient
 from ...config import normalize_mealie_url, normalize_ollama_url, with_retired_mealie_hint
-from ...db_client import build_db_url, legacy_db_fields, parse_db_url
+from ...db_client import build_db_url, describe_connection_error, legacy_db_fields, parse_db_url
 from ...deleted_recipes import MAX_KEEP_DAYS
 from ...mealie_backup import MAX_BACKUP_TIMEOUT_MINUTES
 from ...mealie_slots import MAX_LIMIT as MAX_PARALLEL_REQUESTS
@@ -717,7 +717,8 @@ def _test_db_connection(runtime_env: dict[str, str]) -> tuple[bool, str]:
         with MealieDBClient(config) as db:
             row = db._db.execute("SELECT COUNT(*) FROM recipes").fetchone()
     except Exception as exc:
-        return False, f"Couldn't connect to {config.describe()}: {type(exc).__name__}."
+        ssh = f"{config.ssh_user or 'root'}@{config.ssh_host}" if config.ssh_host else ""
+        return False, describe_connection_error(exc, ssh=ssh, database=config.describe())
     count = int(row[0]) if row else 0
     return True, f"Connected to {config.describe()}. It holds {count:,} recipes."
 
@@ -805,15 +806,8 @@ def detect_db_settings(
             "detected": found,
             "saved": True,
         }
-    except _HostKeyChangedError:
-        return {
-            "ok": False,
-            "detail": (
-                "The SSH host key changed since the last connection. "
-                "Verify the host is the one you expect, then remove its old known_hosts entry."
-            ),
-            "detected": {},
-        }
+    except _HostKeyChangedError as exc:
+        return {"ok": False, "detail": describe_connection_error(exc, ssh=f"{ssh_user}@{ssh_host}"), "detected": {}}
     except Exception:
         return {"ok": False, "detail": "Detection failed unexpectedly.", "detected": {}}
 

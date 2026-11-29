@@ -216,7 +216,7 @@ def _trusted_host_keys(ssh_host: str) -> dict[str, Any]:
 def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
     """Trust on first use: True when *key* was already trusted, False when it is saved now.
 
-    Raises ValueError when a different key of the same type was trusted
+    Raises HostKeyChangedError when a different key of the same type was trusted
     before, which is what a changed host (or someone in between) looks like.
     """
     import paramiko  # type: ignore[import]
@@ -225,7 +225,7 @@ def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
     if stored is not None:
         if stored == key:
             return True
-        raise ValueError(f"Host key for '{ssh_host}' has changed.")
+        raise HostKeyChangedError(f"Host key for '{ssh_host}' has changed.")
     path = _known_hosts_path()
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     host_keys = paramiko.HostKeys()
@@ -237,6 +237,57 @@ def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
     os.chmod(path, 0o600)
     host_keys.save(path)
     return False
+
+
+class HostKeyChangedError(Exception):
+    """A host showed a different SSH key than the one CookDex trusted for it."""
+
+
+def describe_connection_error(exc: BaseException, *, ssh: str = "", database: str = "") -> str:
+    """Why an SSH or database connection failed, in plain words.
+
+    *ssh* (user@host) and *database* (from DBConfig.describe) name what was
+    tried. The reason is read from the exception's class and message, never
+    copied from it, so no connection string, password or key text can come
+    through. Nothing here imports paramiko or psycopg2.
+    """
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and current not in chain:
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    names = {type(e).__name__ for e in chain}
+    text = " ".join(str(e) for e in chain).lower()
+    via = f" ({ssh})" if ssh else ""
+
+    if isinstance(exc, RuntimeError) and "hasn't seen" in str(exc):
+        return str(exc)  # the tunnel's own "run Detect first", already plain
+    if names & {"HostKeyChangedError", "BadHostKeyException"} or ("host key" in text and "changed" in text):
+        return (
+            f"The SSH host's key changed since CookDex first trusted it{via}. If the host was rebuilt, "
+            f"remove its line from {_known_hosts_path()} and run Detect again; otherwise don't connect."
+        )
+    if "PermissionError" in names or ("permission denied" in text and "publickey" not in text):
+        return f"CookDex can't read the SSH key file{via}. Check it is mounted and readable by the app user."
+    if names & {"PasswordRequiredException"} or "private key" in text or "not a valid" in text:
+        return f"The SSH key file can't be used{via}: it isn't a private key CookDex can read, or it has a passphrase."
+    if names & {"AuthenticationException"} or ("authentication failed" in text and "password authentication" not in text):
+        return f"The SSH host refused the login{via}. Check the user, and that the key is in its authorized_keys."
+    if "password authentication failed" in text:
+        return f"The database refused the login for {database or 'it'}. Check the user and password."
+    if names & {"NoValidConnectionsError", "gaierror", "ConnectionRefusedError", "timeout", "TimeoutError"} or any(
+        phrase in text for phrase in ("connection refused", "timed out", "name or service not known", "could not translate host", "no route to host")
+    ):
+        where = f"the SSH host{via}" if ssh and not database else (database or "the host")
+        return f"Couldn't reach {where}. Check the address and port, and that it is running."
+    if names & {"BaseSSHTunnelForwarderError", "HandlerSSHTunnelForwarderError"}:
+        return (
+            f"The SSH tunnel couldn't be opened{via}: the host refused the login, its key changed, "
+            "or it didn't answer. Detect says which."
+        )
+    if database:
+        return f"Couldn't connect to {database} ({type(exc).__name__})."
+    return f"The SSH connection failed{via} ({type(exc).__name__})."
 
 
 def saved_ssh_host_key(ssh_host: str) -> Any:
@@ -336,6 +387,8 @@ class DBWrapper:
                 if os.path.isfile(alt) and os.access(alt, os.R_OK):
                     ssh_key = alt
                     break
+            else:
+                raise PermissionError(f"Can't read the SSH key file {key_name}.")
         host_key = saved_ssh_host_key(ssh_host)
         print(f"[db] Opening SSH tunnel -> {ssh_user}@{ssh_host} -> {pg_host}:{pg_port}", flush=True)
         print(f"[db] SSH key: {ssh_key} (exists={os.path.isfile(ssh_key)})", flush=True)

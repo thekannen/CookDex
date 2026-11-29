@@ -100,7 +100,7 @@ def test_keys_you_already_trust_in_ssh_are_honoured_but_not_written(tmp_path: Pa
     monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "data" / "state.db"))
 
     assert db_client.check_or_trust_host_key("mealie.lan", key) is True
-    with pytest.raises(ValueError, match="has changed"):
+    with pytest.raises(db_client.HostKeyChangedError, match="has changed"):
         db_client.check_or_trust_host_key("mealie.lan", other)
     assert db_client.check_or_trust_host_key("other.lan", other) is False
     assert (home / ".ssh" / "known_hosts").read_text() == before

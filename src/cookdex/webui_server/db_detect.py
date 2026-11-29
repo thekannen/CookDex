@@ -21,7 +21,13 @@ from urllib.parse import unquote, urlparse
 import yaml
 from dotenv import dotenv_values
 
-from ..db_client import SSH_KEY_DIRS, _known_hosts_path, check_or_trust_host_key
+from ..db_client import (
+    SSH_KEY_DIRS,
+    HostKeyChangedError,
+    _known_hosts_path,
+    check_or_trust_host_key,
+    describe_connection_error,
+)
 
 
 _MEALIE_ENV_MAP: dict[str, str] = {
@@ -225,8 +231,8 @@ def _validated_ssh_key_path(raw_path: str) -> str:
     raise FileNotFoundError("SSH key not found.")
 
 
-class _HostKeyChangedError(Exception):
-    """Raised when a host presents a key that differs from the stored one."""
+# Raised when a host presents a key that differs from the stored one.
+_HostKeyChangedError = HostKeyChangedError
 
 
 @contextmanager
@@ -330,10 +336,7 @@ def _ssh_exec(
             hostname: str,
             key: paramiko.PKey,
         ) -> None:
-            try:
-                check_or_trust_host_key(hostname, key)
-            except ValueError as exc:
-                raise _HostKeyChangedError(str(exc)) from exc
+            check_or_trust_host_key(hostname, key)  # raises HostKeyChangedError
 
     client = paramiko.SSHClient()  # type: ignore[union-attr]
     client.set_missing_host_key_policy(_TofuPolicy())  # type: ignore[union-attr]
@@ -583,8 +586,10 @@ def _detect_db_credentials(
             "Set MEALIE_DB_SSH_KEY to a valid key filename/path, or skip auto-detect and use Test DB with manual credentials.",
             {},
         )
-    except Exception:
-        return False, "SSH connection failed. Check SSH host, user, and key settings.", {}
+    except HostKeyChangedError:
+        raise  # the route explains it
+    except Exception as exc:
+        return False, describe_connection_error(exc, ssh=f"{ssh_user}@{ssh_host}"), {}
 
     if code == 0:
         # Find container with "mealie" in the name

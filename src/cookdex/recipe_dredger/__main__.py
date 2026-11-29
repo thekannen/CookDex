@@ -21,7 +21,7 @@ from .sites import DEFAULT_SITES
 from .storage import DredgerStore
 from .url_utils import canonicalize_url
 from .verifier import TAG_FILTER_PREFIX, RecipeVerifier
-from ..config import env_float, env_int
+from ..config import env_float, env_int, env_or_config, to_bool
 from ..reporting import emit_items, emit_summary
 
 logger = logging.getLogger("dredger")
@@ -533,7 +533,8 @@ def _tag_list(value: str) -> list[str]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Recipe Dredger")
-    parser.add_argument("--dry-run", action="store_true", default=False, help="Scan without importing")
+    parser.add_argument("--apply", action="store_true", default=False, help="Import what is found (the default is a preview)")
+    parser.add_argument("--dry-run", action="store_true", default=False, help="Scan without importing, even with --apply or DRY_RUN=false")
     parser.add_argument("--limit", type=int, default=50, help="Recipes to import per site (0 = no per-site limit)")
     parser.add_argument("--max-total", type=int, default=0, help="Stop after this many recipes across all sites (0 = no overall limit)")
     parser.add_argument("--depth", type=int, default=1000, help="URLs to scan per site")
@@ -556,6 +557,8 @@ def main() -> None:
     _configure_logging()
     parser = build_parser()
     args = parser.parse_args()
+    # Importing takes --apply; DRY_RUN=true or --dry-run keeps a preview anyway.
+    args.dry_run = args.dry_run or not args.apply or bool(env_or_config("DRY_RUN", False, to_bool))
     # Invert negative flags for clarity
     args.precheck = not args.no_precheck
     args.language_filter = not args.no_language_filter

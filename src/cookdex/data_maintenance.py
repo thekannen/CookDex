@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Sequence
 
-from .config import env_or_config
+from .config import env_or_config, to_bool
 from .reporting import emit_summary, fmt_elapsed
 
 VALID_STAGES = {
@@ -92,6 +92,9 @@ def stage_command(
 ) -> list[str]:
     opts = stage_options or StageRuntimeOptions()
     python_cmd = [sys.executable, "-m"]
+    # Parsing and tagging write whenever the pipeline isn't a preview, with or
+    # without apply_cleanups. Only an explicit DRY_RUN=false says it isn't.
+    pipeline_writes = not env_or_config("DRY_RUN", True, to_bool)
     if stage == "parse":
         cmd = python_cmd + ["cookdex.ingredient_parser"]
         if opts.parse_confidence is not None:
@@ -116,6 +119,8 @@ def stage_command(
             cmd.extend(["--backoff", str(opts.parse_backoff_seconds)])
         if opts.parse_no_cache:
             cmd.append("--no-cache")
+        if pipeline_writes:
+            cmd.append("--apply")
         return cmd
     if stage == "foods":
         cmd = python_cmd + ["cookdex.foods_manager", "cleanup"]
@@ -133,6 +138,8 @@ def stage_command(
             cmd.append("--skip-ai")
         if opts.provider:
             cmd.extend(["--provider", opts.provider])
+        if pipeline_writes:
+            cmd.append("--apply")
         return cmd
     if stage == "yield":
         cmd = python_cmd + ["cookdex.yield_normalizer"]

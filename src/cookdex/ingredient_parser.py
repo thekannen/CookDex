@@ -269,7 +269,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, help="HTTP timeout seconds")
     parser.add_argument("--retries", type=int, help="HTTP retry count")
     parser.add_argument("--backoff", type=float, help="HTTP retry backoff factor")
-    parser.add_argument("--dry-run", action="store_true", help="do not PATCH recipes")
+    parser.add_argument("--apply", action="store_true", help="write changes to Mealie (the default is a preview)")
+    parser.add_argument("--dry-run", action="store_true", help="preview only, even with --apply or DRY_RUN=false")
     parser.add_argument("--output-dir", help="directory for output artifacts")
     parser.add_argument(
         "--recheck-review",
@@ -313,7 +314,8 @@ def apply_cli_overrides(config: ParserRunConfig, args: argparse.Namespace) -> Pa
         request_backoff_seconds=args.backoff if args.backoff is not None else config.request_backoff_seconds,
         max_recipes=args.max_recipes if args.max_recipes is not None else config.max_recipes,
         after_slug=args.after_slug if args.after_slug is not None else config.after_slug,
-        dry_run=True if args.dry_run else config.dry_run,
+        # Writing takes --apply; DRY_RUN=true or --dry-run keeps a preview anyway.
+        dry_run=bool(args.dry_run or config.dry_run or not args.apply),
         output_dir=Path(args.output_dir) if args.output_dir else config.output_dir,
         low_confidence_filename=config.low_confidence_filename,
         success_log_filename=config.success_log_filename,

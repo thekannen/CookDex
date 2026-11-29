@@ -16,8 +16,8 @@ A recipe is a candidate for renaming when its name is entirely lowercase
 (i.e. it was never given proper casing by a human).  You can also force all
 recipes through the normalizer with --all.
 
-Writes PATCH calls to Mealie via the HTTP API.  Use DRY_RUN=true (the default)
-to preview changes without writing anything.
+Writes PATCH calls to Mealie via the HTTP API.  Previews unless --apply is
+given; DRY_RUN=true keeps it a preview even with --apply.
 """
 from __future__ import annotations
 

@@ -16,20 +16,19 @@ In both modes dry-run is the default; use ``--apply`` to write changes.
 
 Usage
 -----
-    # Preview text-tag/category matches via API (no DB required)
-    python -m cookdex.rule_tagger
+    Every run needs rules: --from-taxonomy or --config FILE.
 
-    # Apply text tags and categories via API
-    python -m cookdex.rule_tagger --apply
+    # Preview, with rules derived from the tags, categories and tools in Mealie
+    python -m cookdex.rule_tagger --from-taxonomy
 
-    # Apply all rules via DB (ingredient + text + tool, tags + categories)
-    python -m cookdex.rule_tagger --apply --use-db
-
-    # Custom rules file
-    python -m cookdex.rule_tagger --apply --use-db --config /path/to/rules.json
-
-    # Derive rules from the tags, categories and tools in Mealie (no rules file needed)
+    # Apply them
     python -m cookdex.rule_tagger --apply --from-taxonomy
+
+    # Preview your own rules file
+    python -m cookdex.rule_tagger --config /path/to/rules.json
+
+    # Apply it through the database (ingredient + text + tool rules)
+    python -m cookdex.rule_tagger --apply --use-db --config /path/to/rules.json
 
 Config file schema (JSON)
 --------------------------
@@ -55,14 +54,13 @@ from typing import Any, Callable, Optional
 import requests as _requests
 
 from .api_client import MealieApiClient
-from .config import REPO_ROOT, resolve_mealie_api_key, resolve_mealie_url
+from .config import resolve_mealie_api_key, resolve_mealie_url
 from .db_client import MealieDBClient, is_db_enabled, wants_db
 from .tag_rules_generation import build_default_tag_rules
 from .providers import MealieProvider, ProviderError, RecipeProvider
 from .recipe_text_cache import load_recipe_texts, remember_recipe_texts, stamp
 from .reporting import Progress, emit_summary
 
-DEFAULT_RULES_FILE = str(REPO_ROOT / "configs" / "taxonomy" / "tag_rules.json")
 _MISSING_TARGET_CHOICES = {"skip", "create"}
 
 
@@ -107,7 +105,7 @@ class RecipeRuleTagger:
 
     def __init__(
         self,
-        rules_file: str = DEFAULT_RULES_FILE,
+        rules_file: str = "",
         *,
         dry_run: bool = True,
         use_db: bool = False,
@@ -697,9 +695,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--config",
-        default=DEFAULT_RULES_FILE,
+        default="",
         metavar="FILE",
-        help=f"Tag rules JSON config file (default: {DEFAULT_RULES_FILE}).",
+        help="Tag rules JSON config file. Required unless --from-taxonomy is given.",
     )
     parser.add_argument(
         "--from-taxonomy",
@@ -707,7 +705,7 @@ def main() -> int:
         default=False,
         help=(
             "Derive rules from the tags, categories and tools currently in Mealie "
-            "instead of loading tag_rules.json."
+            "instead of loading a --config file."
         ),
     )
     parser.add_argument(
@@ -720,6 +718,11 @@ def main() -> int:
         ),
     )
     args = parser.parse_args()
+    if not args.from_taxonomy and not args.config:
+        parser.error(
+            "no rules to run: add --from-taxonomy to derive them from Mealie's tags, categories and tools, "
+            "or --config FILE to use your own rules file."
+        )
 
     if args.from_taxonomy:
         tagger = RecipeRuleTagger.from_taxonomy(

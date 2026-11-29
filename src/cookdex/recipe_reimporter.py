@@ -18,7 +18,7 @@ overwhelming Mealie.  Failed scrapes are retried with exponential backoff.
 Progress is saved incrementally — the run can be resumed from where it left
 off by passing --resume.
 
-Use DRY_RUN=true (the default) to preview without modifying anything.
+Previews unless --apply is given. DRY_RUN=true keeps it a preview even with --apply.
 """
 from __future__ import annotations
 

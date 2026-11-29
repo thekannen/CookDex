@@ -55,6 +55,7 @@ def parse_args(forced_provider: str | None = None) -> argparse.Namespace:
             choices=["ollama", "chatgpt", "anthropic"],
             help="Override provider from .env/environment for this run.",
         )
+    parser.add_argument("--apply", action="store_true", help="Write changes (the default is a preview). DRY_RUN=true keeps it a preview.")
     parser.add_argument("--recat", action="store_true", help="Re-categorize all recipes.")
     parser.add_argument("--missing-tags", action="store_true", help="Only process recipes missing tags.")
     parser.add_argument(
@@ -641,7 +642,7 @@ def build_provider_query(provider: str) -> tuple[Callable[[str], str | None], st
 def main(forced_provider: str | None = None) -> None:
     args = parse_args(forced_provider=forced_provider)
 
-    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool)) or not args.apply
     mealie_url = resolve_mealie_url()
     mealie_api_key = resolve_mealie_api_key(required=True)
 

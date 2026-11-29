@@ -98,7 +98,7 @@ wants_db = lambda requested: False
 ''', ['--apply']),
     ('rule_tagger', '''
 RecipeRuleTagger.run = lambda self: {"failed": FAILURES}
-''', []),
+''', ['--config', 'rules.json']),
 ])
 @pytest.mark.parametrize('failures', [0, 1])
 def test_additional_worker_failure_exit_codes(module, setup, args, failures, tmp_path):

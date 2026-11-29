@@ -19,7 +19,8 @@ Canonical URL normalization:
 Write mode: DELETE calls via Mealie HTTP API (or the database, with --use-db,
 for recipes the API can't delete). Before each delete a copy of the duplicate
 is kept in Recently deleted (see cookdex.deleted_recipes); without a copy, the
-duplicate stays. Use DRY_RUN=true (the default) to preview without deleting.
+duplicate stays. Previews unless --apply is given; DRY_RUN=true keeps it a
+preview even with --apply.
 """
 from __future__ import annotations
 

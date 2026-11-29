@@ -360,6 +360,8 @@ def _build_tag_categorize(options: dict[str, Any]) -> TaskExecution:
         if plan_env:
             # Applying a review writes only the AI changes that were reviewed.
             cmd.append("--skip-rules")
+        if dangerous:
+            cmd.append("--apply")
     elif method == "rules":
         cmd = _py_module("cookdex.rule_tagger", "--from-taxonomy")
         dry_run = _bool_option(options, "dry_run", True)
@@ -380,6 +382,8 @@ def _build_tag_categorize(options: dict[str, Any]) -> TaskExecution:
         if recat:
             cmd.append("--recat")
         cmd.extend(ai_limit)
+        if dangerous:
+            cmd.append("--apply")
 
     return _maybe_add_backup(TaskExecution(cmd, env, dangerous_requested=dangerous), options)
 
@@ -480,6 +484,8 @@ def _build_ingredient_parse(options: dict[str, Any]) -> TaskExecution:
     default_unit = _str_option(options, "default_unit", "")
     if default_unit:
         cmd.extend(["--default-unit", default_unit])
+    if dangerous:
+        cmd.append("--apply")
 
     return _maybe_add_backup(TaskExecution(cmd, env, dangerous_requested=dangerous), options)
 
@@ -852,8 +858,7 @@ def _build_recipe_dredger(options: dict[str, Any]) -> TaskExecution:
     env, dangerous = _common_env(options)
     cmd = _py_module("cookdex.recipe_dredger")
     dry_run = _bool_option(options, "dry_run", True)
-    if dry_run:
-        cmd.append("--dry-run")
+    cmd.append("--dry-run" if dry_run else "--apply")
     limit = _int_option(options, "limit", 50)
     if limit is not None and limit != 50:
         cmd.extend(["--limit", str(limit)])

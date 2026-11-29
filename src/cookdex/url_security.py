@@ -24,8 +24,12 @@ def check_url_shape(url: str):
     """Parse *url* and check it is http(s) with a hostname, without a DNS lookup.
 
     Settings use this on save, so an address that only resolves inside the
-    container, or a server that is off right now, can still be saved; the
-    full check runs before each request.
+    container, or a server that is off right now, can still be saved. The
+    full check (validate_service_url) runs in the connection tests and
+    before each request to an AI service or a Discover site. Jobs' Mealie
+    requests don't repeat it: only an owner can set MEALIE_URL, and with
+    private addresses allowed it would add only the metadata and
+    link-local blocks, at the cost of a DNS lookup per client.
     """
     parsed = urlparse(str(url or "").strip())
     if parsed.scheme not in ("http", "https"):

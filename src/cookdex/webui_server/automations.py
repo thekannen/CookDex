@@ -263,6 +263,23 @@ def sync_schedule(scheduler, record: dict[str, Any]) -> None:
     record["schedule_id"] = created["schedule_id"]
 
 
+def _sync_kept_on(scheduler, record: dict[str, Any]) -> None:
+    """sync_schedule for an automation CookDex changes itself, at startup.
+
+    One that is on and runs more often than every 5 minutes (allowed by
+    earlier releases' plain schedules) is slowed to that and stays on, with
+    a note saying so. One that still doesn't validate is switched off.
+    """
+    trigger = record.get("trigger") or {}
+    if record.get("enabled") and trigger.get("type") == "interval" and 0 < int(trigger.get("seconds") or 0) < MIN_INTERVAL_SECONDS:
+        record["trigger"] = {**trigger, "seconds": MIN_INTERVAL_SECONDS}
+        add_notice(record, NOTICE_SLOWED)
+    try:
+        sync_schedule(scheduler, record)
+    except ValueError:
+        record["enabled"] = False
+
+
 def _steps_from_options(registry: TaskRegistry, task_id: str, options: dict[str, Any]) -> list[dict[str, Any]]:
     kept = {k: v for k, v in (options or {}).items() if k not in AUTOMATION_KEYS}
     if registry.get(task_id).has_option("apply_cleanups"):
@@ -355,10 +372,7 @@ def _migrate(state: StateStore, scheduler, registry: TaskRegistry) -> dict[str, 
     converted = adopt_schedules(state, scheduler, registry, doc, schedules=list(schedules.values()), sync=False)
 
     for record in doc["items"].values():
-        try:
-            sync_schedule(scheduler, record)
-        except ValueError:
-            record["enabled"] = False
+        _sync_kept_on(scheduler, record)
     _carry_backup_approvals(state, registry, doc)
     save(state, doc)
     _drop_orphan_schedules(state, scheduler, doc)
@@ -436,10 +450,7 @@ def _repair_adopted(state: StateStore, scheduler, doc: dict[str, Any]) -> None:
                 set_approved(state, record, True)
         else:
             continue
-        try:
-            sync_schedule(scheduler, record)
-        except ValueError:
-            record["enabled"] = False
+        _sync_kept_on(scheduler, record)
 
 
 def _when(text: Any) -> datetime | None:
@@ -537,10 +548,7 @@ def adopt_schedules(
             set_approved(state, record, True)
         scheduler.delete_schedule(schedule["schedule_id"])
         if sync:
-            try:
-                sync_schedule(scheduler, record)
-            except ValueError:
-                record["enabled"] = False
+            _sync_kept_on(scheduler, record)
         doc["items"][record["id"]] = record
         doc["order"].append(record["id"])
         converted += 1
@@ -563,9 +571,6 @@ def _calendar_triggers(scheduler, doc: dict[str, Any]) -> int:
         if trigger is None:
             continue
         record["trigger"] = trigger
-        try:
-            sync_schedule(scheduler, record)
-        except ValueError:
-            record["enabled"] = False
+        _sync_kept_on(scheduler, record)
         changed += 1
     return changed

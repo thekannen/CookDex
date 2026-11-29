@@ -159,3 +159,50 @@ def test_an_owners_edit_clears_the_note(tmp_path: Path, monkeypatch):
         saved = client.put(f"{API}/automations/{record['id']}", json=body, headers=CSRF)
         assert saved.status_code == 200, saved.text
         assert next(i for i in saved.json()["items"] if i["id"] == record["id"])["notices"] == []
+
+
+# ── Schedules shorter than 5 minutes ───────────────────────────────────────
+
+
+def test_a_plain_schedule_under_five_minutes_is_slowed_and_stays_on(tmp_path: Path):
+    """2026.11.4's schedules page allowed any interval; adopting one used to switch it off."""
+    from tests.test_heal_w1_automations import _schedule
+
+    state, registry, _rid = _from_2026_11_4(tmp_path, approved=False)
+    _schedule(state, "every-minute", "health-check", {}, seconds=60)
+    state.create_schedule(
+        schedule_id="off-and-fast", name="off-and-fast", task_id="health-check", schedule_kind="interval",
+        schedule_data={"seconds": 60, "start_at": START}, options={}, enabled=False, validation_error=None,
+    )
+    scheduler = FakeScheduler(state)
+    store.migrate(state, scheduler, registry)
+
+    items = {r["name"]: r for r in store.load(state)["items"].values()}
+    fast = items["every-minute"]
+    assert fast["enabled"] is True
+    assert fast["trigger"]["seconds"] == 300
+    assert fast["notices"] == [store.NOTICE_SLOWED]
+    assert items["off-and-fast"]["enabled"] is False  # left as it was: switching it on asks for 5 minutes
+    assert "notices" not in items["off-and-fast"]
+    made = [p for p in scheduler.created if p.name == "every-minute"]
+    assert made and made[-1].schedule_data["seconds"] == 300
+
+    again = FakeScheduler(state)
+    store.migrate(state, again, registry)
+    assert {r["name"]: r for r in store.load(state)["items"].values()}["every-minute"] == fast
+    assert not [p for p in again.created if p.name == "every-minute"]
+
+
+def test_new_saves_under_five_minutes_are_still_refused(tmp_path: Path, monkeypatch):
+    app = make_app(tmp_path, monkeypatch)[0]
+    with TestClient(app) as client:
+        login_as(client, *OWNER)
+        body = {"name": "Too fast", "enabled": True, "trigger": {"type": "interval", "seconds": 60, "start_at": START},
+                "mode": "preview", "steps": [{"task_id": "health-check", "options": {}}]}
+        for path, payload in (
+            ("automations", body),
+            ("schedules", {"name": "Too fast", "task_id": "health-check", "kind": "interval", "seconds": 60, "start_at": START}),
+        ):
+            refused = client.post(f"{API}/{path}", json=payload, headers=CSRF)
+            assert refused.status_code == 422
+            assert "every 5 minutes" in refused.text

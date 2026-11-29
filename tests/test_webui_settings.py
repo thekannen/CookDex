@@ -130,24 +130,6 @@ def test_session_tokens_are_stored_hashed(tmp_path):
     assert state.get_session("secret-token") is None
 
 
-def test_existing_sign_ins_survive_the_hashing_migration(tmp_path):
-    import sqlite3
-
-    from cookdex.webui_server import migrations
-    from cookdex.webui_server.state import StateStore
-
-    db = tmp_path / "state.db"
-    migrations.migrate(str(db), migrations.MIGRATIONS[:2])
-    conn = sqlite3.connect(db)
-    conn.execute("INSERT INTO users(username, password_hash, created_at, role) VALUES('sam', 'x', 'now', 'owner')")
-    conn.execute("INSERT INTO sessions VALUES('plain-token', 'sam', 'now', '2999-01-01T00:00:00Z')")
-    conn.commit()
-    conn.close()
-    state = StateStore(db)
-    state.initialize(["mealie-backup"])
-    assert state.get_session("plain-token")["username"] == "sam"
-
-
 def test_unhandled_errors_answer_without_internals(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 

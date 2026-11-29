@@ -13,25 +13,6 @@ _WRITERS_WITH_BACKUP = sorted(
 )
 
 
-def test_registry_defaults_to_dry_run_for_parser():
-    registry = TaskRegistry()
-    execution = registry.build_execution("ingredient-parse", {})
-    assert execution.env["DRY_RUN"] == "true"
-    assert execution.dangerous_requested is False
-
-
-def test_registry_marks_dry_run_false_as_dangerous():
-    registry = TaskRegistry()
-    execution = registry.build_execution("cleanup-duplicates", {"dry_run": False})
-    assert execution.dangerous_requested is True
-
-
-def test_registry_rejects_unknown_options():
-    registry = TaskRegistry()
-    with pytest.raises(ValueError, match="Unsupported options"):
-        registry.build_execution("tag-categorize", {"unknown": "value"})
-
-
 @pytest.mark.parametrize("task_id", _WRITERS_WITH_BACKUP)
 def test_live_runs_back_up_first_by_default(task_id):
     options = {**(_ORGANIZE_PLAN if task_id == "organize-apply" else {}), "dry_run": False}

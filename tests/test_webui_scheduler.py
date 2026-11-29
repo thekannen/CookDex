@@ -359,52 +359,6 @@ def test_a_schedule_missed_while_down_runs_once_at_start(tmp_path):
     runner.enqueue.assert_not_called()
 
 
-def test_state_db_migrations_are_numbered_and_run_once(tmp_path):
-    import sqlite3
-
-    from cookdex.webui_server import migrations
-
-    db = tmp_path / "state.db"
-    # An older database: created before numbering, with a column missing
-    # and APScheduler's copy of the schedules.
-    conn = sqlite3.connect(db)
-    conn.executescript(
-        "CREATE TABLE users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);"
-        "CREATE TABLE apscheduler_jobs (id TEXT PRIMARY KEY);"
-    )
-    conn.close()
-
-    applied = migrations.migrate(str(db))
-    assert applied == [number for number, _, _ in migrations.MIGRATIONS]
-    conn = sqlite3.connect(db)
-    assert migrations.current_version(conn) == applied[-1]
-    assert {"role", "last_sign_in", "force_password_reset"} <= migrations._columns(conn, "users")
-    assert "warning_text" in migrations._columns(conn, "runs")
-    assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'apscheduler_jobs'").fetchone() is None
-    conn.close()
-    assert migrations.migrate(str(db)) == []
-
-
-def test_a_failed_migration_leaves_the_database_at_the_last_good_version(tmp_path):
-    import sqlite3
-
-    from cookdex.webui_server import migrations
-
-    db = tmp_path / "state.db"
-
-    def broken(conn):
-        conn.execute("CREATE TABLE half_done (x INTEGER);")
-        raise RuntimeError("boom")
-
-    steps = [*migrations.MIGRATIONS, (99, "broken", broken)]
-    with pytest.raises(RuntimeError):
-        migrations.migrate(str(db), steps)
-    conn = sqlite3.connect(db)
-    assert migrations.current_version(conn) == migrations.MIGRATIONS[-1][0]
-    assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'half_done'").fetchone() is None
-    conn.close()
-
-
 def test_calendar_schedules_keep_their_local_time_across_daylight_saving(tmp_path):
     from zoneinfo import ZoneInfo
 

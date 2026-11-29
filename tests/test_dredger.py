@@ -162,7 +162,7 @@ class TestDredgerStoreSites:
 
     def test_update(self, store):
         site_id = store.add_site("https://example.com")
-        assert store.update_site(site_id, enabled=False)
+        assert store.set_site_enabled(site_id, False)
         sites = store.get_all_sites()
         assert sites[0]["enabled"] == 0
 
@@ -174,7 +174,7 @@ class TestDredgerStoreSites:
     def test_get_enabled_sites(self, store):
         store.add_site("https://enabled.example.com")
         disabled_id = store.add_site("https://disabled.example.com")
-        store.update_site(disabled_id, enabled=False)
+        store.set_site_enabled(disabled_id, False)
         enabled = store.get_enabled_sites()
         assert len(enabled) == 1
         assert enabled[0] == "https://enabled.example.com"
@@ -193,13 +193,6 @@ class TestDredgerStoreSites:
         inserted = store.seed_defaults([{"url": "https://new.com"}])
         assert inserted == 0
         assert store.sites_count() == 1
-
-    def test_seed_force_replaces(self, store):
-        store.add_site("https://existing.example.com")
-        inserted = store.seed_defaults([{"url": "https://new.example.com"}], force=True)
-        assert inserted == 1
-        sites = store.get_enabled_sites()
-        assert sites == ["https://new.example.com"]
 
 
 # ---------------------------------------------------------------------------

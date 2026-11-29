@@ -199,19 +199,6 @@ def test_db_test_ignores_the_stored_url_for_another_ssh_endpoint(
         assert test_with(ssh_host="evil.lan", db_url=typed)["MEALIE_DB_URL"] == typed
 
 
-def test_renaming_a_discover_source_to_an_existing_url_is_409(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """B32."""
-    app = make_app(tmp_path, monkeypatch)[0]
-    with _owner(app) as client:
-        store = settings_api._get_dredger_store()
-        first = store.add_site("https://one.example", label="One")
-        store.add_site("https://two.example", label="Two")
-        response = client.put(
-            f"{BASE}/settings/dredger-sites/{first}", json={"url": "https://two.example"}, headers=_CSRF
-        )
-        assert response.status_code == 409
-
-
 def test_key_files_are_created_owner_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """S11: created 0600 from the start, not written and then chmod-ed."""
     if os.name != "posix":

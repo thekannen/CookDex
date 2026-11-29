@@ -143,17 +143,5 @@ class DredgerSiteCreateRequest(BaseModel):
     group: str = ""
 
 
-class DredgerSiteUpdateRequest(BaseModel):
-    url: str | None = None
-    label: str | None = None
-    group: str | None = None
-    enabled: bool | None = None
-
-
-class DredgerSitesSeedRequest(BaseModel):
-    force: bool = False
-    merge: bool = False
-
-
 class DredgerSitesValidateRequest(BaseModel):
     site_ids: list[int] | None = None

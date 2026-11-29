@@ -1,6 +1,6 @@
 """Discover: recipe sources, what each has contributed, and the latest run.
 
-Source add/update/delete stay on the existing /settings/dredger-sites routes.
+Sources are added and deleted through the /settings/dredger-sites routes.
 Runs go through the recipe-dredger task.
 """
 from __future__ import annotations
@@ -217,5 +217,5 @@ def set_sources_enabled(
 ) -> dict[str, Any]:
     """Switch several sources on or off at once, e.g. a whole cuisine group."""
     store = _get_dredger_store()
-    changed = sum(1 for site_id in payload.ids if store.update_site(site_id, enabled=payload.enabled))
+    changed = sum(1 for site_id in payload.ids if store.set_site_enabled(site_id, payload.enabled))
     return {"changed": changed}

@@ -35,9 +35,7 @@ from ..schemas import (
     DbDetectRequest,
     DbTestRequest,
     DredgerSiteCreateRequest,
-    DredgerSitesSeedRequest,
     DredgerSitesValidateRequest,
-    DredgerSiteUpdateRequest,
     ProviderConnectionTestRequest,
     SettingsUpdateRequest,
 )
@@ -780,35 +778,6 @@ def add_dredger_site(
     }
 
 
-@router.put("/settings/dredger-sites/{site_id}")
-def update_dredger_site(
-    site_id: int,
-    payload: DredgerSiteUpdateRequest,
-    _session: dict[str, Any] = Depends(require_editor_session),
-    _services: Services = Depends(require_services),
-) -> dict[str, Any]:
-    if payload.url is not None:
-        url = payload.url.strip().rstrip("/")
-        if not url.startswith("http://") and not url.startswith("https://"):
-            raise HTTPException(status_code=422, detail="URL must start with http:// or https://")
-        payload.url = url
-
-    store = _get_dredger_store()
-    try:
-        updated = store.update_site(
-            site_id,
-            url=payload.url,
-            label=payload.label,
-            group=payload.group,
-            enabled=payload.enabled,
-        )
-    except sqlite3.IntegrityError:
-        raise HTTPException(status_code=409, detail="This site URL already exists.")
-    if not updated:
-        raise HTTPException(status_code=404, detail="Site not found.")
-    return {"ok": True}
-
-
 @router.delete("/settings/dredger-sites/{site_id}")
 def delete_dredger_site(
     site_id: int,
@@ -820,18 +789,6 @@ def delete_dredger_site(
     if not deleted:
         raise HTTPException(status_code=404, detail="Site not found.")
     return {"ok": True}
-
-
-@router.post("/settings/dredger-sites/seed")
-def seed_dredger_sites(
-    payload: DredgerSitesSeedRequest,
-    _session: dict[str, Any] = Depends(require_editor_session),
-    _services: Services = Depends(require_services),
-) -> dict[str, Any]:
-    from cookdex.recipe_dredger.sites import DEFAULT_SITES
-    store = _get_dredger_store()
-    inserted = store.seed_defaults(DEFAULT_SITES, force=payload.force, merge=payload.merge)
-    return {"ok": True, "inserted": inserted}
 
 
 def _site_refused_message(status: int) -> str:

@@ -39,7 +39,7 @@ from typing import Any
 
 from . import kept_recipes
 from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
+from .config import env_or_config, resolve_repo_path, to_bool
 from .deleted_recipes import CopyError, RecipeArchive
 from .mealie_placeholders import without_placeholders
 from .recipe_text_cache import read_versioned_cache, write_versioned_cache
@@ -893,13 +893,7 @@ def main() -> int:
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
     junk_filter = RecipeJunkFilter(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         dry_run=dry_run,
         apply=bool(args.apply),
         filter_reason=args.reason,

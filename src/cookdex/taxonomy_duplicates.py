@@ -25,8 +25,6 @@ from .api_client import MealieApiClient
 from .cookbook_filters import CookbookFilterParseError, normalize_query_filter_string, parse_cookbook_filter
 from .config import (
     env_or_config,
-    resolve_mealie_api_key,
-    resolve_mealie_url,
     resolve_repo_path,
     to_bool,
 )
@@ -608,13 +606,7 @@ def main() -> int:
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
 
-    client = MealieApiClient(
-        base_url=resolve_mealie_url(),
-        api_key=resolve_mealie_api_key(required=True),
-        timeout_seconds=60,
-        retries=3,
-        backoff_seconds=0.4,
-    )
+    client = MealieApiClient.from_env()
     manager = TaxonomyDuplicatesManager(
         client,
         kinds=args.kinds,

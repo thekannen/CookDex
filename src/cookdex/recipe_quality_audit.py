@@ -30,7 +30,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .api_client import MealieApiClient
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path
+from .config import env_or_config, resolve_repo_path
 from .db_client import resolve_db_client, wants_db
 from .reporting import emit_summary
 from .recipe_times import has_time
@@ -379,13 +379,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_parser().parse_args()
     manager = RecipeQualityAuditor(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         report_file=resolve_repo_path(args.output),
         nutrition_sample_size=args.nutrition_sample,
         workers=args.workers,

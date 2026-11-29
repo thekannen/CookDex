@@ -192,9 +192,7 @@ def test_main_exits_nonzero_when_cookbooks_could_not_be_checked(tmp_path, monkey
 
     client = FakeOrganizerClient(items={"tags": [_item("t1", "Pie", 5), _item("t2", "Pies", 1)]})
     client.list_cookbooks = _cookbooks_down
-    monkeypatch.setattr(taxonomy_duplicates, "MealieApiClient", lambda **_kw: client)
-    monkeypatch.setattr(taxonomy_duplicates, "resolve_mealie_url", lambda: "http://mealie.test/api")
-    monkeypatch.setattr(taxonomy_duplicates, "resolve_mealie_api_key", lambda required=False: "token")
+    monkeypatch.setattr(taxonomy_duplicates.MealieApiClient, "from_env", lambda: client)
     monkeypatch.setenv("DRY_RUN", "false")
     monkeypatch.setattr(
         "sys.argv",

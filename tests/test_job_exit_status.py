@@ -66,13 +66,12 @@ def test_pipeline_with_failed_cleanup_subprocess(monkeypatch, tmp_path, continue
     # Use the actual dedup worker and main; fail the remote deletion deliberately.
     setup = '''
 class Client:
-    def __init__(self, **kwargs): pass
+    @classmethod
+    def from_env(cls): return cls()
     def get_recipes(self):
         return [dict(name=n, slug=n, orgURL="https://example.com/recipe") for n in ("one", "two")]
     def delete_recipe(self, slug): raise RuntimeError("injected deletion failure")
 MealieApiClient = Client
-resolve_mealie_url = lambda: "http://127.0.0.1:1/api"
-resolve_mealie_api_key = lambda **kwargs: "test-token"
 resolve_repo_path = lambda path: Path("report.json")
 '''
     script = tmp_path / 'dedup.py'

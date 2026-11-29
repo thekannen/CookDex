@@ -9,6 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from . import mealie_slots
+from .config import resolve_mealie_api_key, resolve_mealie_url
 from .reporting import Progress
 
 
@@ -116,6 +117,18 @@ class MealieApiClient:
     # The connection test turns this off: an address that redirects is
     # reported, not followed, so the token only goes to the address checked.
     follow_redirects: bool = True
+
+    @classmethod
+    def from_env(cls) -> "MealieApiClient":
+        """The client most jobs use: the configured Mealie, with room for the
+        slow answers of a library-wide run."""
+        return cls(
+            base_url=resolve_mealie_url(),
+            api_key=resolve_mealie_api_key(required=True),
+            timeout_seconds=60,
+            retries=3,
+            backoff_seconds=0.4,
+        )
 
     def __post_init__(self) -> None:
         self.base_url = self.base_url.rstrip("/")

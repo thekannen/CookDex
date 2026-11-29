@@ -75,7 +75,11 @@ jobs:
       - name: Run direct-database tests
         env:
           COOKDEX_TEST_PG_URL: postgresql://mealie:test@localhost:5432/mealie
-        run: python -m pytest tests/test_db_integration.py -rs --junitxml="$RUNNER_TEMP/db-tests.xml"
+        # The SSH host-key and tunnel tests need paramiko and sshtunnel (the
+        # db extra), which the main test job doesn't install.
+        run: >-
+          python -m pytest tests/test_db_integration.py tests/test_ssh_known_hosts.py tests/test_heal_w2_db_client.py
+          -rs --junitxml="$RUNNER_TEMP/db-tests.xml"
 
       # The PostgreSQL tests skip themselves when COOKDEX_TEST_PG_URL is
       # missing, so a renamed variable would otherwise pass here unnoticed.

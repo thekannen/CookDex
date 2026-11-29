@@ -250,3 +250,14 @@ def test_a_pinned_host_offering_another_key_type_is_refused(known_hosts) -> None
     with pytest.raises(db_client.HostKeyChangedError, match="different key type"):
         db_client.check_or_trust_host_key("mealie.lan", OtherType())
     assert set(paramiko.HostKeys(str(known_hosts)).lookup("mealie.lan") or {}) == {rsa.get_name()}
+
+
+def test_the_real_sshtunnel_takes_the_keywords_cookdex_passes() -> None:
+    """The fake above accepts anything; this keeps it honest where sshtunnel is installed."""
+    import inspect
+
+    sshtunnel = pytest.importorskip("sshtunnel")
+    params = inspect.signature(sshtunnel.SSHTunnelForwarder.__init__).parameters
+    for keyword in ("ssh_username", "ssh_pkey", "remote_bind_address", "allow_agent", "host_pkey_directories",
+                    "ssh_host_key", "set_keepalive"):
+        assert keyword in params, keyword

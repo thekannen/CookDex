@@ -146,6 +146,16 @@ _MEASURE_RE = re.compile(
 _DOZEN_RE = re.compile(r"((?:\d+\s+)?\d+/\d+|\d+(?:\.\d+)?)\s*dozen", re.IGNORECASE)
 
 
+# Asides that describe each serving, not how many there are:
+# "4 servings (1 cup each)", "Serves 6, 1 1/2 cups each", "16 (2-inch) squares".
+_ASIDE_RE = re.compile(r"\([^)]*\)|,[^,]*\beach\b[^,]*", re.IGNORECASE)
+
+
+def _count_part(text: str) -> str:
+    """*text* without asides, so their sizes don't hide the count."""
+    return re.sub(r"\s+", " ", _ASIDE_RE.sub(" ", text)).strip()
+
+
 def _is_measure(text: str) -> bool:
     """Whether a yield reads as an amount or pan size rather than a count."""
     return bool(_MEASURE_RE.search(_normalize_unicode_fractions(text)))
@@ -158,7 +168,7 @@ def _parse_yield_text(text: str) -> float | None:
     Handles vulgar fractions, mixed fractions, decimals, dozens, and common
     yield patterns to stay aligned with Mealie's own quantity extraction.
     """
-    text = text.strip()
+    text = _count_part(text.strip())
     if not text:
         return None
 

@@ -1,6 +1,10 @@
 """Unit tests for yield_normalizer parsing, analysis, and action logic."""
 from __future__ import annotations
 
+import pytest
+
+from cookdex import yield_normalizer
+
 
 from cookdex.yield_normalizer import (
     _analyze_recipe,
@@ -211,3 +215,23 @@ class TestAnalyzeRecipe:
         action = _analyze_recipe(r)
         assert action is not None
         assert action.new_yield == "1 serving"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("4 servings (1 cup each)", 4),
+        ("Serves 6, 1 1/2 cups each", 6),
+        ("Makes 8 (4 oz) burgers", 8),
+        ("16 (2-inch) squares", 16),
+        ("2 dozen (1 tbsp each)", 24),
+    ],
+)
+def test_a_size_per_serving_doesnt_hide_the_count(text, expected):
+    """R5: the measure check ran on the whole text, so these were left for review."""
+    assert yield_normalizer._parse_yield_text(text) == expected
+
+
+@pytest.mark.parametrize("text", ["One 9-inch pie", "1 1/2 cups", "500 ml", "9x13 pan"])
+def test_a_measure_is_still_left_for_review(text):
+    assert yield_normalizer._parse_yield_text(text) is None

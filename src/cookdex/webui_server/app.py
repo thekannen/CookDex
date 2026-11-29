@@ -69,9 +69,13 @@ class BodySizeLimitMiddleware:
         if scope["type"] != "http" or "/api/" not in scope.get("path", ""):
             await self.app(scope, receive, send)
             return
-        declared = dict(scope.get("headers") or []).get(b"content-length", b"")
-        if declared.isdigit() and int(declared) > self.max_bytes:
-            await self._reject(scope, receive, send)
+        declared = next((value for name, value in scope["headers"] if name == b"content-length"), b"")
+        if declared.isdigit():
+            if int(declared) > self.max_bytes:
+                await self._reject(scope, receive, send)
+            else:
+                # The server delivers no more than Content-Length says.
+                await self.app(scope, receive, send)
             return
 
         received = 0

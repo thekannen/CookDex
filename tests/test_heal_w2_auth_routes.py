@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from cookdex.webui_server.deps import require_editor_session, require_owner_session, require_session
 from cookdex.webui_server.security import hash_password
-from tests.test_webui_app import _CSRF, _seed_config_root
+from tests.test_webui_app import _CSRF, _login_as, _seed_config_root
 
 BASE = "/cookdex/api/v1"
 OWNER = ("admin", "Secret-pass1")
@@ -42,9 +42,7 @@ def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **env: str):
     return app_module.create_app()
 
 
-def login(client: TestClient, username: str, password: str) -> None:
-    response = client.post(f"{BASE}/auth/login", json={"username": username, "password": password}, headers=_CSRF)
-    assert response.status_code == 200, response.text
+login = _login_as
 
 
 def _needs(route: APIRoute) -> str:
@@ -156,28 +154,27 @@ def _session_status(client: TestClient) -> int:
 def test_bad_and_stale_sessions_are_401(app, client) -> None:
     services = app.state.services
     cookie = services.settings.cookie_name
-    if True:
-        assert _session_status(client) == 401  # no cookie
+    assert _session_status(client) == 401  # no cookie
 
-        client.cookies.set(cookie, "garbage-token", path="/cookdex")
-        assert _session_status(client) == 401
+    client.cookies.set(cookie, "garbage-token", path="/cookdex")
+    assert _session_status(client) == 401
 
-        past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
-        services.state.create_session(token="expired-token", username=OWNER[0], expires_at=past)
-        client.cookies.set(cookie, "expired-token", path="/cookdex")
-        assert _session_status(client) == 401
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+    services.state.create_session(token="expired-token", username=OWNER[0], expires_at=past)
+    client.cookies.set(cookie, "expired-token", path="/cookdex")
+    assert _session_status(client) == 401
 
-        future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
-        services.state.create_session(token="orphan-token", username=EDITOR[0], expires_at=future)
-        with services.state._connect() as conn:  # the user is gone, the session row isn't
-            conn.execute("DELETE FROM users WHERE username = ?;", (EDITOR[0],))
-        client.cookies.set(cookie, "orphan-token", path="/cookdex")
-        assert _session_status(client) == 401
+    future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+    services.state.create_session(token="orphan-token", username=EDITOR[0], expires_at=future)
+    with services.state._connect() as conn:  # the user is gone, the session row isn't
+        conn.execute("DELETE FROM users WHERE username = ?;", (EDITOR[0],))
+    client.cookies.set(cookie, "orphan-token", path="/cookdex")
+    assert _session_status(client) == 401
 
-        client.cookies.clear()
-        login(client, *OWNER)
-        token = client.cookies.get(cookie)
-        assert _session_status(client) == 200
-        assert client.post(f"{BASE}/auth/logout", headers=_CSRF).status_code == 200
-        client.cookies.set(cookie, token, path="/cookdex")
-        assert _session_status(client) == 401
+    client.cookies.clear()
+    login(client, *OWNER)
+    token = client.cookies.get(cookie)
+    assert _session_status(client) == 200
+    assert client.post(f"{BASE}/auth/logout", headers=_CSRF).status_code == 200
+    client.cookies.set(cookie, token, path="/cookdex")
+    assert _session_status(client) == 401

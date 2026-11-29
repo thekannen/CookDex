@@ -262,7 +262,7 @@ def get_quality_metrics(
         return {"available": False}
 
 
-def _build_health_report(services: Services) -> dict[str, Any]:
+def _build_health_report(services: Services, runtime_env: dict[str, str]) -> dict[str, Any]:
     """Collect instance health metrics + live connection tests for debug reports."""
     from .settings_api import (
         _test_anthropic_connection,
@@ -295,7 +295,6 @@ def _build_health_report(services: Services) -> dict[str, Any]:
         for r in all_runs[:10]
     ]
 
-    runtime_env = build_runtime_env(services.state, services.cipher)
     mealie_url = str(runtime_env.get("MEALIE_URL", "")).strip().rstrip("/")
     mealie_api_key = str(runtime_env.get("MEALIE_API_KEY", "")).strip()
     openai_api_key = str(runtime_env.get("OPENAI_API_KEY", "")).strip()
@@ -369,9 +368,8 @@ def _build_health_report(services: Services) -> dict[str, Any]:
     }
 
 
-def _mask_secrets(text: str, services: Services) -> str:
+def _mask_secrets(text: str, runtime_env: dict[str, str]) -> str:
     """Replace every saved secret's value, so a pasted report can't leak one."""
-    runtime_env = build_runtime_env(services.state, services.cipher)
     values = {
         str(runtime_env.get(spec.key) or "").strip()
         for spec in ENV_VAR_SPECS
@@ -391,6 +389,7 @@ async def get_debug_log(
 ) -> dict[str, Any]:
     """Return recent server log lines, live connection tests, and system context for bug reports."""
     def _build() -> dict[str, Any]:
+        runtime_env = build_runtime_env(services.state, services.cipher)
         log_file = services.settings.logs_dir.parent / "server.log"
         log_content = ""
         log_available = log_file.exists()
@@ -401,7 +400,7 @@ async def get_debug_log(
                     ln for ln in text.splitlines()
                     if "Invalid HTTP request received" not in ln
                 ]
-                log_content = _mask_secrets("\n".join(all_lines[-lines:]), services)
+                log_content = _mask_secrets("\n".join(all_lines[-lines:]), runtime_env)
             except OSError:
                 log_content = "(unable to read log file)"
 
@@ -411,7 +410,7 @@ async def get_debug_log(
             "platform": platform.platform(),
             "log_file": str(log_file),
             "log_available": log_available,
-            "health": _build_health_report(services),
+            "health": _build_health_report(services, runtime_env),
             "log": log_content,
         }
 

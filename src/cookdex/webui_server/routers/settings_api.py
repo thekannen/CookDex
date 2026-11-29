@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -191,10 +192,11 @@ def _test_openai_connection(api_key: str, model: str, base_url: str = "") -> tup
     try:
         # URL validated by _openai_base_url above (scheme + metadata block).
         # Redirects aren't followed: only the address checked above is contacted.
-        response = requests.post(endpoint, headers=headers, json=body, timeout=15, allow_redirects=False)  # nosec B113
-        if _rejected_param(response) == "max_completion_tokens":
-            body["max_tokens"] = body.pop("max_completion_tokens")
+        for _attempt in range(2):
             response = requests.post(endpoint, headers=headers, json=body, timeout=15, allow_redirects=False)  # nosec B113
+            if _rejected_param(response) != "max_completion_tokens":
+                break
+            body["max_tokens"] = body.pop("max_completion_tokens")
         response.raise_for_status()
         if base_url != OPENAI_DEFAULT_BASE_URL:
             return True, f"{urlsplit(base_url).netloc} answered with model {body['model']}."
@@ -341,6 +343,13 @@ def _validate_env_value(key_name: str, value: str) -> str:
     return str(seconds)
 
 
+_DB_URL_KEY = "MEALIE_DB_URL"
+_SSH_HOST_KEY = "MEALIE_DB_SSH_HOST"
+# Saving a new SSH host forgets the stored URL; testing through another host
+# or user leaves it out.
+_SSH_ENDPOINT_KEYS = (_SSH_HOST_KEY, "MEALIE_DB_SSH_USER")
+
+
 @router.put("/settings")
 def put_settings(
     payload: SettingsUpdateRequest,
@@ -403,16 +412,17 @@ def put_settings(
         else:
             changes.append((spec.secret, key_name, _validate_env_value(key_name, str(value))))
 
+    plain_settings: dict[str, str] = {}
     for is_secret, key_name, value_text in changes:
-        if is_secret:
-            if value_text is None:
-                services.state.delete_secret(key_name)
-            else:
-                services.state.set_secret(key_name, services.cipher.encrypt(value_text))
-        elif value_text is None:
-            services.state.delete_setting(key_name)
+        if value_text is None:
+            plain_settings.pop(key_name, None)
+            (services.state.delete_secret if is_secret else services.state.delete_setting)(key_name)
+        elif is_secret:
+            services.state.set_secret(key_name, services.cipher.encrypt(value_text))
         else:
-            services.state.set_settings({key_name: value_text})
+            plain_settings[key_name] = value_text
+    if plain_settings:  # one write for all plain settings
+        services.state.set_settings(plain_settings)
 
     # A saved key stays with the address it was saved for. When the address
     # changes and no new key came with it, forget the old key rather than
@@ -431,7 +441,7 @@ def put_settings(
     if (
         _DB_URL_KEY not in supplied_keys
         and _DB_URL_KEY in stored
-        and _ssh_endpoint_changed(addresses_before, addresses_after, ("MEALIE_DB_SSH_HOST",))
+        and _ssh_endpoint_changed(addresses_before, addresses_after, (_SSH_HOST_KEY,))
     ):
         services.state.delete_secret(_DB_URL_KEY)
         cleared.append(_DB_URL_KEY)
@@ -439,10 +449,6 @@ def put_settings(
     result = get_settings(_session, services)
     result["cleared_secrets"] = cleared
     return result
-
-
-_DB_URL_KEY = "MEALIE_DB_URL"
-_SSH_ENDPOINT_KEYS = ("MEALIE_DB_SSH_HOST", "MEALIE_DB_SSH_USER")
 
 
 def _key_addresses(services: Services) -> dict[str, str]:
@@ -453,13 +459,10 @@ def _key_addresses(services: Services) -> dict[str, str]:
 def _ssh_endpoint_changed(before: dict[str, str], after: dict[str, str], keys: tuple[str, ...]) -> bool:
     """Whether a saved SSH host (or user) was changed to a different one.
 
-    A URL saved before any SSH host was set may go to the first one entered.
+    The same rule as for other keys: a URL saved before any SSH host was set
+    may go to the first one entered.
     """
-    for key in keys:
-        old = str(before.get(key) or "").strip().lower()
-        if old and old != str(after.get(key) or "").strip().lower():
-            return True
-    return False
+    return any(not key_follows_address(key, before.get(key), after.get(key)) for key in keys)
 
 
 # Recommended chat-capable models for recipe categorization tasks.
@@ -747,8 +750,6 @@ def add_dredger_site(
     _session: dict[str, Any] = Depends(require_editor_session),
     _services: Services = Depends(require_services),
 ) -> dict[str, Any]:
-    import sqlite3 as _sqlite3
-
     url = payload.url.strip().rstrip("/")
     if not url.startswith("http://") and not url.startswith("https://"):
         raise HTTPException(status_code=422, detail="URL must start with http:// or https://")
@@ -769,7 +770,7 @@ def add_dredger_site(
     store = _get_dredger_store()
     try:
         site_id = store.add_site(url, label=payload.label, group=payload.group)
-    except _sqlite3.IntegrityError:
+    except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="This site URL already exists.")
 
     return {
@@ -792,8 +793,6 @@ def update_dredger_site(
             raise HTTPException(status_code=422, detail="URL must start with http:// or https://")
         payload.url = url
 
-    import sqlite3 as _sqlite3
-
     store = _get_dredger_store()
     try:
         updated = store.update_site(
@@ -803,7 +802,7 @@ def update_dredger_site(
             group=payload.group,
             enabled=payload.enabled,
         )
-    except _sqlite3.IntegrityError:
+    except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="This site URL already exists.")
     if not updated:
         raise HTTPException(status_code=404, detail="Site not found.")

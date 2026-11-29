@@ -103,9 +103,10 @@ def test_a_next_link_on_another_host_is_asked_of_this_host() -> None:
     assert resolved == "http://mealie:9000/api/recipes?page=2&perPage=50"
 
 
-def test_a_next_link_on_the_same_host_is_followed_as_given() -> None:
+def test_a_next_link_keeps_the_scheme_in_use() -> None:
+    """An http:// link from an https Mealie must not send the token in clear."""
     resolved = MealieApiClient._resolve_next_url(
-        "https://mealie.example/api/recipes?page=1",
-        "https://MEALIE.example/api/recipes?page=2",
+        "https://mealie.example/mealie/api/recipes?page=1",
+        "http://mealie.example/mealie/api/recipes?page=2",
     )
-    assert resolved == "https://MEALIE.example/api/recipes?page=2"
+    assert resolved == "https://mealie.example/mealie/api/recipes?page=2"

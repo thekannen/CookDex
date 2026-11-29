@@ -72,9 +72,10 @@ class LoginRateLimiter:
         """Forget a user's attempts after they sign in. The IP keeps its
         failures, so one good account can't reset the cap on guessing
         others; only this successful attempt stops counting against it."""
+        (ip_key, _), (user_key, _) = self._keys(client_ip, username)
         with self._lock:
-            self._attempts.pop(f"user:{username.casefold()}", None)
-            ip_attempts = self._attempts.get(f"ip:{client_ip}")
+            self._attempts.pop(user_key, None)
+            ip_attempts = self._attempts.get(ip_key)
             if ip_attempts:
                 ip_attempts.pop()
 

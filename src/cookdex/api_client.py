@@ -191,11 +191,10 @@ class MealieApiClient:
         if not isinstance(next_link, str) or not next_link:
             return None
         if next_link.lower().startswith(("http://", "https://")):
+            # The bearer token goes with every page, so an absolute link is
+            # asked of the host and scheme already in use, never another
+            # host or plain http.
             link = urlsplit(next_link)
-            if link.netloc.lower() == urlsplit(current_url).netloc.lower():
-                return MealieApiClient._strip_none_params(next_link)
-            # The bearer token goes with every page, so never follow a link
-            # to another host; ask this host for the same page instead.
             next_link = urlunsplit(("", "", link.path or "/", link.query, ""))
 
         if next_link.startswith("/"):

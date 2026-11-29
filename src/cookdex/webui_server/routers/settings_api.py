@@ -769,12 +769,42 @@ def detect_db_settings(
     if not ssh_host:
         return {"ok": False, "detail": "SSH host is required. Configure it in the fields above.", "detected": {}}
 
+    if services.settings.weak_master_key:
+        return {
+            "ok": False,
+            "detail": "Detect saves the database password it finds, and CookDex can't store secrets while "
+            "MO_WEBUI_MASTER_KEY is a weak default. Set a strong key and restart.",
+            "detected": {},
+        }
+
     try:
         ok, detail, detected = _detect_db_credentials(ssh_host, ssh_user, ssh_key)
         fields = legacy_db_fields({"MEALIE_DB_TYPE": "postgres", **detected}) if ok else None
         if fields is None:
             return {"ok": ok, "detail": detail, "detected": {}}
-        return {"ok": True, "detail": detail + " Review it, then save.", "detected": {"MEALIE_DB_URL": build_db_url(fields)}}
+        # The connection string holds the database password, so it is saved
+        # here, encrypted like any secret, and never sent to the browser.
+        # The SSH host, user and key it came through are saved with it: a
+        # saved URL belongs to the SSH host it was found through.
+        services.state.set_settings(
+            {_SSH_HOST_KEY: ssh_host, "MEALIE_DB_SSH_USER": ssh_user, "MEALIE_DB_SSH_KEY": ssh_key}
+        )
+        services.state.set_secret(_DB_URL_KEY, services.cipher.encrypt(build_db_url(fields)))
+        found = {
+            "host": str(fields.get("host") or ""),
+            "port": int(fields.get("port") or 5432),
+            "database": str(fields.get("database") or ""),
+            "user": str(fields.get("user") or ""),
+            "password_found": bool(fields.get("password")),
+        }
+        where = f"{found['user']}@{found['host']}:{found['port']}/{found['database']}"
+        password = "with its password" if found["password_found"] else "but no password was found"
+        return {
+            "ok": True,
+            "detail": f"{detail} Saved {where}, {password}. Use Test DB to check it.",
+            "detected": found,
+            "saved": True,
+        }
     except _HostKeyChangedError:
         return {
             "ok": False,

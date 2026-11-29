@@ -18,6 +18,9 @@ const FIELD_ORDER = [
   "UPDATE_CHECK_ENABLED", "MAX_RUN_DURATION_SECONDS", "DELETED_RECIPES_KEEP_DAYS", "MEALIE_MAX_PARALLEL_REQUESTS",
 ];
 
+// What Detect saves along with the connection string it finds.
+const DB_DETECT_SAVES = ["MEALIE_DB_SSH_HOST", "MEALIE_DB_SSH_USER", "MEALIE_DB_SSH_KEY"];
+
 // Tuning most people never change. Shown under "More" in their section.
 const ADVANCED_KEYS = new Set([
   "AI_BATCH_HEARTBEAT_SECONDS", "OLLAMA_NUM_CTX", "OLLAMA_NUM_PREDICT", "OLLAMA_BATCH_SIZE",
@@ -239,15 +242,25 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
         ssh_key: draftOverrideValue("MEALIE_DB_SSH_KEY"),
       };
       const result = await api("/settings/detect/db", { method: "POST", body });
-      const found = result.ok ? result.detected?.MEALIE_DB_URL : "";
+      // The server saves what it found; the password never comes to the page.
+      const found = Boolean(result.ok && result.saved);
       if (found) {
-        setEnvDraft((prev) => ({ ...prev, MEALIE_DB_URL: String(found) }));
+        // Take the saved database fields as they are now; other unsaved edits stay.
+        const saved = await api("/settings");
+        const env = saved?.env || {};
+        setEnvSpecs(env);
+        setEnvDraft((prev) => {
+          const next = { ...prev, MEALIE_DB_URL: "" };
+          for (const key of DB_DETECT_SAVES) next[key] = String(env[key]?.value ?? "");
+          return next;
+        });
         setEnvClear((prev) => ({ ...prev, MEALIE_DB_URL: false }));
+        onSettingsSaved?.();
       }
       setCheck("dbDetect", {
         loading: false,
-        ok: Boolean(found),
-        detail: String(result.detail || (found ? "Found it. Review the connection string, then save." : "Couldn't find it.")),
+        ok: found,
+        detail: String(result.detail || (found ? "Found and saved it. Use Test DB to check it." : "Couldn't find it.")),
       });
     } catch (exc) {
       setCheck("dbDetect", { loading: false, ok: false, detail: normalizeErrorMessage(exc?.message || exc) });

@@ -4,6 +4,12 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- **An automation says how often it really runs** — One that runs more often than hourly, or every so many minutes, read as "Every hour" or a rounded number of hours. It now reads "Every 5 minutes", "Every 90 minutes" or "Every 2 days", as it runs.
+- **Editing an automation keeps when it runs** — Saving an automation stored the timing the form showed, so a 5-, 30- or 90-minute one became hourly or every 2 hours, one every 2 days became every 23 hours, and every other one started its count again from the save, even when only its name or steps changed. The form now offers "Keep every 5 minutes" (and so on) for an interval it doesn't list, and a save that leaves the timing alone keeps it exactly. Switching such an automation back on starts it one interval from then, not an hour.
+- **One note in Settings for what CookDex took from the compose file** — The notes about settings copied from the compose file and about the old Mealie names are now one note with one "Got it".
+- **The startup log names the old Mealie variables once** — It was printed and logged as a warning, so the console showed it twice. The log file still has it.
+
 ## [2026.12.1-beta.4] - 2026-11-29
 
 The fourth 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.4` only; `latest` stays on 2026.11.4. It carries everything in 2026.12.1-beta.3, whose image was never published because its build hung, and fixes that build. The app itself is unchanged from beta.3.

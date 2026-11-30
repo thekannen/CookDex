@@ -347,8 +347,9 @@ def create_app() -> FastAPI:
         logger.info("webui-server started — %s", addr)
         retired = retired_mealie_hint(state)
         if retired:
+            # Like the banner above: the console gets the print, server.log the record.
             print(f"[warn] {retired}", flush=True)
-            logger.warning(retired)
+            logger.info(retired)
         try:
             yield
         finally:

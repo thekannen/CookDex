@@ -103,7 +103,9 @@ def test_docs_and_ci_agree_with_the_declared_node_version() -> None:
             assert "." in pinned, f"CI node-version {pinned!r} may resolve below the required minor"
 
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    for image in re.findall(r"FROM node:(\d+)", dockerfile):
+    images = re.findall(r"^FROM\s+(?:--platform=\S+\s+)?node:(\d+)", dockerfile, re.MULTILINE)
+    assert images, "the Dockerfile no longer names a node image this test can check"
+    for image in images:
         assert int(image) in major_versions, f"Dockerfile node:{image} cannot satisfy {requirement}"
         if int(image) == min(major_versions):
             raise AssertionError(f"Dockerfile node:{image} may resolve below the required minor")

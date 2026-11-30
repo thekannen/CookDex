@@ -62,9 +62,21 @@ def test_an_unapproved_automation_isnt_approved_by_the_repair(tmp_path: Path):
     assert record["notices"] == [store.NOTICE_NO_CLEANUPS]
 
 
-def _as_the_betas_left_it(tmp_path: Path, *, name="Old maintenance"):
+def _set_policy_time(tmp_path: Path, key: str, when: str) -> None:
+    with sqlite3.connect(tmp_path / "state.db") as conn:
+        conn.execute("UPDATE task_policies SET updated_at = ? WHERE task_id = ?", (when, key))
+
+
+# Stamps are written outright, not taken from the clock: Windows' clock ticks
+# about every 15 ms, so stamps taken a moment apart may be equal or not.
+SAVED_ON_2026_11_4 = "2026-11-20T10:00:00.000000Z"
+REPAIRED_AT = "2026-11-28T09:00:00.123456Z"
+
+
+def _as_the_betas_left_it(tmp_path: Path, *, name="Old maintenance", saved=SAVED_ON_2026_11_4):
     """What 2026.12.1-beta.1/beta.2 did: repaired the steps, withdrew the
-    approval and remade the schedule in the same step, with no note."""
+    approval and remade the schedule in the same step, with no note. The
+    automation was last saved on 2026.11.4, unless *saved* says otherwise."""
     state, registry, rid = _from_2026_11_4(tmp_path)
     doc = store.load(state)
     record = doc["items"][rid]
@@ -76,9 +88,13 @@ def _as_the_betas_left_it(tmp_path: Path, *, name="Old maintenance"):
         enabled=True, validation_error=None,
     )
     record["schedule_id"] = "beta-remade"
+    record["updated_at"] = saved
     doc["adopted_repaired"] = True
     doc[store.BACKUP_APPROVALS_FLAG] = True
     store.save(state, doc)
+    _set_policy_time(tmp_path, f"workflow:{rid}", REPAIRED_AT)
+    with sqlite3.connect(tmp_path / "state.db") as conn:
+        conn.execute("UPDATE schedules SET created_at = ? WHERE schedule_id = 'beta-remade'", (REPAIRED_AT,))
     return state, registry, rid
 
 
@@ -97,9 +113,17 @@ def test_an_approval_the_betas_withdrew_is_given_back_once(tmp_path: Path):
     assert not store.is_approved(state, store.load(state)["items"][rid])
 
 
-def _set_policy_time(tmp_path: Path, key: str, when: str) -> None:
-    with sqlite3.connect(tmp_path / "state.db") as conn:
-        conn.execute("UPDATE task_policies SET updated_at = ? WHERE task_id = ?", (when, key))
+def test_an_automation_saved_in_the_same_clock_tick_is_still_given_back(tmp_path: Path):
+    """A coarse clock can stamp the last save and the withdrawal alike; that is still before."""
+    state, registry, rid = _as_the_betas_left_it(tmp_path, saved=REPAIRED_AT)
+    store.migrate(state, FakeScheduler(state), registry)
+    assert store.is_approved(state, store.load(state)["items"][rid])
+
+
+def test_an_automation_saved_a_moment_after_the_withdrawal_is_left_alone(tmp_path: Path):
+    state, registry, rid = _as_the_betas_left_it(tmp_path, saved="2026-11-28T09:00:00.123457Z")
+    store.migrate(state, FakeScheduler(state), registry)
+    assert not store.is_approved(state, store.load(state)["items"][rid])
 
 
 def test_an_owners_own_withdrawal_is_left_alone(tmp_path: Path):

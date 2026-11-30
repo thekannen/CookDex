@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.1-beta.5] - 2026-11-30
+
+The fifth 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.5` only; `latest` stays on 2026.11.4. It fixes how the Automations page shows and saves an automation that runs more often than hourly, found while testing the upgrade from 2026.11.4.
+
 ### Fixed
 - **An automation says how often it really runs** — One that runs more often than hourly, or every so many minutes, read as "Every hour" or a rounded number of hours. It now reads "Every 5 minutes", "Every 90 minutes" or "Every 2 days", as it runs.
 - **Editing an automation keeps when it runs** — Saving an automation stored the timing the form showed, so a 5-, 30- or 90-minute one became hourly or every 2 hours, one every 2 days became every 23 hours, and every other one started its count again from the save, even when only its name or steps changed. The form now offers "Keep every 5 minutes" (and so on) for an interval it doesn't list, and a save that leaves the timing alone keeps it exactly. Switching such an automation back on starts it one interval from then, not an hour.

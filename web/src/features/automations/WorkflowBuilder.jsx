@@ -6,7 +6,7 @@ import { fieldFromOption } from "../../utils.jsx";
 import { buildTaskOptionSeed } from "../../pages/tasks/taskLogUtils.jsx";
 import { groupJobs, jobInfo, splitOptions } from "../tools/catalog.mjs";
 import { WEEKDAYS } from "./schedule.mjs";
-import { EVERY_CHOICES, choiceFromTrigger, describeWorkflow, stepNote, stepTitle, triggerFromChoice } from "./workflow.mjs";
+import { choiceFromTrigger, describeWorkflow, everyChoices, savedTrigger, stepNote, stepTitle } from "./workflow.mjs";
 
 const MODE_KEYS = new Set(["dry_run", "backup_first", "apply_cleanups"]);
 
@@ -28,6 +28,7 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
   const byId = useMemo(() => new Map(tasks.map((task) => [task.task_id, task])), [tasks]);
   const [name, setName] = useState(workflow?.name || "");
   const [choice, setChoice] = useState(() => choiceFromTrigger(workflow?.trigger || { type: "interval", seconds: 7 * 86400, time: "08:00", weekday: 0 }));
+  const [initialChoice] = useState(choice);
   const [mode, setMode] = useState(workflow?.mode || "preview");
   const [backupFirst, setBackupFirst] = useState(workflow?.backup_first !== false);
   const [stopOnError, setStopOnError] = useState(workflow?.stop_on_error !== false);
@@ -41,7 +42,7 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
   const [initialSnapshot] = useState(snapshot);
   const dirty = snapshot !== initialSnapshot;
 
-  const draft = { name, trigger: triggerFromChoice(choice), mode, backup_first: backupFirst, steps };
+  const draft = { name, trigger: savedTrigger(choice, initialChoice, workflow?.trigger), mode, backup_first: backupFirst, steps };
   const sentence = describeWorkflow(draft, jobTitle);
   const catalog = useMemo(() => groupJobs(tasks), [tasks]);
 
@@ -111,7 +112,7 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
         <h4 id="builder-when"><Icon name="clock" /> When it runs</h4>
         <div className="job-schedule-row">
           <select aria-label="How often" value={choice.every} onChange={(e) => setChoice((c) => ({ ...c, every: e.target.value }))}>
-            {EVERY_CHOICES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            {everyChoices(initialChoice).map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
           {choice.every === "week" ? (
             <select aria-label="Day" value={choice.weekday} onChange={(e) => setChoice((c) => ({ ...c, weekday: Number(e.target.value) }))}>

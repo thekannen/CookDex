@@ -14,6 +14,7 @@ The stable release of everything in the 2026.12.1 betas: published as `latest` a
 - **Approval belongs to an automation's exact steps.** An editor can no longer run different steps under an automation an owner approved.
 - **Direct database mode is safer and says what went wrong.** CookDex checks the Mealie host's SSH key and keeps the trusted key when the container is recreated. Detect no longer sends the database password to the browser, the SSH key is no longer copied into the container's `/tmp`, and a job that can't use the database says why instead of quietly using Mealie's API.
 - **Settings refuse values jobs can't use,** and connection tests say why they failed.
+- **An automation says and keeps how often it runs.** The Automations page shows the real interval, such as "Every 5 minutes", and saving an automation no longer changes its timing unless you change it.
 - **The web app** recovers from an expired session, asks before "Run now" changes Mealie, and meets contrast guidelines for warnings and keyboard focus.
 
 **Upgrading needs nothing from you.** What CookDex does by itself on the first start, and where it tells you:
@@ -32,6 +33,16 @@ The stable release of everything in the 2026.12.1 betas: published as `latest` a
 **Only if you run jobs from the command line:** a job previews unless given `--apply` or `DRY_RUN=false`, and says so when it previews by default. The old variable names aren't read there; use `MEALIE_URL` and `MEALIE_API_KEY`.
 
 The beta notes below have the details. Before release, the betas went through a four-part review (security, data integrity, correctness and tests), and they were tested against a 12,194-recipe Mealie library, including the upgrade from 2026.11.4 with Direct database mode and a backup automation in place.
+
+## [2026.12.1-beta.5] - 2026-11-30
+
+The fifth 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.5` only; `latest` stays on 2026.11.4. It fixes how the Automations page shows and saves an automation that runs more often than hourly, found while testing the upgrade from 2026.11.4.
+
+### Fixed
+- **An automation says how often it really runs** — One that runs more often than hourly, or every so many minutes, read as "Every hour" or a rounded number of hours. It now reads "Every 5 minutes", "Every 90 minutes" or "Every 2 days", as it runs.
+- **Editing an automation keeps when it runs** — Saving an automation stored the timing the form showed, so a 5-, 30- or 90-minute one became hourly or every 2 hours, one every 2 days became every 23 hours, and every other one started its count again from the save, even when only its name or steps changed. The form now offers "Keep every 5 minutes" (and so on) for an interval it doesn't list, and a save that leaves the timing alone keeps it exactly. Switching such an automation back on starts it one interval from then, not an hour.
+- **One note in Settings for what CookDex took from the compose file** — The notes about settings copied from the compose file and about the old Mealie names are now one note with one "Got it".
+- **The startup log names the old Mealie variables once** — It was printed and logged as a warning, so the console showed it twice. The log file still has it.
 
 ## [2026.12.1-beta.4] - 2026-11-29
 

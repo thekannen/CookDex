@@ -279,3 +279,29 @@ def test_a_new_automation_with_no_start_is_still_refused(tmp_path: Path, monkeyp
         refused = client.post(f"{API}/automations", json=body, headers=CSRF)
         assert refused.status_code == 422
         assert "Choose when" in refused.text
+
+
+# ── An interval the builder doesn't offer, saved back unchanged ─────────────
+
+
+def test_an_unchanged_interval_the_builder_doesnt_offer_is_accepted_back(tmp_path: Path, monkeypatch):
+    """The builder sends a 5- or 90-minute trigger back as it was when only the name changes."""
+    app = make_app(tmp_path, monkeypatch)[0]
+    with TestClient(app) as client:
+        login_as(client, *OWNER)
+        state = app.state.services.state
+        for seconds in (300, 5400):
+            trigger = {"type": "interval", "seconds": seconds, "start_at": "2026-11-28T09:00:00Z"}
+            made = client.post(f"{API}/automations", headers=CSRF, json={
+                "name": f"Every {seconds}", "enabled": True, "trigger": trigger, "mode": "preview",
+                "steps": [{"task_id": "health-check", "options": {}}],
+            })
+            assert made.status_code == 201, made.text
+            record = next(i for i in made.json()["items"] if i["name"] == f"Every {seconds}")
+            body = {key: record[key] for key in ("description", "enabled", "trigger", "mode", "backup_first", "stop_on_error", "steps")}
+            saved = client.put(f"{API}/automations/{record['id']}", json={**body, "name": "Renamed"}, headers=CSRF)
+            assert saved.status_code == 200, saved.text
+            after = next(i for i in saved.json()["items"] if i["id"] == record["id"])
+            assert after["enabled"] is True
+            assert {k: after["trigger"][k] for k in trigger} == trigger
+            assert state.get_schedule(after["schedule_id"])["schedule_data"]["seconds"] == seconds

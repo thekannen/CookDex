@@ -3,6 +3,7 @@ import Icon from "../../components/Icon";
 import { api, normalizeErrorMessage } from "../../utils.jsx";
 import { SECTIONS, choiceLabel, isLanguageKey, sectionOf, sectionStatus, sourceNote } from "./sections.mjs";
 import { AI_SERVICES, serviceFor } from "./aiServices.mjs";
+import { plural } from "../../plural.mjs";
 
 const RUN_DURATION_KEY = "MAX_RUN_DURATION_SECONDS";
 const DEFAULT_RUN_DURATION_SECONDS = 4 * 60 * 60;
@@ -584,6 +585,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
 
   const movedCount = moved?.imported?.length || 0;
   const showMovedNote = !movedNoteSeen && (movedCount > 0 || moved?.folded_db);
+  const showRenamedNote = !renamedNoteSeen && renamed.length > 0;
 
   return (
     <section className="page-grid settings-grid">
@@ -598,32 +600,34 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
           </div>
         </div>
 
-        {showMovedNote ? (
+        {/* One note, with one "Got it", for what CookDex took from the compose file. */}
+        {showMovedNote || showRenamedNote ? (
           <div className="settings-moved-note" role="status">
             <Icon name="info" />
             <p>
-              {movedCount > 0
-                ? `CookDex copied ${movedCount} setting${movedCount === 1 ? "" : "s"} from your compose file and manages ${movedCount === 1 ? "it" : "them"} here now. You can delete ${movedCount === 1 ? "that line" : "those lines"} from the compose file. `
-                : ""}
-              {moved?.folded_db ? "Your separate database settings were combined into one connection string. " : ""}
-              Only the settings listed under "Stays in the compose file" belong there.
+              {showMovedNote ? (
+                <>
+                  {movedCount > 0
+                    ? `CookDex copied ${plural(movedCount, "setting")} from your compose file and manages ${movedCount === 1 ? "it" : "them"} here now. You can delete ${movedCount === 1 ? "that line" : "those lines"} from the compose file. `
+                    : ""}
+                  {moved?.folded_db ? "Your separate database settings were combined into one connection string. " : ""}
+                </>
+              ) : null}
+              {showRenamedNote
+                ? `CookDex saved ${renamed.map((key) => `${RENAMED_FROM[key][0]} as the ${RENAMED_FROM[key][1]}`).join(" and ")} here. The old ${renamed.length === 1 ? "name isn't" : "names aren't"} read any more, so you can delete ${renamed.length === 1 ? "that line" : "those lines"} from the compose file. `
+                : null}
+              {showMovedNote ? 'Only the settings listed under "Stays in the compose file" belong there.' : null}
             </p>
-            <button type="button" className="ghost small" onClick={() => { writeFlag(MOVED_NOTE_KEY, true); setMovedNoteSeen(true); }}>
-              Got it
-            </button>
-          </div>
-        ) : null}
-
-        {!renamedNoteSeen && renamed.length > 0 ? (
-          <div className="settings-moved-note" role="status">
-            <Icon name="info" />
-            <p>
-              {`CookDex saved ${renamed.map((key) => `${RENAMED_FROM[key][0]} as the ${RENAMED_FROM[key][1]}`).join(" and ")} here. `}
-              {renamed.length === 1
-                ? "The old name isn't read any more, so you can delete that line from the compose file."
-                : "The old names aren't read any more, so you can delete those lines from the compose file."}
-            </p>
-            <button type="button" className="ghost small" onClick={() => { writeFlag(RENAMED_NOTE_KEY, true); setRenamedNoteSeen(true); }}>
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => {
+                writeFlag(MOVED_NOTE_KEY, true);
+                writeFlag(RENAMED_NOTE_KEY, true);
+                setMovedNoteSeen(true);
+                setRenamedNoteSeen(true);
+              }}
+            >
               Got it
             </button>
           </div>

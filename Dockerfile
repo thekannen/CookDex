@@ -1,5 +1,7 @@
 # Vite 8 requires Node ^20.19 || >=22.12 (see web/package.json engines).
-FROM node:22-alpine AS web-build
+# The web files are the same on every platform, so they are built once, on the
+# build machine's own platform, instead of under emulation for each target.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web-build
 WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci --no-audit --no-fund

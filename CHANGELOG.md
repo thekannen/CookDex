@@ -4,6 +4,13 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.1-beta.4] - 2026-11-29
+
+The fourth 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.4` only; `latest` stays on 2026.11.4. It carries everything in 2026.12.1-beta.3, whose image was never published because its build hung, and fixes that build. The app itself is unchanged from beta.3.
+
+### Fixed
+- **The ARM64 image builds again** — The image's web files are now built once, on the build machine's own platform, rather than under emulation for each platform. The ARM64 build hung there after the Node base image changed.
+
 ## [2026.12.1-beta.3] - 2026-11-29
 
 The third 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.3` only; `latest` stays on 2026.11.4. It makes the upgrade from 2026.11.4 work without anyone having to change a setting or approve something again.

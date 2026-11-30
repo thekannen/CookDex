@@ -487,7 +487,11 @@ def _restore_repair_approvals(state: StateStore, doc: dict[str, Any]) -> None:
     - the approval it had before (by id, as 2026.11.4 kept it, or for the
       steps before the repair) is withdrawn, at the moment its schedule was
       remade (the repair remade it in the same step);
-    - the automation hasn't been saved since.
+    - the automation hasn't been saved since. The repair didn't save it, so
+      its saved time is from before that start; an equal stamp (a coarse
+      clock) still counts as before, since nothing saves an automation in
+      the same step as the repair, and an owner's save that withdraws an
+      approval writes the row for what it does now, checked first.
 
     Automations that were off then have no schedule to tell by, so they are
     left for an owner, who is asked to approve one when switching it on.
@@ -507,7 +511,7 @@ def _restore_repair_approvals(state: StateStore, doc: dict[str, Any]) -> None:
         for key in (_legacy_key(record), policy_key(WORKFLOW_TASK, workflow_options(before))):
             row = policies.get(key) or {}
             withdrawn = _when(row.get("updated_at"))
-            if row.get("allow_dangerous") is False and withdrawn and saved < withdrawn and abs((remade - withdrawn).total_seconds()) <= 60:
+            if row.get("allow_dangerous") is False and withdrawn and saved <= withdrawn and abs((remade - withdrawn).total_seconds()) <= 60:
                 set_approved(state, record, True)
                 add_notice(record, NOTICE_NO_CLEANUPS)
                 break

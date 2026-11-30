@@ -4,6 +4,35 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-01
+
+The stable release of everything in the 2026.12.1 betas: published as `latest` and `v2026.12.1`. It adds no new features. Coming from 2026.11.4, it brings the fixes from a review of the whole app:
+
+- **Recipes are safer during cleanups.** Duplicates are only recipes from the same web page, units that differ only by case stay apart, the ingredient parser keeps every line, and nothing is sent to Mealie twice after a slow answer.
+- **Edits made in Mealie during a long run aren't overwritten.** The parser, the rule tagger, the AI tagger and the junk filter check a recipe again just before they save or delete it.
+- **Restoring a deleted recipe brings back its attached files,** can't make a second copy, and lists what can't come back.
+- **Approval belongs to an automation's exact steps.** An editor can no longer run different steps under an automation an owner approved.
+- **Direct database mode is safer and says what went wrong.** CookDex checks the Mealie host's SSH key and keeps the trusted key when the container is recreated. Detect no longer sends the database password to the browser, the SSH key is no longer copied into the container's `/tmp`, and a job that can't use the database says why instead of quietly using Mealie's API.
+- **Settings refuse values jobs can't use,** and connection tests say why they failed.
+- **The web app** recovers from an expired session, asks before "Run now" changes Mealie, and meets contrast guidelines for warnings and keyboard focus.
+
+**Upgrading needs nothing from you.** What CookDex does by itself on the first start, and where it tells you:
+
+- `MEALIE_BASE_URL` and `MEALIE_API_TOKEN` in a compose file are saved in Settings as the Mealie address and API key. Settings says so, and that the old lines can go.
+- An automation made from an old Data Maintenance schedule is changed so it no longer deletes, renames or merges. It stays on and approved, with a note on the Automations page.
+- A schedule set to run more often than every 5 minutes is slowed to 5 minutes and stays on, with a note. An automation that only backs up keeps running.
+- Direct database mode trusts the Mealie host's SSH key on the first database connection and prints its fingerprint in that run's log.
+
+**What changes from now on:**
+
+- An automation needs an owner's approval again whenever its steps or settings change, and a backup started by an editor needs an owner's approval.
+- Detect, now "Find and save over SSH", saves what it finds straight away.
+- A run capped to a few recipes (the parser's, the AI tagger's or re-import's "at most") takes them in name order, not newest first.
+
+**Only if you run jobs from the command line:** a job previews unless given `--apply` or `DRY_RUN=false`, and says so when it previews by default. The old variable names aren't read there; use `MEALIE_URL` and `MEALIE_API_KEY`.
+
+The beta notes below have the details. Before release, the betas went through a four-part review (security, data integrity, correctness and tests), and they were tested against a 12,194-recipe Mealie library, including the upgrade from 2026.11.4 with Direct database mode and a backup automation in place.
+
 ## [2026.12.1-beta.4] - 2026-11-29
 
 The fourth 2026.12.1 beta: published as `beta` and `v2026.12.1-beta.4` only; `latest` stays on 2026.11.4. It carries everything in 2026.12.1-beta.3, whose image was never published because its build hung, and fixes that build. The app itself is unchanged from beta.3.

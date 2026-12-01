@@ -195,6 +195,26 @@ def _parse_stage(text, *, repair=False):
     return None
 
 
+def _chars_outside_strings(text, start):
+    """Yield (index, char) from ``start`` on, skipping JSON strings and their quotes."""
+    in_string = False
+    escape_next = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if escape_next:
+            escape_next = False
+            continue
+        if ch == "\\" and in_string:
+            escape_next = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        yield i, ch
+
+
 def _extract_json_block(text):
     """Find the outermost JSON array or object using bracket-depth counting.
 
@@ -215,21 +235,7 @@ def _extract_json_block(text):
         if start == -1:
             continue
         depth = 0
-        in_string = False
-        escape_next = False
-        for i in range(start, len(text)):
-            ch = text[i]
-            if escape_next:
-                escape_next = False
-                continue
-            if ch == "\\" and in_string:
-                escape_next = True
-                continue
-            if ch == '"':
-                in_string = not in_string
-                continue
-            if in_string:
-                continue
+        for i, ch in _chars_outside_strings(text, start):
             if ch == open_char:
                 depth += 1
             elif ch == close_char:
@@ -308,24 +314,9 @@ def _salvage_complete_array_prefix(text):
         return None
 
     depth = 0
-    in_string = False
-    escape_next = False
     last_item_end = None
 
-    for i in range(start, len(text)):
-        ch = text[i]
-        if escape_next:
-            escape_next = False
-            continue
-        if ch == "\\" and in_string:
-            escape_next = True
-            continue
-        if ch == '"':
-            in_string = not in_string
-            continue
-        if in_string:
-            continue
-
+    for i, ch in _chars_outside_strings(text, start):
         if ch in ("[", "{"):
             depth += 1
             continue

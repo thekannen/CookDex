@@ -31,7 +31,7 @@
 
 .routine-toggle input[role="switch"]:checked::after { transform: translateX(1rem); }
 
-.routine-toggle input[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.routine-toggle input[role="switch"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 .routine-title { font-weight: 700; font-size: 1rem; }
 
@@ -44,10 +44,6 @@
 .routine-when select, .routine-when input { width: auto; }
 
 .routine-status { grid-column: 1 / -1; margin: 0; }
-
-.history-row > span:nth-child(2) { display: grid; min-width: 0; }
-
-.history-error { font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
   .routine-toggle input[role="switch"], .routine-toggle input[role="switch"]::after { transition: none; }
@@ -128,7 +124,7 @@
 
 .step-card-title { all: unset; cursor: pointer; display: grid; gap: 0.1rem; min-width: 0; }
 
-.step-card-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.step-card-title:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
 
 .step-card-tools { display: flex; gap: 0.1rem; }
 

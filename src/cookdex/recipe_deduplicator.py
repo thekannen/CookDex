@@ -4,10 +4,12 @@ Finds recipes in Mealie that share the same canonical source URL and keeps
 only the best one, deleting the duplicates.
 
 Canonical URL normalization:
+  - Only http(s) URLs with a host; free-text sources are never grouped
   - Lowercase scheme and host, strip "www."
   - Normalize path (collapse // slashes, strip trailing /)
   - Remove common tracking query parameters (utm_*, fbclid, gclid, ref, etc.)
   - Sort remaining query parameters alphabetically
+  - Keep the #fragment and ?s= (they can name one recipe on a shared page)
 
 "Best" recipe selection (when multiple share a URL):
   - Prefer the one whose name does NOT end with a duplicate suffix like "(2)" or "(copy)"
@@ -17,7 +19,8 @@ Canonical URL normalization:
 Write mode: DELETE calls via Mealie HTTP API (or the database, with --use-db,
 for recipes the API can't delete). Before each delete a copy of the duplicate
 is kept in Recently deleted (see cookdex.deleted_recipes); without a copy, the
-duplicate stays. Use DRY_RUN=true (the default) to preview without deleting.
+duplicate stays. Previews unless --apply is given; DRY_RUN=true keeps it a
+preview even with --apply.
 """
 from __future__ import annotations
 
@@ -32,11 +35,11 @@ from typing import Any
 
 from . import kept_recipes
 from .api_client import MealieApiClient, RecipeDeleteRefused, RecipeDeleteUncertain
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
+from .atomic_write import atomic_write_text
+from .config import env_or_config, resolve_repo_path, to_bool
 from .db_client import resolve_db_client, wants_db
 from .deleted_recipes import CopyError, RecipeArchive
 from .recipe_dredger.url_utils import canonicalize_url
-from .recipe_name_normalizer import normalize_recipe_name
 from .reporting import emit_items, emit_summary, load_apply_plan
 from .recipe_times import has_time
 
@@ -90,25 +93,26 @@ def _recipe_score(recipe: dict[str, Any]) -> tuple[int, int, int]:
 
 
 def _is_clean_name(name: str) -> bool:
-    """A name the name cleanup wouldn't touch."""
+    """A name worth giving the kept copy: no copy suffix, not all lowercase."""
     name = name.strip()
-    return bool(name) and not _has_duplicate_suffix(name) and any(c.isupper() for c in name) and normalize_recipe_name(name) == name
+    return bool(name) and not _has_duplicate_suffix(name) and any(c.isupper() for c in name)
 
 
 def best_name(group: list[dict[str, Any]], keeper: dict[str, Any]) -> str:
-    """The name the kept copy should have: the cleanest one in the group.
+    """The name the kept copy should have: one the group already uses.
 
-    Prefers the keeper's own name when it's clean, then another copy's clean
-    name (the shortest, as SEO extras only ever add words), and otherwise
-    the keeper's name as the name cleanup would write it.
+    The keeper's own title is never rewritten by the name cleanup (that
+    turned "Slow-Cooker Chili" into "Slow Cooker Chili"). It only takes
+    another copy's clean name, the shortest that its own name contains (SEO
+    extras only ever add words), or any clean name when its own is all
+    lowercase. Failing that, a copy suffix like "(1)" is dropped.
     """
     own = str(keeper.get("name") or "").strip()
-    if _is_clean_name(own):
-        return own
+    base = _DUPLICATE_SUFFIX_RE.sub("", own).strip() or own
+    lowercase = not any(c.isupper() for c in own)
     clean = sorted({str(r.get("name") or "").strip() for r in group if _is_clean_name(str(r.get("name") or ""))}, key=len)
-    if clean:
-        return clean[0]
-    return normalize_recipe_name(_DUPLICATE_SUFFIX_RE.sub("", own).strip() or own)
+    candidates = clean if lowercase else [n for n in clean if n.casefold() in base.casefold()]
+    return candidates[0] if candidates else base
 
 
 @dataclass
@@ -127,13 +131,22 @@ class DedupGroup:
 
 def _group_duplicates(recipes: list[dict[str, Any]]) -> list[DedupGroup]:
     by_url: dict[str, list[dict[str, Any]]] = {}
+    seen: dict[str, set[tuple[str, Any]]] = {}
     for recipe in recipes:
         src = _extract_source(recipe)
         if not src:
             continue
-        canon = canonicalize_url(src)
+        # Only real web addresses: free text such as "Grandma" isn't a source.
+        canon = canonicalize_url(src, for_dedup=True)
         if not canon:
             continue
+        # A row repeated across list pages (same id or slug) is the same
+        # recipe, not a copy, so it can never be both keeper and duplicate.
+        keys = {(key, recipe.get(key)) for key in ("id", "slug") if recipe.get(key)}
+        bucket_seen = seen.setdefault(canon, set())
+        if keys & bucket_seen:
+            continue
+        bucket_seen |= keys
         by_url.setdefault(canon, []).append(recipe)
 
     groups: list[DedupGroup] = []
@@ -141,11 +154,12 @@ def _group_duplicates(recipes: list[dict[str, Any]]) -> list[DedupGroup]:
         if len(group) < 2:
             continue
         sorted_group = sorted(group, key=_recipe_score, reverse=True)
+        keeper = sorted_group[0]
         groups.append(DedupGroup(
             canonical_url=canon_url,
-            keeper=sorted_group[0],
+            keeper=keeper,
             duplicates=sorted_group[1:],
-            keep_name=best_name(sorted_group, sorted_group[0]),
+            keep_name=best_name(sorted_group, keeper),
         ))
     return groups
 
@@ -375,7 +389,7 @@ class RecipeDeduplicator:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         print(
             f"[done] {total_dupes} duplicate(s) across {len(groups)} group(s) — "
@@ -426,17 +440,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
     deduplicator = RecipeDeduplicator(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         dry_run=dry_run,
         apply=bool(args.apply),
         use_db=wants_db(args.use_db),

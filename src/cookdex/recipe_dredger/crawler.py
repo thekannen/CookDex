@@ -16,6 +16,7 @@ from ..url_security import request_with_url_validation, validate_service_url
 from .rate_limiter import read_capped, read_robots_txt
 from .models import RecipeCandidate
 from .storage import DredgerStore
+from .url_utils import host_key
 
 logger = logging.getLogger("dredger")
 
@@ -38,15 +39,10 @@ def _site_path(site_url: str) -> str:
     return urlsplit(site_url).path.rstrip("/")
 
 
-def _host(url: str) -> str:
-    host = (urlsplit(url).hostname or "").lower()
-    return host[4:] if host.startswith("www.") else host
-
-
 def _in_section(url: str, site_url: str) -> bool:
     """Whether ``url`` sits under the section of the site that ``site_url`` names."""
     section = _site_path(site_url)
-    if _host(url) != _host(site_url):
+    if host_key(url) != host_key(site_url):
         return False
     path = urlsplit(url).path
     return path == section or path.startswith(f"{section}/")
@@ -117,9 +113,6 @@ class SitemapCrawler:
                 pass
 
         return None
-
-    def fetch_sitemap_urls(self, url: str, depth: int = 0) -> List[str]:
-        return self._collect_sitemap_urls(url, depth, failures=[])
 
     def _collect_sitemap_urls(self, url: str, depth: int, failures: List[str], section: str = "") -> List[str]:
         """URLs from a sitemap or sitemap index. Sitemaps that couldn't be

@@ -28,6 +28,26 @@ PROGRESS_PREFIX = "[progress] "
 APPLY_PLAN_ENV = "COOKDEX_APPLY_PLAN"
 
 
+def fmt_elapsed(seconds: float) -> str:
+    """``42.0s`` under a minute, ``3m 5s`` after."""
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    minutes = int(seconds // 60)
+    secs = int(round(seconds - (minutes * 60)))
+    if secs == 60:
+        minutes += 1
+        secs = 0
+    return f"{minutes}m {secs}s"
+
+
+def safe_print(text: str) -> None:
+    """Print text safely on Windows terminals that choke on Unicode."""
+    try:
+        print(text, flush=True)
+    except UnicodeEncodeError:
+        print(text.encode("ascii", errors="replace").decode(), flush=True)
+
+
 def _source() -> str:
     """Name the module that produced a summary, e.g. ``cookdex.recipe_junk_filter``."""
     main = sys.modules.get("__main__")

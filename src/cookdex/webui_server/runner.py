@@ -515,6 +515,8 @@ class RunQueueManager:
                     )
                     with self._active_lock:
                         self._active[run_id] = pre_proc
+                    # A new session makes the pid the group id; kept so a restart can end it.
+                    self.state.set_run_process_group(run_id, pre_proc.pid)
                     try:
                         # Pre-commands are backups: give them the backup wait plus a margin.
                         pre_proc.wait(timeout=backup_timeout_seconds(env) + 300)
@@ -586,6 +588,7 @@ class RunQueueManager:
             with self._active_lock:
                 self._active[run_id] = process
                 stopped_first = self._was_canceled(run_id)
+            self.state.set_run_process_group(run_id, process.pid)
             if stopped_first:
                 # Stopped between the backup and the job: don't start it.
                 self._terminate_process_tree(process, wait_for_exit=True)
@@ -608,6 +611,10 @@ class RunQueueManager:
                                 log_file.flush()
                     finally:
                         done_event.set()
+                        # The reader owns the pipe: close it once reading ends,
+                        # so it isn't left for garbage collection.
+                        if process.stdout is not None:
+                            process.stdout.close()
 
                 streamer = Thread(target=_stream_stdout, daemon=True, name=f"log-{run_id[:8]}")
                 streamer.start()
@@ -634,6 +641,7 @@ class RunQueueManager:
                 with self._active_lock:
                     self._active.pop(run_id, None)
                 self._progress.pop(run_id, None)
+                self.state.set_run_process_group(run_id, None)
 
             current_run = self.state.get_run(run_id)
             if current_run and str(current_run.get("status")) == "canceled":
@@ -734,6 +742,8 @@ class RunQueueManager:
         except OSError:
             return
         excess = len(log_files) - self.max_log_files
+        if excess <= 0:
+            return
         with self._cond:
             # Two runs can finish together now; never remove a log still in use.
             in_use = {f"{run_id}.log" for run_id in self._running} | {f"{slot.run_id}.log" for slot in self._pending}

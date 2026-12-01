@@ -5,6 +5,7 @@ import pytest
 import requests
 
 from cookdex.categorizer_core import MealieCategorizer, parse_json_response
+from tests.fakes import FakeResponse
 
 
 def test_parse_json_response_handles_json_fence():
@@ -503,11 +504,7 @@ def test_process_batch_does_not_skip_cached_when_tags_missing(monkeypatch, tmp_p
 
 
 def test_update_recipe_metadata_cache_write_permission_error_does_not_crash(monkeypatch, tmp_path, capsys):
-    class _PatchResponse:
-        status_code = 200
-        text = ""
-
-    monkeypatch.setattr("cookdex.categorizer_core.MealieCategorizer._patch_recipe", lambda self, *_a, **_k: _PatchResponse())
+    monkeypatch.setattr("cookdex.categorizer_core.MealieCategorizer._patch_recipe", lambda self, *_a, **_k: FakeResponse())
 
     categorizer = MealieCategorizer(
         mealie_url="http://example/api",
@@ -521,15 +518,10 @@ def test_update_recipe_metadata_cache_write_permission_error_does_not_crash(monk
         dry_run=False,
     )
 
-    original_open = type(categorizer.cache_file).open
+    def refuse(_path, _text, **_kwargs):
+        raise PermissionError("permission denied")
 
-    def fake_open(path_obj, *args, **kwargs):
-        mode = args[0] if args else kwargs.get("mode", "r")
-        if path_obj == categorizer.cache_file and "w" in mode:
-            raise PermissionError("permission denied")
-        return original_open(path_obj, *args, **kwargs)
-
-    monkeypatch.setattr("pathlib.Path.open", fake_open)
+    monkeypatch.setattr("cookdex.categorizer_core.atomic_write_text", refuse)
 
     recipe = {"slug": "perm-denied-recipe", "recipeCategory": [], "tags": [], "tools": []}
     categories_by_name = {"dinner": {"id": "1", "name": "Dinner", "slug": "dinner", "groupId": None}}
@@ -590,11 +582,7 @@ def test_plan_line_uses_colon_separator(monkeypatch, tmp_path, capsys):
 
 def test_ok_line_has_idx_total(monkeypatch, tmp_path, capsys):
     """[ok] lines must have idx/total format for frontend progress bar."""
-    class _PatchResponse:
-        status_code = 200
-        text = ""
-
-    monkeypatch.setattr("cookdex.categorizer_core.MealieCategorizer._patch_recipe", lambda self, *_a, **_k: _PatchResponse())
+    monkeypatch.setattr("cookdex.categorizer_core.MealieCategorizer._patch_recipe", lambda self, *_a, **_k: FakeResponse())
 
     categorizer = MealieCategorizer(
         mealie_url="http://example/api",
@@ -732,19 +720,13 @@ def test_run_counts_crashed_batch_recipes_and_exits_nonzero(monkeypatch, tmp_pat
     assert summary["Recipes In Crashed Batches"] == 2
 
 
-class _Status:
-    def __init__(self, status_code):
-        self.status_code = status_code
-        self.text = ""
-
-
 def test_run_exits_nonzero_when_updates_fail(monkeypatch, tmp_path):
     """The tag pipeline reads the exit code; failed PATCHes must not look like a finished layer."""
     categorizer = _live_categorizer(
         tmp_path, query_text=lambda _p: '[{"slug":"r0","categories":["Dinner"],"tags":[],"tools":[]}]'
     )
     _stub_library(monkeypatch, categorizer, [_recipe("r0")])
-    monkeypatch.setattr(categorizer, "_patch_recipe", lambda *_a, **_k: _Status(500))
+    monkeypatch.setattr(categorizer, "_patch_recipe", lambda *_a, **_k: FakeResponse(500))
 
     with pytest.raises(SystemExit) as exc_info:
         categorizer.run()
@@ -758,7 +740,7 @@ def test_run_exits_zero_when_everything_succeeds(monkeypatch, tmp_path):
         tmp_path, query_text=lambda _p: '[{"slug":"r0","categories":["Dinner"],"tags":[],"tools":[]}]'
     )
     _stub_library(monkeypatch, categorizer, [_recipe("r0")])
-    monkeypatch.setattr(categorizer, "_patch_recipe", lambda *_a, **_k: _Status(200))
+    monkeypatch.setattr(categorizer, "_patch_recipe", lambda *_a, **_k: FakeResponse(200))
 
     categorizer.run()  # no SystemExit
     assert categorizer.stats_snapshot()["recipes_updated"] == 1
@@ -859,3 +841,36 @@ def test_single_recipe_object_answer_is_classified_without_fallbacks(monkeypatch
 
 def test_parse_json_response_leaves_other_lone_objects_alone():
     assert parse_json_response('{"error": "rate limited"}') == {"error": "rate limited"}
+
+
+def _apply_categorizer(tmp_path):
+    return MealieCategorizer(
+        mealie_url="http://example/api",
+        mealie_api_key="token",
+        batch_size=1,
+        max_workers=1,
+        replace_existing=False,
+        cache_file=tmp_path / "cache.json",
+        query_text=lambda _prompt: "[]",
+        provider_name="test",
+        dry_run=False,
+    )
+
+
+@pytest.mark.parametrize(("fresh_stamp", "patched"), [("2026-11-29T10:00:00", True), ("2026-11-29T10:05:00", False)])
+def test_update_recipe_metadata_leaves_a_recipe_edited_during_the_run(monkeypatch, tmp_path, fresh_stamp, patched):
+    """R5: the tag lists come from the copy read at the start; a recipe edited since is skipped."""
+    sent = []
+    monkeypatch.setattr(
+        "cookdex.categorizer_core.MealieCategorizer._patch_recipe",
+        lambda self, slug, payload: sent.append(slug) or type("R", (), {"status_code": 200, "text": "", "json": lambda s: {}})(),
+    )
+    categorizer = _apply_categorizer(tmp_path)
+    monkeypatch.setattr(categorizer.client, "get_recipe", lambda slug: {"slug": slug, "updatedAt": fresh_stamp, "tags": [{"slug": "new"}]})
+    recipe = {"slug": "soup", "updatedAt": "2026-11-29T10:00:00", "recipeCategory": [], "tags": [], "tools": []}
+    tags_by_name = {"quick": {"id": "2", "name": "Quick", "slug": "quick", "groupId": None}}
+
+    categorizer.update_recipe_metadata(recipe, [], ["Quick"], [], {}, tags_by_name, {})
+
+    assert (sent == ["soup"]) is patched
+    assert categorizer.stats.get("changed_during_run", 0) == (0 if patched else 1)

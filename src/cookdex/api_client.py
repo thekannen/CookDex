@@ -9,6 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from . import mealie_slots
+from .config import resolve_mealie_api_key, resolve_mealie_url
 from .reporting import Progress
 
 
@@ -19,6 +20,22 @@ def _short_text(value: str, max_len: int = 240) -> str:
     return f"{text[: max_len - 3]}..."
 
 
+def _item_key(item: Any) -> str | None:
+    """What makes a listed item unique: its id, else its slug."""
+    if not isinstance(item, dict):
+        return None
+    for field in ("id", "slug"):
+        value = item.get(field)
+        if value not in (None, ""):
+            return f"{field}:{value}"
+    return None
+
+
+# Recipe lists are read sorted on the slug, which is unique, so paging is
+# stable and progress reads in a predictable order.
+RECIPE_ORDER = "slug"
+
+
 def collect_pages(fetch, url, on_page=None):
     """Collect Mealie envelopes using one shared next-link policy.
 
@@ -26,6 +43,8 @@ def collect_pages(fetch, url, on_page=None):
     is Mealie's reported item count, or None.
     """
     items = []
+    # Without a stable order a row can show up on two pages; keep the first.
+    seen: set[str] = set()
     while url:
         data = fetch(url)
         if isinstance(data, list):
@@ -35,7 +54,13 @@ def collect_pages(fetch, url, on_page=None):
         page = data["items"]
         if not isinstance(page, list):
             raise ValueError("Invalid Mealie pagination items")
-        items.extend(page)
+        for item in page:
+            key = _item_key(item)
+            if key is not None:
+                if key in seen:
+                    continue
+                seen.add(key)
+            items.append(item)
         if on_page is not None:
             total = data.get("total")
             on_page(len(items), total if isinstance(total, int) else None)
@@ -94,6 +119,21 @@ class MealieApiClient:
     # worker count exceeds the pool urllib3 discards connections and pays a
     # fresh TCP/TLS handshake per request, so the ceiling is set explicitly.
     pool_maxsize: int = 20
+    # The connection test turns this off: an address that redirects is
+    # reported, not followed, so the token only goes to the address checked.
+    follow_redirects: bool = True
+
+    @classmethod
+    def from_env(cls) -> "MealieApiClient":
+        """The client most jobs use: the configured Mealie, with room for the
+        slow answers of a library-wide run."""
+        return cls(
+            base_url=resolve_mealie_url(),
+            api_key=resolve_mealie_api_key(required=True),
+            timeout_seconds=60,
+            retries=3,
+            backoff_seconds=0.4,
+        )
 
     def __post_init__(self) -> None:
         self.base_url = self.base_url.rstrip("/")
@@ -142,7 +182,12 @@ class MealieApiClient:
                     read=retry_count,
                     backoff_factor=max(self.backoff_seconds, 0.0),
                     status_forcelist=(429, 500, 502, 503, 504),
-                    allowed_methods=frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"}),
+                    # Read and status retries only for methods safe to send twice.
+                    # A POST that timed out or got a 502 may already have been
+                    # done by Mealie, so replaying it can create a recipe twice.
+                    # urllib3 still retries any method on a failed connect,
+                    # where nothing reached Mealie.
+                    allowed_methods=frozenset({"GET", "PUT", "PATCH", "DELETE"}),
                     raise_on_status=False,
                 )
         except Exception:
@@ -164,7 +209,11 @@ class MealieApiClient:
         if not isinstance(next_link, str) or not next_link:
             return None
         if next_link.lower().startswith(("http://", "https://")):
-            return MealieApiClient._strip_none_params(next_link)
+            # The bearer token goes with every page, so an absolute link is
+            # asked of the host and scheme already in use, never another
+            # host or plain http.
+            link = urlsplit(next_link)
+            next_link = urlunsplit(("", "", link.path or "/", link.query, ""))
 
         if next_link.startswith("/"):
             base = urlsplit(current_url)
@@ -232,6 +281,7 @@ class MealieApiClient:
                     headers=headers,
                     # Connecting should be quick; answering can take a while on a big library.
                     timeout=(CONNECT_TIMEOUT_SECONDS, timeout or self.timeout_seconds),
+                    allow_redirects=self.follow_redirects,
                 )
         except requests.RequestException as exc:
             raise requests.HTTPError(f"{method} {url} failed: {exc}") from exc
@@ -265,15 +315,35 @@ class MealieApiClient:
             raise requests.HTTPError(f"{method} {response.url} returned non-JSON response") from exc
 
     def get_paginated(
-        self, path_or_url: str, *, per_page: int = 1000, timeout: int | None = None, on_page=None
+        self,
+        path_or_url: str,
+        *,
+        per_page: int = 1000,
+        timeout: int | None = None,
+        on_page=None,
+        order_by: str | None = None,
     ) -> list[dict[str, Any]]:
+        """Every item of a Mealie collection, page by page.
+
+        *order_by* names a unique field to sort on; recipe lists default to
+        the slug. Without one Mealie leaves the order to the database, which
+        can move rows between pages while they are read.
+        """
         next_url = self._make_url(path_or_url)
+        if order_by is None and urlsplit(next_url).path.rstrip("/").endswith("/recipes"):
+            order_by = RECIPE_ORDER
 
         if "perPage=" not in next_url and "per_page=" not in next_url:
             join_char = "&" if "?" in next_url else "?"
             next_url = f"{next_url}{join_char}perPage={per_page}"
+        def ordered(url: str) -> str:
+            # Every page, not only the first: a next link that leaves the
+            # order out would otherwise read the rest unsorted.
+            if order_by and "orderBy=" not in url:
+                url = f"{url}{'&' if '?' in url else '?'}orderBy={order_by}&orderDirection=asc"
+            return url
 
-        data = collect_pages(lambda url: self.request_json("GET", url, timeout=timeout), next_url, on_page)
+        data = collect_pages(lambda url: self.request_json("GET", ordered(url), timeout=timeout), next_url, on_page)
         return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
     def count_paginated(self, path_or_url: str, *, timeout: int | None = None) -> int:
@@ -416,16 +486,6 @@ class MealieApiClient:
         except requests.HTTPError:
             pass
         return {}
-
-    def scrape_recipe_url(self, url: str) -> str:
-        """Scrape a recipe from a URL via Mealie's built-in scraper. Returns the new recipe's slug."""
-        response = self._request_raw(
-            "POST",
-            "/recipes/create/url",
-            json={"url": url, "includeTags": False, "includeCategories": False},
-            timeout=120,
-        )
-        return response.text.strip().strip('"')
 
     def parse_ingredients(self, ingredients: list[str], strategy: str) -> list[dict[str, Any]]:
         data = self.request_json(
@@ -664,6 +724,12 @@ class MealieApiClient:
 
     def list_cookbooks(self, *, per_page: int = 1000) -> list[dict[str, Any]]:
         return self.get_paginated("/households/cookbooks", per_page=per_page, timeout=60)
+
+    def get_cookbook(self, cookbook_id: str) -> dict[str, Any]:
+        data = self.request_json("GET", f"/households/cookbooks/{cookbook_id}", timeout=60)
+        if not isinstance(data, dict):
+            raise requests.HTTPError(f"Mealie sent no cookbook for {cookbook_id}.")
+        return data
 
     def update_cookbook(self, cookbook: dict[str, Any]) -> dict[str, Any]:
         data = self.request_json("PUT", f"/households/cookbooks/{cookbook['id']}", json=cookbook, timeout=60)

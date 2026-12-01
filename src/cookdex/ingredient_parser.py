@@ -11,9 +11,12 @@ from typing import Any
 
 import requests
 
-from .api_client import MealieApiClient, mealie_unreachable
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, to_bool
+from .api_client import MealieApiClient, _short_text, mealie_unreachable
+from .atomic_write import atomic_write_text
+from .config import env_or_config, preview_only, resolve_mealie_api_key, resolve_mealie_url, to_bool
+from .config import require_float, require_int
 from .local_ingredient_parser import LocalIngredientParser, LocalParserUnavailable
+from .recipe_text_cache import stamp
 from .reporting import Progress, emit_summary
 
 DEFAULT_PARSER_STRATEGIES = ("nlp", "brute", "openai")
@@ -22,16 +25,18 @@ LOCAL_STRATEGY = "local"
 SERVING_PHRASES = {"for serving", "for garnish", "for dipping"}
 NON_INGREDIENT_PREFIX_RE = re.compile(r"^(for|to)\s+", re.IGNORECASE)
 ZERO_QTY_ALLOWED_UNITS = {"pinch", "dash"}
+# Each gets a space before it, so "1½ cups" reads "1 1/2 cups". Escaped so an
+# editor that drops non-ASCII text cannot turn the keys back into "1/2".
 FRACTION_TEXT_REPLACEMENTS = {
-    "1/2": "1/2",
-    "1/4": "1/4",
-    "3/4": "3/4",
-    "1/3": "1/3",
-    "2/3": "2/3",
-    "1/8": "1/8",
-    "3/8": "3/8",
-    "5/8": "5/8",
-    "7/8": "7/8",
+    "\u00bd": "1/2",  # ½
+    "\u00bc": "1/4",  # ¼
+    "\u00be": "3/4",  # ¾
+    "\u2153": "1/3",  # ⅓
+    "\u2154": "2/3",  # ⅔
+    "\u215b": "1/8",  # ⅛
+    "\u215c": "3/8",  # ⅜
+    "\u215d": "5/8",  # ⅝
+    "\u215e": "7/8",  # ⅞
 }
 
 
@@ -77,14 +82,18 @@ class ReviewTagManager:
             print(f"[warn] ReviewTagManager: failed to create tag: {_short_text(str(exc))}", flush=True)
         return self._tag
 
-    def ensure_tagged(self, slug: str, recipe_tags: list[dict[str, Any]]) -> bool:
-        """Add the review tag to the recipe if not already present. Returns True if tag was added."""
+    def has_tag(self, recipe_tags: list[dict[str, Any]]) -> bool | None:
+        """Whether the recipe has the review tag; None when the tag can't be resolved."""
         tag = self._resolve_tag()
         if tag is None:
+            return None
+        return any(str(t.get("id", "")) == tag["id"] for t in recipe_tags)
+
+    def ensure_tagged(self, slug: str, recipe_tags: list[dict[str, Any]]) -> bool:
+        """Add the review tag to the recipe if not already present. Returns True if tag was added."""
+        if self.has_tag(recipe_tags) is not False:
             return False
-        tag_id = tag["id"]
-        if any(str(t.get("id", "")) == tag_id for t in recipe_tags):
-            return False
+        tag = self._tag
         new_tags = [{"id": str(t["id"]), "name": str(t.get("name", "")), "slug": str(t.get("slug") or "")} for t in recipe_tags if t.get("id")]
         new_tags.append(tag)
         if self._dry_run:
@@ -99,12 +108,9 @@ class ReviewTagManager:
 
     def ensure_untagged(self, slug: str, recipe_tags: list[dict[str, Any]]) -> bool:
         """Remove the review tag from the recipe if present. Returns True if tag was removed."""
-        tag = self._resolve_tag()
-        if tag is None:
+        if not self.has_tag(recipe_tags):
             return False
-        tag_id = tag["id"]
-        if not any(str(t.get("id", "")) == tag_id for t in recipe_tags):
-            return False
+        tag_id = self._tag["id"]
         new_tags = [{"id": str(t["id"]), "name": str(t.get("name", "")), "slug": str(t.get("slug") or "")} for t in recipe_tags if str(t.get("id", "")) != tag_id]
         if self._dry_run:
             print(f"[dry-run] Would untag '{slug}' from '{self._tag_name}'", flush=True)
@@ -161,6 +167,7 @@ class ParserRunSummary:
     default_units_added: int = 0  # unitless lines given the default unit
     ai_no_answer: int = 0  # needed the AI, which didn't answer; retried next run
     planned_earlier: int = 0  # found parseable by an earlier preview, not re-parsed
+    changed_during_run: int = 0  # edited in Mealie while the run worked; left alone
     failed: int = 0  # recipes whose fetch, food creation or PATCH errored
 
 
@@ -179,53 +186,11 @@ AI_PAUSE_AFTER = 5
 AI_STRATEGY = "openai"
 
 
-def _short_text(value: str, max_len: int = 220) -> str:
-    text = value.replace("\n", " ").strip()
-    if len(text) <= max_len:
-        return text
-    return f"{text[: max_len - 3]}..."
-
-
 def _str_or_none(value: object) -> str | None:
     if value is None:
         return None
     text = str(value).strip()
     return text or None
-
-
-def _int_or_none(value: object) -> int | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    return int(text)
-
-
-def _require_int(value: object, field: str) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if text:
-            return int(text)
-    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
-
-
-def _require_float(value: object, field: str) -> float:
-    if isinstance(value, bool):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if text:
-            return float(text)
-    raise ValueError(f"Invalid value for '{field}': expected float-like, got {type(value).__name__}")
 
 
 def _parse_parser_strategies(raw: str, force_parser: str | None) -> tuple[str, ...]:
@@ -240,8 +205,8 @@ def _parse_parser_strategies(raw: str, force_parser: str | None) -> tuple[str, .
 
 
 def parser_run_config() -> ParserRunConfig:
-    force_parser = _str_or_none(env_or_config("FORCE_PARSER", "parser.force_parser", None))
-    raw_strategies = env_or_config("PARSER_STRATEGIES", "parser.strategies", ",".join(DEFAULT_PARSER_STRATEGIES))
+    force_parser = _str_or_none(env_or_config("FORCE_PARSER", None))
+    raw_strategies = env_or_config("PARSER_STRATEGIES", ",".join(DEFAULT_PARSER_STRATEGIES))
     if isinstance(raw_strategies, list):
         raw_strategies = ",".join(str(item).strip() for item in raw_strategies if str(item).strip())
     parser_strategies = _parse_parser_strategies(
@@ -250,43 +215,43 @@ def parser_run_config() -> ParserRunConfig:
     )
 
     return ParserRunConfig(
-        confidence_threshold=_require_float(
-            env_or_config("CONFIDENCE_THRESHOLD", "parser.confidence_threshold", 0.70, float),
+        confidence_threshold=require_float(
+            env_or_config("CONFIDENCE_THRESHOLD", 0.70, float),
             "parser.confidence_threshold",
         ),
         parser_strategies=parser_strategies,
         force_parser=force_parser,
-        page_size=_require_int(env_or_config("PAGE_SIZE", "parser.page_size", 200, int), "parser.page_size"),
-        delay_seconds=_require_float(
-            env_or_config("DELAY_SECONDS", "parser.delay_seconds", 0.10, float),
+        page_size=require_int(env_or_config("PAGE_SIZE", 200, int), "parser.page_size"),
+        delay_seconds=require_float(
+            env_or_config("DELAY_SECONDS", 0.10, float),
             "parser.delay_seconds",
         ),
-        timeout_seconds=_require_int(
-            env_or_config("REQUEST_TIMEOUT_SECONDS", "parser.request_timeout_seconds", 30, int),
+        timeout_seconds=require_int(
+            env_or_config("REQUEST_TIMEOUT_SECONDS", 30, int),
             "parser.request_timeout_seconds",
         ),
-        request_retries=_require_int(
-            env_or_config("REQUEST_RETRIES", "parser.request_retries", 3, int),
+        request_retries=require_int(
+            env_or_config("REQUEST_RETRIES", 3, int),
             "parser.request_retries",
         ),
-        request_backoff_seconds=_require_float(
-            env_or_config("REQUEST_BACKOFF_SECONDS", "parser.request_backoff_seconds", 0.4, float),
+        request_backoff_seconds=require_float(
+            env_or_config("REQUEST_BACKOFF_SECONDS", 0.4, float),
             "parser.request_backoff_seconds",
         ),
         max_recipes=None,  # only set via CLI --max or UI; no config fallback
-        after_slug=_str_or_none(env_or_config("AFTER_SLUG", "parser.after_slug", None)),
-        dry_run=bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool)),
-        output_dir=Path(str(env_or_config("OUTPUT_DIR", "parser.output_dir", "reports"))),
+        after_slug=_str_or_none(env_or_config("AFTER_SLUG", None)),
+        dry_run=bool(env_or_config("DRY_RUN", False, to_bool)),
+        output_dir=Path(str(env_or_config("OUTPUT_DIR", "reports"))),
         low_confidence_filename=str(
-            env_or_config("LOW_CONFIDENCE_FILE", "parser.low_confidence_file", "review_low_confidence.json")
+            env_or_config("LOW_CONFIDENCE_FILE", "review_low_confidence.json")
         ),
-        success_log_filename=str(env_or_config("SUCCESS_FILE", "parser.success_file", "parsed_success.log")),
-        scan_cache_filename=str(env_or_config("SCAN_CACHE_FILE", "parser.scan_cache_file", "parse_scan_cache.json")),
-        recheck_review=bool(env_or_config("PARSER_RECHECK_REVIEW", "parser.recheck_review", False, to_bool)),
+        success_log_filename=str(env_or_config("SUCCESS_FILE", "parsed_success.log")),
+        scan_cache_filename=str(env_or_config("SCAN_CACHE_FILE", "parse_scan_cache.json")),
+        recheck_review=bool(env_or_config("PARSER_RECHECK_REVIEW", False, to_bool)),
         no_cache=False,
-        review_tag_name=str(env_or_config("PARSER_REVIEW_TAG", "parser.review_tag_name", "Parser: Needs Review")),
-        mealie_fallback=bool(env_or_config("PARSER_MEALIE_FALLBACK", "parser.mealie_fallback", True, to_bool)),
-        default_unit=str(env_or_config("PARSER_DEFAULT_UNIT", "parser.default_unit", "") or "").strip(),
+        review_tag_name=str(env_or_config("PARSER_REVIEW_TAG", "Parser: Needs Review")),
+        mealie_fallback=bool(env_or_config("PARSER_MEALIE_FALLBACK", True, to_bool)),
+        default_unit=str(env_or_config("PARSER_DEFAULT_UNIT", "") or "").strip(),
     )
 
 
@@ -304,7 +269,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, help="HTTP timeout seconds")
     parser.add_argument("--retries", type=int, help="HTTP retry count")
     parser.add_argument("--backoff", type=float, help="HTTP retry backoff factor")
-    parser.add_argument("--dry-run", action="store_true", help="do not PATCH recipes")
+    parser.add_argument("--apply", action="store_true", help="write changes to Mealie (the default is a preview)")
+    parser.add_argument("--dry-run", action="store_true", help="preview only, even with --apply or DRY_RUN=false")
     parser.add_argument("--output-dir", help="directory for output artifacts")
     parser.add_argument(
         "--recheck-review",
@@ -348,7 +314,7 @@ def apply_cli_overrides(config: ParserRunConfig, args: argparse.Namespace) -> Pa
         request_backoff_seconds=args.backoff if args.backoff is not None else config.request_backoff_seconds,
         max_recipes=args.max_recipes if args.max_recipes is not None else config.max_recipes,
         after_slug=args.after_slug if args.after_slug is not None else config.after_slug,
-        dry_run=True if args.dry_run else config.dry_run,
+        dry_run=preview_only(args.apply, forced=args.dry_run or config.dry_run),
         output_dir=Path(args.output_dir) if args.output_dir else config.output_dir,
         low_confidence_filename=config.low_confidence_filename,
         success_log_filename=config.success_log_filename,
@@ -452,12 +418,12 @@ def extract_raw_entries(recipe_json: dict[str, Any]) -> list[tuple[str, dict[str
             for item in items:
                 if not isinstance(item, dict):
                     continue
-                line = (
-                    item.get("originalText")
-                    or item.get("rawText")
-                    or item.get("note")
-                    or str(item.get("display") or "")
-                )
+                line = item.get("originalText") or item.get("rawText")
+                if not line and (_quantity_value(item.get("quantity")) > 0 or _has_entity(item.get("unit"))):
+                    # Entered by hand with the food in the note: only the
+                    # display text still has the quantity and unit.
+                    line = item.get("display")
+                line = line or item.get("note") or str(item.get("display") or "")
                 entries.append((str(line).strip(), item))
             return entries
 
@@ -470,14 +436,10 @@ def extract_raw_entries(recipe_json: dict[str, Any]) -> list[tuple[str, dict[str
     return []
 
 
-def extract_raw_lines(recipe_json: dict[str, Any]) -> list[str]:
-    return [text for text, _ in extract_raw_entries(recipe_json) if text]
-
-
 def _normalize_line_text(line: str) -> str:
     normalized = str(line).strip()
     for old, new in FRACTION_TEXT_REPLACEMENTS.items():
-        normalized = normalized.replace(old, new)
+        normalized = normalized.replace(old, f" {new}")
     normalized = re.sub(r"\s+", " ", normalized).strip()
     return normalized
 
@@ -493,6 +455,18 @@ def _is_non_ingredient_header(line: str) -> bool:
     return False
 
 
+# "For the sauce:" alone on a line names the section below it.
+SECTION_HEADER_RE = re.compile(r"^for\s+[^:\d]+:$", re.IGNORECASE)
+
+
+def _section_title(line: str) -> str | None:
+    """The section name a header line gives the next ingredient, or None."""
+    stripped = line.strip()
+    if SECTION_HEADER_RE.match(stripped) and len(stripped.split()) <= 8:
+        return stripped[:-1].strip()
+    return None
+
+
 def _sanitize_line(raw: str) -> str | None:
     line = _normalize_line_text(raw)
     if not line or _is_non_ingredient_header(line):
@@ -500,15 +474,16 @@ def _sanitize_line(raw: str) -> str | None:
     return line
 
 
-_INCH_NUMBER_END = re.compile(r"[\d½¼¾⅓⅔⅛⅜⅝⅞]\s*$")
+_INCH_NUMBER_END = re.compile(r"[\d½¼¾⅓⅔⅛⅜⅝⅞]$")
 
 
 def normalize_inch_marks(line: str) -> str:
     """Write a ``"`` used as an inch mark (``1" piece``, ``2x1" strips``) as
     "inch". Mealie 3.28's parser fails the whole request on a line with one.
 
-    A quote counts as an inch mark only when it follows a number and doesn't
-    close a quoted phrase, so ``"00" flour`` is left alone.
+    A quote counts as an inch mark only when it touches the number before it
+    and doesn't close a quoted phrase, so ``"00" flour`` and ``2 "large" eggs``
+    are left alone.
     """
     if '"' not in line and "″" not in line:
         return line
@@ -530,38 +505,27 @@ def normalize_inch_marks(line: str) -> str:
     return "".join(out)
 
 
-def sanitize_raw_lines(lines: list[str]) -> tuple[list[str], int]:
-    cleaned: list[str] = []
-    dropped = 0
-    for raw in lines:
-        line = _sanitize_line(raw)
-        if line is None:
-            dropped += 1
-            continue
-        cleaned.append(line)
-    return cleaned, dropped
-
-
 def sanitize_raw_entries(entries: list[tuple[str, dict[str, Any] | None]]) -> tuple[list[str], list[int], int]:
     """Sanitize extracted entries, remembering which entry each kept line came from.
 
-    Returns ``(lines, entry_indices, dropped)`` where ``entry_indices[i]`` is the
-    position in ``entries`` of ``lines[i]``.  ``dropped`` counts only non-empty
-    lines that were discarded, matching ``sanitize_raw_lines`` on the extracted text.
+    Returns ``(lines, entry_indices, held_back)`` where ``entry_indices[i]`` is the
+    position in ``entries`` of ``lines[i]``.  ``held_back`` counts the non-empty
+    lines kept away from the parser (headers and lines like "to taste salt");
+    :func:`carry_ingredient_metadata` puts them back as written.
     """
     cleaned: list[str] = []
     indices: list[int] = []
-    dropped = 0
+    held_back = 0
     for idx, (raw, _) in enumerate(entries):
         if not raw:
             continue
         line = _sanitize_line(raw)
         if line is None:
-            dropped += 1
+            held_back += 1
             continue
         cleaned.append(line)
         indices.append(idx)
-    return cleaned, indices, dropped
+    return cleaned, indices, held_back
 
 
 def _is_duplicate_food_error(message: str) -> bool:
@@ -824,19 +788,11 @@ def parse_with_fallback(
     return [], None, attempts
 
 
-def normalize_parsed_block(
-    client: MealieApiClient,
-    parsed_block: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, int], int]:
-    normalized, suspicious_reasons, dropped_blank, _ = normalize_parsed_block_indexed(client, parsed_block)
-    return normalized, suspicious_reasons, dropped_blank
-
-
 def normalize_parsed_block_indexed(
     client: MealieApiClient,
     parsed_block: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, int], int, list[int]]:
-    """Like ``normalize_parsed_block`` but also returns, for each normalized
+    """Normalize parsed ingredients. Also returns, for each normalized
     ingredient, its position in ``parsed_block``."""
     normalized: list[dict[str, Any]] = []
     positions: list[int] = []
@@ -892,6 +848,13 @@ def _substitutions_payload(source: dict[str, Any]) -> list[dict[str, Any]]:
     return payload
 
 
+def _note_only_ingredient(text: str, source: dict[str, Any] | None) -> dict[str, Any]:
+    """A line the parser never saw, kept exactly as the recipe had it."""
+    if source is not None:
+        return dict(source)
+    return {"quantity": 0, "unit": None, "food": None, "note": text, "originalText": text}
+
+
 def carry_ingredient_metadata(
     entries: list[tuple[str, dict[str, Any] | None]],
     line_entry_indices: list[int],
@@ -900,12 +863,15 @@ def carry_ingredient_metadata(
     normalized: list[dict[str, Any]],
     recipe: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Copy ``referenceId``, ``title`` and ``substitutions`` from each original
-    ingredient onto its parsed replacement.
+    """Build the ingredient list to save: each parsed line with the
+    ``referenceId``, ``title`` and ``substitutions`` of the line it replaces,
+    in the recipe's order.
 
     ``line_entry_indices[i]`` is the entry that parser input line ``i`` came from;
     ``parsed_positions[j]`` is the parser result that ``normalized[j]`` came from.
-    A title on a dropped line moves to the next surviving line.  Returns the merged
+    A line held back from the parser is never dropped: a section header ("For the
+    sauce:") becomes the next line's title, and any other line is kept as it was.
+    A title on a blank entry moves to the next line. Returns the merged
     ingredients and a list of problems (metadata that would be lost); a non-empty
     problem list means the recipe must not be patched.
     """
@@ -914,9 +880,6 @@ def carry_ingredient_metadata(
     mismatch = (
         f"parser returned {parsed_count} results for {len(line_entry_indices)} lines; cannot align metadata"
     )
-    if all(source is None for _, source in entries):
-        return normalized, [mismatch] if parsed_count != len(line_entry_indices) else []
-
     referenced = _step_reference_ids(recipe)
 
     def _label(idx: int) -> str:
@@ -939,36 +902,63 @@ def carry_ingredient_metadata(
         return normalized, unaligned
 
     survivor_by_entry = {line_entry_indices[pos]: j for j, pos in enumerate(parsed_positions)}
-    merged = [dict(item) for item in normalized]
+    sent_to_parser = set(line_entry_indices)
+    merged: list[dict[str, Any]] = []
     problems: list[str] = []
     pending_title: str | None = None
+    pending_header: dict[str, Any] | None = None
 
-    for idx, (_, source) in enumerate(entries):
-        if source is None:
-            continue
-        title = _str_or_none(source.get("title"))
-        substitutions = _substitutions_payload(source)
-        reference_id = _str_or_none(source.get("referenceId"))
+    for idx, (text, source) in enumerate(entries):
+        fields = source or {}
+        source_title = _str_or_none(fields.get("title"))
+        substitutions = _substitutions_payload(fields)
+        reference_id = _str_or_none(fields.get("referenceId"))
+        linked = bool(reference_id and reference_id in referenced)
         target = survivor_by_entry.get(idx)
+
+        if pending_header is not None and source_title:
+            # This line names its own section, so the header above can't; keep it as written.
+            merged.append(pending_header)
+            pending_title = pending_header = None
+
+        if target is None and text and idx not in sent_to_parser:
+            header_title = _section_title(text)
+            if header_title and not linked and not substitutions and pending_header is None and not source_title:
+                pending_title = header_title
+                pending_header = _note_only_ingredient(text, source)
+                continue
+            ingredient = _note_only_ingredient(text, source)
+            if pending_title and not source_title:
+                ingredient["title"] = pending_title
+            pending_title = pending_header = None
+            merged.append(ingredient)
+            continue
+
         if target is None:
-            if reference_id and reference_id in referenced:
+            # A blank entry, or a line the parser returned blank (which sends
+            # the recipe to review elsewhere).
+            if linked:
                 problems.append(f"{_label(idx)} is linked from a step but was dropped")
             if substitutions:
                 problems.append(f"{_label(idx)} has substitutions but was dropped")
-            if title:
-                pending_title = title
+            if source_title:
+                pending_title = source_title
             continue
 
-        ingredient = merged[target]
+        ingredient = dict(normalized[target])
         if reference_id:
             ingredient["referenceId"] = reference_id
-        title = title or pending_title
-        pending_title = None
+        title = source_title or pending_title
+        pending_title = pending_header = None
         if title:
             ingredient["title"] = title
         if substitutions:
             ingredient["substitutions"] = substitutions
+        merged.append(ingredient)
 
+    if pending_header is not None:
+        # A header with nothing after it names no section; keep it as written.
+        merged.append(pending_header)
     return merged, problems
 
 
@@ -1018,7 +1008,7 @@ def _load_scan_cache(path: Path) -> dict[str, dict[str, str]]:
 
 def _save_scan_cache(path: Path, cache: dict[str, dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
+    atomic_write_text(path, json.dumps(cache, indent=2, sort_keys=True))
 
 
 def _set_scan_cache(
@@ -1075,9 +1065,10 @@ def _build_candidate_slugs(
             if status in {"already_parsed", "empty", "parsed"}:
                 skipped_cached += 1
                 continue
-            # "planned_parse" is what a preview found. Another preview can skip
-            # it, but it hasn't happened yet, so a real run must parse it.
-            if status == "planned_parse" and skip_planned:
+            # "planned_parse" and "planned_review" are what a preview found.
+            # Another preview can skip them, but nothing happened yet, so a
+            # real run must parse (or tag) them.
+            if status in {"planned_parse", "planned_review"} and skip_planned:
                 skipped_cached += 1
                 continue
             if status == "needs_review" and not recheck_review:
@@ -1147,9 +1138,9 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
     # Recipes an earlier preview already found parseable still count in this
     # preview's result, so previewing twice doesn't report zero.
     # Only count the ones the cache skipped; a candidate gets parsed again and
-    # counted then.
+    # counted then. A preview capped to a few recipes reports only those.
     planned_earlier = 0
-    if config.dry_run and not config.no_cache:
+    if config.dry_run and not config.no_cache and config.max_recipes is None:
         candidates = set(slugs)
         planned_earlier = sum(
             1
@@ -1246,6 +1237,52 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
             strategies = tuple(s for s in strategies if s != AI_STRATEGY)
             print("[info] Mealie has no AI set up, so its AI parser won't be asked.", flush=True)
 
+    def latest_copy(slug: str, recipe: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | None:
+        """The recipe as Mealie has it now, read once per recipe just before the
+        first write. None when it changed since the run read it, or can't be read:
+        the recipe is then left alone and tried again next run."""
+        if "recipe" not in state:
+            try:
+                fresh = client.get_recipe(slug)
+            except requests.RequestException as exc:
+                reviews.append({"slug": slug, "name": recipe.get("name") or slug, "reason": "recipe_fetch_failed", "error": str(exc)})
+                fresh = None
+            else:
+                if stamp(fresh) != stamp(recipe):
+                    print(f"[skip] {slug}: changed in Mealie during the run; left as it is.", flush=True)
+                    summary.changed_during_run += 1
+                    fresh = None
+            state["recipe"] = fresh
+        return state["recipe"]
+
+    def send_to_review(
+        slug: str,
+        recipe: dict[str, Any],
+        state: dict[str, Any],
+        review: dict[str, Any],
+        status: str = "needs_review",
+    ) -> None:
+        """Record *review*, tag the recipe for review, and remember it in the cache.
+
+        A preview caches it as "planned_review", which only other previews
+        skip, so the next live run looks at the recipe again and tags it.
+        """
+        tags = recipe.get("tags") or []
+        if not config.dry_run and tag_mgr.has_tag(tags) is False:
+            fresh = latest_copy(slug, recipe, state)
+            if fresh is None:
+                return
+            tags = fresh.get("tags") or []
+        reviews.append(review)
+        if tag_mgr.ensure_tagged(slug, tags):
+            summary.tagged_for_review += 1
+        _set_scan_cache(
+            scan_cache,
+            slug=slug,
+            updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
+            status="planned_review" if config.dry_run else status,
+        )
+
     unreachable_in_a_row = 0
     # Shown on the run and on runs waiting for this one: "142 of 4,397".
     parsing = Progress("Parsing ingredients", len(slugs))
@@ -1259,6 +1296,7 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
             break
         parsing.advance()
         started = time.monotonic()
+        latest: dict[str, Any] = {}  # this recipe as read again just before a write
 
         try:
             recipe = recipe_by_slug.get(slug)
@@ -1296,9 +1334,9 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                 )
                 continue
 
-            raw_lines, line_entry_indices, dropped_input = sanitize_raw_entries(raw_entries)
-            if dropped_input:
-                print(f"[info] {slug}: dropped {dropped_input} non-ingredient lines.", flush=True)
+            raw_lines, line_entry_indices, held_back = sanitize_raw_entries(raw_entries)
+            if held_back:
+                print(f"[info] {slug}: kept {held_back} header or note line(s) as written.", flush=True)
             if not raw_lines:
                 summary.skipped_empty += 1
                 _set_scan_cache(
@@ -1336,29 +1374,27 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                 print(f"[warn] {idx}/{summary.total_candidates} {slug}: the AI didn't answer; trying it again next run.", flush=True)
                 continue
             if parser_used is None:
-                reviews.append(
+                send_to_review(
+                    slug,
+                    recipe,
+                    latest,
                     {
                         "slug": slug,
                         "name": recipe_name,
                         "reason": "parser_failed_threshold",
                         "raw_lines": raw_lines,
                         "attempts": attempts,
-                    }
-                )
-                if tag_mgr.ensure_tagged(slug, recipe.get("tags") or []):
-                    summary.tagged_for_review += 1
-                _set_scan_cache(
-                    scan_cache,
-                    slug=slug,
-                    updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
-                    status="needs_review",
+                    },
                 )
                 continue
 
             # The PATCH replaces the whole ingredient list, so a result per line is
             # the only way to be sure no line is silently deleted.
             if len(parsed_block) != len(raw_lines):
-                reviews.append(
+                send_to_review(
+                    slug,
+                    recipe,
+                    latest,
                     {
                         "slug": slug,
                         "name": recipe_name,
@@ -1366,22 +1402,15 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                         "parser": parser_used,
                         "raw_lines": raw_lines,
                         "details": [f"parser returned {len(parsed_block)} results for {len(raw_lines)} lines"],
-                    }
-                )
-                if tag_mgr.ensure_tagged(slug, recipe.get("tags") or []):
-                    summary.tagged_for_review += 1
-                _set_scan_cache(
-                    scan_cache,
-                    slug=slug,
-                    updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
-                    status="needs_review",
+                    },
                 )
                 continue
 
-            # The parser saw inch marks written out; the recipe keeps the line as written.
-            for item, line in zip(parsed_block, raw_lines):
+            # The parser saw the line tidied (fractions and inch marks written
+            # out); the recipe keeps the line as written.
+            for item, entry_index in zip(parsed_block, line_entry_indices):
                 if isinstance(item.get("ingredient"), dict) and item["ingredient"].get("originalText"):
-                    item["ingredient"]["originalText"] = line
+                    item["ingredient"]["originalText"] = raw_entries[entry_index][0]
             normalized, suspicious_reasons, dropped_blank, parsed_positions = normalize_parsed_block_indexed(
                 client, parsed_block
             )
@@ -1393,22 +1422,17 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                 if lost:
                     suspicious_reasons["blank_parse_result"] = lost
             if not normalized:
-                reviews.append(
+                send_to_review(
+                    slug,
+                    recipe,
+                    latest,
                     {
                         "slug": slug,
                         "name": recipe_name,
                         "reason": "no_usable_ingredients_after_cleanup",
                         "parser": parser_used,
                         "raw_lines": raw_lines,
-                    }
-                )
-                if tag_mgr.ensure_tagged(slug, recipe.get("tags") or []):
-                    summary.tagged_for_review += 1
-                _set_scan_cache(
-                    scan_cache,
-                    slug=slug,
-                    updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
-                    status="needs_review",
+                    },
                 )
                 continue
             normalized, metadata_problems = carry_ingredient_metadata(
@@ -1424,7 +1448,10 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                     f"[warn] {slug}: parsing would lose ingredient metadata; sending to review.",
                     flush=True,
                 )
-                reviews.append(
+                send_to_review(
+                    slug,
+                    recipe,
+                    latest,
                     {
                         "slug": slug,
                         "name": recipe_name,
@@ -1432,19 +1459,14 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                         "parser": parser_used,
                         "raw_lines": raw_lines,
                         "details": metadata_problems,
-                    }
-                )
-                if tag_mgr.ensure_tagged(slug, recipe.get("tags") or []):
-                    summary.tagged_for_review += 1
-                _set_scan_cache(
-                    scan_cache,
-                    slug=slug,
-                    updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
-                    status="needs_review",
+                    },
                 )
                 continue
             if suspicious_reasons:
-                reviews.append(
+                send_to_review(
+                    slug,
+                    recipe,
+                    latest,
                     {
                         "slug": slug,
                         "name": recipe_name,
@@ -1453,15 +1475,7 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                         "raw_lines": raw_lines,
                         "parsed": normalized,
                         "suspicious_reasons": suspicious_reasons,
-                    }
-                )
-                if tag_mgr.ensure_tagged(slug, recipe.get("tags") or []):
-                    summary.tagged_for_review += 1
-                _set_scan_cache(
-                    scan_cache,
-                    slug=slug,
-                    updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
-                    status="needs_review",
+                    },
                 )
                 continue
 
@@ -1488,6 +1502,10 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                     status="planned_parse",
                 )
             else:
+                # Read the recipe again just before writing; one edited in Mealie
+                # since the run read it is left alone.
+                if latest_copy(slug, recipe, latest) is None:
+                    continue
                 normalized, failed_foods, created = resolve_pending_foods(client, normalized, created_foods)
                 summary.foods_created += created
                 if created and local_parser is not None:
@@ -1495,7 +1513,10 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                     for food in created_foods.values():
                         local_parser.matcher.add_food(food)
                 if failed_foods:
-                    reviews.append(
+                    send_to_review(
+                        slug,
+                        recipe,
+                        latest,
                         {
                             "slug": slug,
                             "name": recipe_name,
@@ -1503,21 +1524,16 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                             "parser": parser_used,
                             "raw_lines": raw_lines,
                             "foods": failed_foods,
-                        }
-                    )
-                    if tag_mgr.ensure_tagged(slug, recipe.get("tags") or []):
-                        summary.tagged_for_review += 1
-                    _set_scan_cache(
-                        scan_cache,
-                        slug=slug,
-                        updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
-                        status="needs_review",
+                        },
                     )
                     continue
                 try:
                     client.patch_recipe_ingredients(slug, normalized)
                 except requests.RequestException as exc:
-                    reviews.append(
+                    send_to_review(
+                        slug,
+                        recipe,
+                        latest,
                         {
                             "slug": slug,
                             "name": recipe_name,
@@ -1525,14 +1541,7 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                             "parser": parser_used,
                             "error": str(exc),
                             "parsed": normalized,
-                        }
-                    )
-                    if tag_mgr.ensure_tagged(slug, recipe.get("tags") or []):
-                        summary.tagged_for_review += 1
-                    _set_scan_cache(
-                        scan_cache,
-                        slug=slug,
-                        updated_at=updated_at_map.get(slug, _recipe_updated_at(recipe)),
+                        },
                         status="patch_failed",
                     )
                     continue
@@ -1543,7 +1552,7 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                     status="parsed",
                 )
 
-            if tag_mgr.ensure_untagged(slug, recipe.get("tags") or []):
+            if tag_mgr.ensure_untagged(slug, (latest.get("recipe") or recipe).get("tags") or []):
                 summary.untagged_on_success += 1
             successes.append(recipe_name)
             summary.parsed_successfully += 1
@@ -1580,11 +1589,11 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
 
     if successes:
         success_path = config.output_dir / config.success_log_filename
-        success_path.write_text("\n".join(successes), encoding="utf-8")
+        atomic_write_text(success_path, "\n".join(successes))
         print(f"[done] Parsed {len(successes)} recipes. Wrote {success_path}", flush=True)
     if reviews:
         review_path = config.output_dir / config.low_confidence_filename
-        review_path.write_text(json.dumps(reviews, indent=2), encoding="utf-8")
+        atomic_write_text(review_path, json.dumps(reviews, indent=2))
         # Recipes waiting on the AI are retried next run; no one needs to look at them.
         summary.requires_review = sum(1 for review in reviews if review.get("reason") != "ai_no_answer")
         summary.failed = sum(1 for review in reviews if review.get("reason") in FAILURE_REVIEW_REASONS)
@@ -1634,6 +1643,11 @@ def main() -> int:
         "Untagged on Success": summary.untagged_on_success,
         ("Foods to Create" if config.dry_run else "Foods Created"): (
             summary.foods_planned if config.dry_run else summary.foods_created
+        ),
+        **(
+            {"Changed During Run": summary.changed_during_run}
+            if summary.changed_during_run
+            else {}
         ),
         **(
             {"AI Didn't Answer": summary.ai_no_answer}

@@ -10,13 +10,24 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from io import StringIO
 from urllib.parse import unquote, urlparse
 
 import yaml
 from dotenv import dotenv_values
+
+from ..db_client import (
+    SSH_KEY_DIRS,
+    HostKeyChangedError,
+    _known_hosts_path,
+    check_or_trust_host_key,
+    describe_connection_error,
+)
 
 
 _MEALIE_ENV_MAP: dict[str, str] = {
@@ -134,12 +145,20 @@ def _normalize_tunneled_pg_host(result: dict[str, str]) -> None:
         result["MEALIE_PG_HOST"] = "localhost"
 
 
+class SSHSettingError(ValueError):
+    """The SSH host, user or key file in Settings can't be used, before anything is dialled."""
+
+
+class SSHKeyPathError(SSHSettingError):
+    """The SSH key file isn't where CookDex may read it from."""
+
+
 def _validated_ssh_host(value: str) -> str:
     """Validate an SSH hostname/IP to prevent argument injection."""
     clean = str(value or "").strip()
     m = re.fullmatch(r"[A-Za-z0-9._:-]+", clean) if clean else None
     if not m:
-        raise ValueError("Invalid SSH host.")
+        raise SSHSettingError("Invalid SSH host.")
     return m.group()
 
 
@@ -148,7 +167,7 @@ def _validated_ssh_user(value: str) -> str:
     clean = str(value or "").strip()
     m = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", clean) if clean else None
     if not m:
-        raise ValueError("Invalid SSH user.")
+        raise SSHSettingError("Invalid SSH user.")
     return m.group()
 
 
@@ -172,25 +191,21 @@ def _validated_ssh_key_path(raw_path: str) -> str:
 
     Allowed directories (checked in order):
       1. ``~/.ssh/``          — standard SSH key location
-      2. ``/app/.ssh/``       — documented Docker volume mount path
-      3. ``/tmp/.ssh-app/``   — entrypoint copy destination
+      2. ``db_client.SSH_KEY_DIRS`` — the Docker mount, and the entrypoint's
+         memory-only copy when the app user can't read the mount
     """
     candidate = str(raw_path or "").strip()
     if not candidate:
-        raise ValueError("Invalid SSH key path.")
+        raise SSHKeyPathError("Invalid SSH key path.")
 
     # Extract just the filename; ignore any directory components the
     # caller may have supplied so the result is always inside an allowed dir.
     target_name = os.path.basename(os.path.expanduser(candidate))
     if not target_name or target_name.startswith("."):
-        raise ValueError("Invalid SSH key filename.")
+        raise SSHKeyPathError("Invalid SSH key filename.")
 
     # Search allowed directories for the key file.
-    allowed_dirs = [
-        os.path.realpath(os.path.expanduser("~/.ssh")),
-        "/app/.ssh",
-        "/tmp/.ssh-app",
-    ]
+    allowed_dirs = [os.path.realpath(os.path.expanduser("~/.ssh")), *SSH_KEY_DIRS]
 
     for ssh_dir in allowed_dirs:
         try:
@@ -221,11 +236,39 @@ def _validated_ssh_key_path(raw_path: str) -> str:
 
         return safe_path
 
-    raise FileNotFoundError("SSH key not found.")
+    raise SSHKeyPathError("SSH key not found.")
 
 
-class _HostKeyChangedError(Exception):
-    """Raised when a host presents a key that differs from the stored one."""
+
+
+@contextmanager
+def _key_ssh_accepts(key_path: str) -> Iterator[str]:
+    """*key_path*, or a private copy of it while the block runs.
+
+    The ssh binary refuses a key others can read or that isn't the user's
+    own, as a read-only mount often is. paramiko doesn't mind, so only this
+    fallback needs a copy: owner-only, in a fresh temporary folder, removed
+    when the block ends, error or not.
+    """
+    info = os.stat(key_path)
+    own_uid = os.getuid() if hasattr(os, "getuid") else info.st_uid
+    if info.st_uid == own_uid and not info.st_mode & 0o077:
+        yield key_path
+        return
+    # In memory when there is a /dev/shm (the image has one), so the copy
+    # never reaches a disk.
+    shm = "/dev/shm"  # nosec B108 -- a private folder is made inside it
+    memory = shm if os.path.isdir(shm) and os.access(shm, os.W_OK) else None
+    folder = tempfile.mkdtemp(prefix="cookdex_ssh_key_", dir=memory)
+    try:
+        copy = os.path.join(folder, "key")
+        with open(key_path, "rb") as source:
+            fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as target:
+                shutil.copyfileobj(source, target)
+        yield copy
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _subprocess_ssh(
@@ -238,34 +281,38 @@ def _subprocess_ssh(
     preventing command-line injection.  The remote command is delivered via
     stdin to a remote ``sh`` process.
     """
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".ssh_config", delete=False, prefix="cookdex_ssh_",
-    ) as cfg:
-        cfg.write(f"Host target\n")
-        cfg.write(f"  Hostname {host}\n")
-        cfg.write(f"  User {user}\n")
-        cfg.write(f"  IdentityFile {key_path}\n")
-        cfg.write(f"  BatchMode yes\n")
-        cfg.write(f"  ConnectTimeout {max(3, timeout)}\n")
-        cfg.write(f"  StrictHostKeyChecking accept-new\n")
-        cfg.write(f"  PasswordAuthentication no\n")
-        config_path = cfg.name
+    with _key_ssh_accepts(key_path) as usable_key:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".ssh_config", delete=False, prefix="cookdex_ssh_",
+        ) as cfg:
+            cfg.write("Host target\n")
+            cfg.write(f"  Hostname {host}\n")
+            cfg.write(f"  User {user}\n")
+            cfg.write(f'  IdentityFile "{usable_key}"\n')
+            cfg.write("  IdentitiesOnly yes\n")
+            cfg.write("  BatchMode yes\n")
+            cfg.write(f"  ConnectTimeout {max(3, timeout)}\n")
+            cfg.write("  StrictHostKeyChecking accept-new\n")
+            # CookDex's persisted file first (new keys go there), then your own.
+            cfg.write(f'  UserKnownHostsFile "{_known_hosts_path()}" "~/.ssh/known_hosts"\n')
+            cfg.write("  PasswordAuthentication no\n")
+            config_path = cfg.name
 
-    try:
-        completed = subprocess.run(
-            ["ssh", "-F", config_path, "target", "sh"],
-            input=command,
-            capture_output=True,
-            text=True,
-            timeout=timeout + 5,
-            check=False,
-        )
-        return completed.stdout, completed.stderr, int(completed.returncode)
-    finally:
         try:
-            os.unlink(config_path)
-        except OSError:
-            pass
+            completed = subprocess.run(
+                ["ssh", "-F", config_path, "target", "sh"],
+                input=command,
+                capture_output=True,
+                text=True,
+                timeout=timeout + 5,
+                check=False,
+            )
+            return completed.stdout, completed.stderr, int(completed.returncode)
+        finally:
+            try:
+                os.unlink(config_path)
+            except OSError:
+                pass
 
 
 def _ssh_exec(
@@ -290,18 +337,8 @@ def _ssh_exec(
     if paramiko is None:
         return _subprocess_ssh(host, user, resolved_key, command, timeout)
 
-    # Find a writable directory for known_hosts — ~/.ssh/ may not exist
-    # when running as the app user (HOME=/nonexistent).
-    _kh_dir = os.path.realpath(os.path.expanduser("~/.ssh"))
-    if not os.path.isdir(_kh_dir):
-        for _alt in ["/tmp/.ssh-app", "/tmp"]:
-            if os.path.isdir(_alt) and os.access(_alt, os.W_OK):
-                _kh_dir = _alt
-                break
-    known_hosts = os.path.join(_kh_dir, "known_hosts")
-
     class _TofuPolicy(paramiko.MissingHostKeyPolicy):
-        """Trust-on-first-use: persist new host keys, reject changes."""
+        """Trust-on-first-use: save new host keys where they persist, reject changes."""
 
         def missing_host_key(
             self,
@@ -309,21 +346,7 @@ def _ssh_exec(
             hostname: str,
             key: paramiko.PKey,
         ) -> None:
-            host_keys = paramiko.HostKeys()
-            if os.path.isfile(known_hosts):
-                host_keys.load(known_hosts)
-            entry = host_keys.lookup(hostname)
-            if entry is not None:
-                stored = entry.get(key.get_name())
-                if stored is not None:
-                    if stored == key:
-                        return
-                    raise _HostKeyChangedError(
-                        f"Host key for '{hostname}' has changed."
-                    )
-            host_keys.add(hostname, key.get_name(), key)
-            os.makedirs(os.path.dirname(known_hosts), exist_ok=True)
-            host_keys.save(known_hosts)
+            check_or_trust_host_key(hostname, key)  # raises HostKeyChangedError
 
     client = paramiko.SSHClient()  # type: ignore[union-attr]
     client.set_missing_host_key_policy(_TofuPolicy())  # type: ignore[union-attr]
@@ -344,12 +367,21 @@ def _ssh_exec(
                 stderr.read().decode("utf-8", errors="replace"),
                 exit_code,
             )
-        except _HostKeyChangedError:
+        except HostKeyChangedError:
             # A changed host key is a security signal, not a transport
             # problem — retrying over the ssh binary would only hide it.
             raise
-        except Exception:
-            return _subprocess_ssh(host, user, resolved_key, command, timeout)
+        except Exception as paramiko_error:
+            # Try the ssh binary, but keep paramiko's reason when that can't
+            # help: the image has no ssh (FileNotFoundError), and 255 is
+            # ssh's own "couldn't connect or log in".
+            try:
+                out, err, code = _subprocess_ssh(host, user, resolved_key, command, timeout)
+            except FileNotFoundError:
+                raise paramiko_error from None
+            if code == 255:
+                raise paramiko_error
+            return out, err, code
     finally:
         client.close()
 
@@ -566,15 +598,19 @@ def _detect_db_credentials(
     # Strategy 1: find mealie container via docker ps
     try:
         out, _err, code = _ssh_exec(ssh_host, ssh_user, ssh_key, "docker ps --format '{{.Names}}'")
-    except (FileNotFoundError, ValueError):
+    except SSHKeyPathError:
         return (
             False,
             "Auto-detect uses SSH only: key not found or path not allowed. "
             "Set MEALIE_DB_SSH_KEY to a valid key filename/path, or skip auto-detect and use Test DB with manual credentials.",
             {},
         )
-    except Exception:
-        return False, "SSH connection failed. Check SSH host, user, and key settings.", {}
+    except SSHSettingError as exc:
+        return False, f"{exc} Check the SSH fields above.", {}
+    except HostKeyChangedError:
+        raise  # the route explains it
+    except Exception as exc:
+        return False, describe_connection_error(exc, ssh=f"{ssh_user}@{ssh_host}"), {}
 
     if code == 0:
         # Find container with "mealie" in the name

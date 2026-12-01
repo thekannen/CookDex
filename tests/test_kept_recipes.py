@@ -6,8 +6,10 @@ import json
 from fastapi.testclient import TestClient
 
 from cookdex import kept_recipes
-from tests.test_webui_app import _CSRF
-from tests.test_webui_library import _login, _make_app
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import login as _login
+from tests.webapp import make_app as _make_app
+from tests.fakes import FakeMealie
 
 
 def test_a_kept_recipe_stays_kept_until_it_changes():
@@ -30,14 +32,6 @@ def test_load_reads_the_job_environment(tmp_path):
     assert kept_recipes.load({}) == {}
 
 
-class _Recipes:
-    def __init__(self, recipes):
-        self.recipes = recipes
-
-    def get_recipes(self):
-        return [dict(r) for r in self.recipes]
-
-
 def test_junk_filter_leaves_kept_recipes_alone(tmp_path, monkeypatch):
     from cookdex.recipe_junk_filter import RecipeJunkFilter
 
@@ -45,8 +39,7 @@ def test_junk_filter_leaves_kept_recipes_alone(tmp_path, monkeypatch):
         {"slug": "forked-uat-batch-1", "name": "Forked UAT Batch 1", "updatedAt": "t1", "recipeIngredient": [], "recipeInstructions": []},
         {"slug": "about-us", "name": "About Us", "updatedAt": "t1", "recipeIngredient": [], "recipeInstructions": []},
     ]
-    client = _Recipes(recipes)
-    client.get_recipe = lambda slug: next(dict(r) for r in recipes if r["slug"] == slug)
+    client = FakeMealie(recipes)
     monkeypatch.setenv(kept_recipes.ENV_KEY, json.dumps({"forked-uat-batch-1": "t1"}))
     report = RecipeJunkFilter(client, apply=False, dry_run=True, report_file=tmp_path / "r.json").run()
     assert [a["slug"] for a in report["actions"]] == ["about-us"]
@@ -56,7 +49,7 @@ def test_junk_filter_leaves_kept_recipes_alone(tmp_path, monkeypatch):
 def test_name_normalizer_leaves_kept_recipes_alone(tmp_path, monkeypatch):
     from cookdex.recipe_name_normalizer import RecipeNameNormalizer
 
-    client = _Recipes([
+    client = FakeMealie([
         {"slug": "plum-jam-recipe", "name": "plum jam recipe (no peel)", "updatedAt": "t1"},
         {"slug": "hummus-recipe", "name": "hummus recipe", "updatedAt": "t2"},
     ])
@@ -118,7 +111,7 @@ def test_jobs_get_the_kept_list(tmp_path):
 def test_a_reviewed_rename_skips_a_recipe_left_as_is_since(tmp_path, monkeypatch):
     from cookdex.recipe_name_normalizer import RecipeNameNormalizer
 
-    client = _Recipes([{"slug": "plum-jam-recipe", "name": "plum jam recipe", "updatedAt": "t1"}])
+    client = FakeMealie([{"slug": "plum-jam-recipe", "name": "plum jam recipe", "updatedAt": "t1"}])
     renamed = []
     client.patch_recipe = lambda slug, payload: renamed.append(slug) or {}
     monkeypatch.setattr("cookdex.recipe_name_normalizer.load_apply_plan",

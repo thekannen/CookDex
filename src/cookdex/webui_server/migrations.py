@@ -159,12 +159,18 @@ def _add_run_warnings(conn: sqlite3.Connection) -> None:
     _add_column(conn, "runs", "warning_text", "TEXT")
 
 
+def _add_run_process_group(conn: sqlite3.Connection) -> None:
+    """A running job's process group, so a restart after a crash can end it."""
+    _add_column(conn, "runs", "process_group", "INTEGER")
+
+
 # (version, what it does, function). Append only.
 MIGRATIONS: list[tuple[int, str, Migration]] = [
     (1, "schema before numbered migrations", _baseline),
     (2, "drop APScheduler's copy of the schedules", _drop_apscheduler_store),
     (3, "store session tokens hashed", _hash_session_tokens),
     (4, "let finished runs carry a warning", _add_run_warnings),
+    (5, "remember each running job's process group", _add_run_process_group),
 ]
 
 
@@ -194,6 +200,11 @@ def migrate(db_path: str, migrations: list[tuple[int, str, Migration]] | None = 
                 continue
             conn.execute("BEGIN IMMEDIATE;")
             try:
+                # Another process starting at the same time may have applied it
+                # while this one waited for the lock.
+                if current_version(conn) >= number:
+                    conn.execute("COMMIT;")
+                    continue
                 step(conn)
                 conn.execute(f"PRAGMA user_version = {int(number)};")
                 conn.execute("COMMIT;")

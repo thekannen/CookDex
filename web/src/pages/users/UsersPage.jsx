@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 
 import Icon from "../../components/Icon";
-import { api } from "../../utils.jsx";
+import { api, copyText } from "../../utils.jsx";
 import { ROLES, generatePassword, signInAddress, suggestUsername } from "./people.mjs";
 
 // Who can sign in, what they can do, and how to get someone started: add
@@ -13,18 +13,26 @@ export default function UsersPage({ users, session, onNotice, onError, onConfirm
   const me = users.find((item) => item.username === session?.username);
   const others = users.filter((item) => item.username !== session?.username);
 
-  async function resetPassword(person) {
-    const password = generatePassword();
-    try {
-      await api(`/users/${encodeURIComponent(person.username)}/reset-password`, {
-        method: "POST",
-        body: { password, force_reset: true },
-      });
-      await refreshUsers();
-      setHandoff({ username: person.username, password, fresh: false });
-    } catch (exc) {
-      onError(exc);
-    }
+  // Their current password stops working at once, so this asks first.
+  function resetPassword(person) {
+    onConfirm({
+      title: `Make a new password for ${person.username}?`,
+      message: `Their current password stops working now, and they're signed out. You'll see a temporary one to send them.`,
+      confirmLabel: "Make new password",
+      action: async () => {
+        const password = generatePassword();
+        try {
+          await api(`/users/${encodeURIComponent(person.username)}/reset-password`, {
+            method: "POST",
+            body: { password, force_reset: true },
+          });
+          await refreshUsers();
+          setHandoff({ username: person.username, password, fresh: false });
+        } catch (exc) {
+          onError(exc);
+        }
+      },
+    });
   }
 
   function changeRole(person, role) {
@@ -69,7 +77,7 @@ export default function UsersPage({ users, session, onNotice, onError, onConfirm
       <div className="people-main">
         <header className="people-head">
           {!adding ? (
-            <button type="button" className="primary small" onClick={() => { setAdding(true); setHandoff(null); }}>
+            <button type="button" className="primary small" onClick={() => setAdding(true)} disabled={Boolean(handoff)}>
               <Icon name="plus" /> Add a person
             </button>
           ) : null}
@@ -96,6 +104,7 @@ export default function UsersPage({ users, session, onNotice, onError, onConfirm
               key={person.username}
               person={person}
               onReset={() => resetPassword(person)}
+              resetBlocked={Boolean(handoff)}
               onRole={(role) => changeRole(person, role)}
               onRemove={() => remove(person)}
             />
@@ -125,7 +134,7 @@ export default function UsersPage({ users, session, onNotice, onError, onConfirm
   );
 }
 
-function PersonRow({ person, isMe, onReset, onRole, onRemove }) {
+function PersonRow({ person, isMe, onReset, resetBlocked, onRole, onRemove }) {
   const role = ROLES[person.role] || ROLES.editor;
   const last = person.last_sign_in ? `Last signed in ${formatDistanceToNow(new Date(person.last_sign_in), { addSuffix: true })}` : "Hasn't signed in yet";
   return (
@@ -144,7 +153,7 @@ function PersonRow({ person, isMe, onReset, onRole, onRemove }) {
       </div>
       {!isMe ? (
         <div className="person-actions">
-          <button type="button" className="ghost small" onClick={onReset}>
+          <button type="button" className="ghost small" onClick={onReset} disabled={resetBlocked}>
             <Icon name="key" /> New password
           </button>
           <button type="button" className="ghost small" onClick={() => onRole(person.role === "owner" ? "editor" : "owner")}>
@@ -207,26 +216,27 @@ function AddPerson({ onCancel, onAdded, onError }) {
 }
 
 function Handoff({ username, password, fresh, onDone }) {
-  const [copied, setCopied] = useState(false);
+  // null until Copy all is pressed; then whether it worked.
+  const [copied, setCopied] = useState(null);
   const address = signInAddress();
   const text = `Sign in to CookDex\n${address}\nName: ${username}\nTemporary password: ${password}\nYou'll choose your own password when you sign in.`;
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      // Clipboard can be blocked; the details are on screen to copy by hand.
-    }
+    // Clipboard can be blocked; the details are on screen to copy by hand.
+    setCopied(await copyText(text));
   }
   return (
     <section className="card handoff" aria-live="polite">
       <h4><Icon name="check-circle" /> {fresh ? `${username} can sign in now` : `New password for ${username}`}</h4>
-      <p className="muted">Send them these details. This is the only time the password is shown.</p>
+      <p className="muted">
+        Send them these details. This is the only time the password is shown. Press Done once you have, to add
+        someone else or make another new password.
+      </p>
       <dl className="handoff-details">
         <div><dt>Address</dt><dd><code>{address}</code></dd></div>
         <div><dt>Name</dt><dd><code>{username}</code></dd></div>
         <div><dt>Temporary password</dt><dd><code>{password}</code></dd></div>
       </dl>
+      {copied === false ? <p className="tiny danger-text" role="status">Couldn't copy here. Select the details and copy them.</p> : null}
       <div className="add-person-actions">
         <button type="button" className="ghost" onClick={onDone}>Done</button>
         <button type="button" className="primary" onClick={copy}>

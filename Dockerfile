@@ -1,8 +1,10 @@
 # Vite 8 requires Node ^20.19 || >=22.12 (see web/package.json engines).
-FROM node:22-alpine AS web-build
+# The web files are the same on every platform, so they are built once, on the
+# build machine's own platform, instead of under emulation for each target.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web-build
 WORKDIR /web
 COPY web/package*.json ./
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY web ./
 RUN npm run build:docker
 
@@ -18,14 +20,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends bash curl ca-certificates gosu \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml README.md VERSION ./
+COPY pyproject.toml constraints.txt README.md VERSION ./
 COPY src ./src
 COPY scripts ./scripts
 COPY configs ./configs
 COPY --from=web-build /web/dist ./web/dist
 
 RUN python -m pip install --upgrade pip \
-    && pip install --no-cache-dir '.[db]' \
+    && pip install --no-cache-dir -c constraints.txt '.[db]' \
     && rm -rf build src/*.egg-info
 
 # The tagger data the ingredient parser needs; without it the library tries

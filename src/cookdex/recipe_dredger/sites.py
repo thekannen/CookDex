@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .url_utils import host_key, with_scheme
+
 _CONFIGS = Path(__file__).resolve().parents[3] / "configs"
 
 # What a suggestion's terms say. Anything else (a ban on automated access, or
@@ -65,9 +67,8 @@ def load_retired_sites() -> list[dict[str, Any]]:
 
 def site_key(url: str) -> str:
     """Host without www. plus path, so http/https, www and a trailing slash match."""
-    parts = urlsplit(url if "://" in url else f"https://{url}")
-    host = (parts.hostname or "").lower().removeprefix("www.")
-    return f"{host}{parts.path.rstrip('/')}"
+    full = with_scheme(url)
+    return f"{host_key(full)}{urlsplit(full).path.rstrip('/')}"
 
 
 def list_version(defaults: list[dict[str, Any]] | None = None, retired: list[dict[str, Any]] | None = None) -> str:

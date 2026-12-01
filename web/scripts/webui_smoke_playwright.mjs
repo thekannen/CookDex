@@ -747,6 +747,74 @@ async function main() {
     await expectVisible(page.locator(".library-head, .library-empty").first(), "Library tab didn't come back.");
   });
 
+  await check("features-confirms-and-shell", async () => {
+    // Each page names itself in the tab title.
+    await clickNav("Library");
+    if ((await page.title()) !== "Library · CookDex") throw new Error(`Library tab title is '${await page.title()}'.`);
+
+    // Tools lists only jobs you can run from it; hidden ones stay off.
+    await page.goto(`${baseUrl}/tools`, { waitUntil: "networkidle" });
+    await expectVisible(page.getByRole("heading", { name: /^tools$/i, level: 2 }).first(), "Tools header missing.");
+    const toolsText = await page.locator(".content-shell").innerText();
+    if (/Restore Deleted Recipes/.test(toolsText)) throw new Error("Tools shows the hidden restore job.");
+    markInteraction("tools", "hidden-jobs-left-out");
+
+    // Automations: a live run and an approval both ask first, and cancelling
+    // either leaves the page usable without starting anything.
+    await page.goto(`${baseUrl}/automations`, { waitUntil: "networkidle" });
+    const backup = page.locator("article.automation", { hasText: "Back up Mealie every night" }).first();
+    await expectVisible(backup, "Nightly backup automation missing.");
+    const runsBefore = (await apiRequest("GET", "/runs")).payload?.items?.length ?? 0;
+    await backup.getByRole("button", { name: /^run now$/i }).click();
+    const runDialog = page.getByRole("dialog", { name: /run .* now\?/i });
+    await expectVisible(runDialog, "Run now didn't ask first.");
+    await page.keyboard.press("Escape");
+    await runDialog.waitFor({ state: "hidden", timeout: 5000 });
+    const runsAfter = (await apiRequest("GET", "/runs")).payload?.items?.length ?? 0;
+    if (runsAfter !== runsBefore) throw new Error("Cancelling Run now still started a run.");
+    markControl("automations", "automations:run-now-confirm-cancel");
+
+    // The switch's input is styled away; its label is what gets clicked.
+    const toggle = backup.locator('input[role="switch"]');
+    const toggleLabel = backup.locator(".routine-toggle");
+    if (!(await toggle.isChecked())) {
+      await toggleLabel.click();
+      const allow = page.getByRole("dialog").filter({ hasText: /change mealie on its own/i });
+      const asked = await allow.waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false);
+      if (asked) {
+        await allow.getByRole("button", { name: /^cancel$/i }).click();
+        await allow.waitFor({ state: "hidden", timeout: 5000 });
+        await page.waitForTimeout(300);
+        if (await toggle.isDisabled()) throw new Error("Cancelling the approval left the page busy.");
+        if (await backup.getByRole("button", { name: /^edit$/i }).isDisabled()) throw new Error("Edit stayed disabled after a cancelled approval.");
+        markControl("automations", "automations:approval-cancel");
+      } else {
+        // Already approved here: turn it back off so the run stays offline.
+        await page.waitForTimeout(500);
+        if (await toggle.isChecked()) await toggleLabel.click();
+        markInteraction("automations", "approval-not-asked");
+      }
+    }
+    await ensureNoErrorBanner("Automations");
+    await screenshot("automations");
+
+    // On a phone the menu is a dialog: it opens, says it's open, and Escape closes it.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForTimeout(250);
+    // A CSS locator: while the menu is open, the page behind it is hidden from
+    // the accessibility tree, so the button can't be found by its role.
+    const openMenu = page.locator('button[aria-label="Open menu"]');
+    await openMenu.click();
+    await expectVisible(page.getByRole("dialog", { name: "Menu" }), "The phone menu didn't open as a dialog.");
+    const expanded = await openMenu.getAttribute("aria-expanded");
+    await page.keyboard.press("Escape");
+    if (expanded !== "true") throw new Error("Open menu doesn't say it's expanded.");
+    await page.getByRole("dialog", { name: "Menu" }).waitFor({ state: "hidden", timeout: 5000 });
+    markControl("global", "global:mobile-menu-dialog");
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.waitForTimeout(250);
+  });
+
   async function expandAllTaskGroups() {
     const groupHeaders = page.locator(".task-group-header");
     const count = await groupHeaders.count();
@@ -937,13 +1005,25 @@ async function main() {
       }
     }
 
-    // Cancel button for queued/running runs (may not always be visible if all runs completed)
-    const cancelRunBtn = page.locator('button[aria-label="Cancel run"]').first();
+    // Stop for queued/running runs (may not always be visible if all runs
+    // completed). It asks first: "Keep going" once, then "Stop it".
+    const stopSelector = '.run-actions-cell button:has-text("Stop")';
+    const cancelRunBtn = page.locator(stopSelector).first();
     // Runs start sooner now that light jobs have their own lane, so the button
     // can vanish between finding it and clicking it; that run simply ended.
-    const cancelClicked = (await cancelRunBtn.isVisible().catch(() => false))
+    let cancelClicked = (await cancelRunBtn.isVisible().catch(() => false))
       && (await cancelRunBtn.click({ timeout: 5000 }).then(() => true, () => false));
-    if (!cancelClicked && (await page.locator('button[aria-label="Cancel run"]').count()) === 0) {
+    if (cancelClicked) {
+      const keepGoing = page.locator(".run-actions-cell .stop-run-confirm").getByRole("button", { name: "Keep going" }).first();
+      const asked = await keepGoing.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false);
+      if (!asked) throw new Error("Stopping a run on the classic page didn't ask first.");
+      await keepGoing.click();
+      markControl("tasks", "tasks:run-cancel-keep-going");
+      cancelClicked = (await cancelRunBtn.click({ timeout: 5000 }).then(() => true, () => false))
+        && (await page.locator(".run-actions-cell .stop-run-confirm").getByRole("button", { name: "Stop it" }).first()
+          .click({ timeout: 5000 }).then(() => true, () => false));
+    }
+    if (!cancelClicked && (await page.locator(stopSelector).count()) === 0) {
       report.warnings.push("A run finished before its cancel landed.");
     }
     if (cancelClicked) {
@@ -1123,13 +1203,22 @@ async function main() {
       cleanupState.scheduleIds.add(String(editedItem.schedule_id));
     }
 
-    // Delete the last schedule (direct delete, no confirmation modal for schedules)
+    // Delete the last schedule: it asks first; cancel once, then confirm.
     const allScheduleItems = page.locator(".schedule-item");
     const lastSched = allScheduleItems.last();
     const deleteSchedBtn = lastSched.locator(".schedule-item-actions button.ghost.small.danger").first();
     if (await deleteSchedBtn.isVisible().catch(() => false)) {
       const countBefore = await allScheduleItems.count();
       await deleteSchedBtn.click();
+      const deleteDialog = page.getByRole("dialog", { name: /delete this schedule\?/i });
+      await expectVisible(deleteDialog, "Deleting a schedule didn't ask first.");
+      await deleteDialog.getByRole("button", { name: /^cancel$/i }).click();
+      await deleteDialog.waitFor({ state: "hidden", timeout: 5000 });
+      if ((await page.locator(".schedule-item").count()) !== countBefore) throw new Error("Cancel still deleted the schedule.");
+      markControl("tasks", "tasks:schedule-delete-cancel");
+      await deleteSchedBtn.click();
+      await expectVisible(deleteDialog, "Deleting a schedule didn't ask the second time.");
+      await deleteDialog.getByRole("button", { name: /^delete schedule$/i }).click();
       markControl("tasks", "tasks:schedule-delete-direct");
       rememberButtonClick("tasks", "Delete schedule");
       await page.waitForTimeout(500);
@@ -1155,7 +1244,37 @@ async function main() {
       await clickNav("Tasks");
       await expandAllTaskGroups();
       const { items: onceTaskItems } = await getTaskItemMeta();
-      const firstTaskItem = onceTaskItems.first();
+
+      // A backup always changes Mealie, so scheduling one asks an owner to
+      // allow it; Cancel saves nothing.
+      const backupItem = onceTaskItems.filter({ hasText: /mealie backup/i }).first();
+      if ((await backupItem.count()) > 0) {
+        await backupItem.click();
+        await page.waitForTimeout(200);
+        await setScheduleModeEnabled(true);
+        const probeName = `qa-ui-backup-${Date.now().toString().slice(-7)}`;
+        await fillFirstVisible(page.locator('label:has-text("Schedule Name") input'), probeName);
+        await page.locator('label:has-text("Type") select').first().selectOption("once");
+        const probeAt = new Date(Date.now() + 3600000);
+        const p2 = (n) => String(n).padStart(2, "0");
+        await page.locator('label:has-text("Run at") input[type="datetime-local"]').first()
+          .fill(`${probeAt.getFullYear()}-${p2(probeAt.getMonth() + 1)}-${p2(probeAt.getDate())}T${p2(probeAt.getHours())}:${p2(probeAt.getMinutes())}`);
+        await clickButtonByRole("tasks", "Save Schedule");
+        const allow = page.getByRole("dialog", { name: /allow .* on a schedule\?/i });
+        await expectVisible(allow, "Scheduling a backup didn't ask an owner to allow it.");
+        await allow.getByRole("button", { name: /^cancel$/i }).click();
+        await allow.waitFor({ state: "hidden", timeout: 5000 });
+        const afterProbe = await apiRequest("GET", "/schedules", null, [200]);
+        if ((afterProbe.payload?.items || []).some((item) => item.name === probeName)) {
+          throw new Error("Cancelling the approval still saved the backup schedule.");
+        }
+        markControl("tasks", "tasks:schedule-approval-cancel");
+        await setScheduleModeEnabled(false);
+      }
+
+      // The once schedule itself uses a job with a preview, like the interval ones.
+      const yieldOnceItem = onceTaskItems.filter({ hasText: /yield normalizer/i }).first();
+      const firstTaskItem = (await yieldOnceItem.count()) > 0 ? yieldOnceItem : onceTaskItems.first();
       await expectVisible(firstTaskItem, "No task items found for once-schedule creation.");
       await firstTaskItem.click();
       await page.waitForTimeout(200);
@@ -1395,12 +1514,20 @@ async function main() {
       throw new Error(`The new person doesn't show the Editor role: '${rowText}'`);
     }
 
-    // New password: same hand-off card.
+    // New password: asks first (it ends their current one), then the same hand-off card.
     await userRow.getByRole("button", { name: /new password/i }).first().click();
+    const resetDialog = page.getByRole("dialog", { name: /make a new password for/i });
+    await expectVisible(resetDialog, "New password didn't ask first.");
+    await resetDialog.getByRole("button", { name: /^make new password$/i }).click();
+    markControl("users", "users:reset-password-confirm");
     await page.waitForTimeout(800);
     await ensureNoErrorBanner("Making a new password failed");
     await expectVisible(page.locator(".handoff", { hasText: "New password for" }).first(), "New password details weren't shown.");
     markControl("users", "users:reset-password");
+    // While the password is on screen, nothing can replace it unseen.
+    if (!(await page.getByRole("button", { name: /add a person/i }).first().isDisabled())) {
+      throw new Error("Add a person stayed enabled while a new password was still shown.");
+    }
     await page.locator(".handoff").getByRole("button", { name: "Done" }).click();
 
     // Remove, cancelling once first.

@@ -9,7 +9,7 @@
   <img alt="Docker" src="https://img.shields.io/badge/Docker-ready-2496ed?logo=docker&logoColor=white">
 </p>
 
-CookDex is a web UI for keeping a self-hosted [Mealie](https://mealie.io) recipe library clean, searchable, and well organized. Every change is previewed first, and a backup is made before anything is applied.
+CookDex is a web UI for keeping a self-hosted [Mealie](https://mealie.io) recipe library clean, searchable, and well organized. Every change is previewed first, and by default a backup is made before applying changes that could lose data (Discover imports and restores from Recently deleted don't take one, and you can switch the backup off for a run).
 
 - **Library:** a health score, and what needs attention: pages that aren't recipes, duplicates, messy names, missing categories, unlinked ingredients and missing servings. Anything you'd rather keep can be left as is.
 - **Organize:** tags, categories, tools, cookbooks, foods, units and labels, merged and tidied right in Mealie.

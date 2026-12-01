@@ -15,7 +15,20 @@ class FakeFoodsClient:
 
     def merge_food(self, source_id, target_id):
         self.merges.append((source_id, target_id))
+        self._foods = [f for f in self._foods if f["id"] != source_id]
         return {}
+
+    def list_cookbooks(self, per_page=1000):
+        return list(self.cookbooks)
+
+    def get_cookbook(self, cookbook_id):
+        return dict(next(c for c in self.list_cookbooks() if str(c["id"]) == cookbook_id))
+
+    def update_cookbook(self, cookbook):
+        self.cookbooks = [cookbook if c["id"] == cookbook["id"] else c for c in self.cookbooks]
+        return cookbook
+
+    cookbooks: list = []
 
 
 def test_normalize_name_deterministic():
@@ -23,14 +36,12 @@ def test_normalize_name_deterministic():
     assert FoodsCleanupManager.normalize_name("Teaspoon") == "teaspoon"
 
 
-def test_choose_canonical_prefers_usage_then_id():
+def test_choose_canonical_keeps_the_lowest_id():
     candidates = [
         {"id": "10", "name": "Onion"},
         {"id": "05", "name": "Onion"},
     ]
-    usage = {"10": 7, "05": 7}
-    selected = FoodsCleanupManager.choose_canonical(candidates, usage)
-    assert selected["id"] == "05"
+    assert FoodsCleanupManager.choose_canonical(candidates)["id"] == "05"
 
 
 def test_build_merge_plan_for_exact_duplicates():
@@ -41,8 +52,7 @@ def test_build_merge_plan_for_exact_duplicates():
         {"id": "2", "name": " onion ", "groupId": "g1"},
         {"id": "3", "name": "Garlic", "groupId": "g1"},
     ]
-    usage = {"1": 5, "2": 1}
-    actions = manager.build_merge_plan(foods, usage)
+    actions = manager.build_merge_plan(foods)
     assert len(actions) == 1
     assert actions[0] == FoodMergeAction(
         source_id="2",
@@ -51,8 +61,6 @@ def test_build_merge_plan_for_exact_duplicates():
         target_name="Onion",
         group_id="g1",
         normalized_name="onion",
-        source_usage=1,
-        target_usage=5,
     )
 
 
@@ -126,3 +134,23 @@ def test_build_fuzzy_candidates_handles_reordered_tokens_with_unit_similarity():
             "similarity": 1.0,
         }
     ]
+
+
+def test_run_keeps_the_lowest_id_and_says_so_without_reading_recipes(tmp_path, capsys):
+    """Recipe summaries carry no ingredients, so reading 12k of them told nothing."""
+    client = FakeFoodsClient(foods=[{"id": "2", "name": "Onion", "groupId": "g"}, {"id": "1", "name": "onion", "groupId": "g"}])
+    client.get_recipes = None  # must not be called
+    manager = FoodsCleanupManager(client, apply=True, report_file=tmp_path / "r.json", checkpoint_dir=tmp_path / "cp")
+    manager.run()
+    assert client.merges == [("2", "1")]
+    assert "lowest id is kept" in capsys.readouterr().out
+
+
+def test_food_merges_repoint_cookbook_filters(tmp_path):
+    client = FakeFoodsClient(foods=[{"id": "1", "name": "Onion", "groupId": "g"}, {"id": "2", "name": "onion", "groupId": "g"}])
+    client.cookbooks = [{"id": "cb", "name": "Onions", "queryFilterString": 'recipe_ingredient.food.id IN ["2"]'}]
+    manager = FoodsCleanupManager(client, apply=True, report_file=tmp_path / "r.json", checkpoint_dir=tmp_path / "cp")
+    report = manager.run()
+    assert client.cookbooks[0]["queryFilterString"] == 'recipe_ingredient.food.id IN ["1"]'
+    assert report["summary"]["cookbooks_repointed"] == 1
+    assert not (tmp_path / "cp" / "cookbook_repoints_pending.json").exists()

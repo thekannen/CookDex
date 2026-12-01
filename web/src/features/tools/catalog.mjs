@@ -2,7 +2,7 @@
 // get done, described in plain words, with the one or two choices most people
 // need up front. Every other option a job has stays under "More options".
 
-export const GOALS = [
+const GOALS = [
   { id: "tidy", title: "Tidy up recipes", blurb: "Clear out junk, duplicates and messy names." },
   { id: "organize", title: "Organize", blurb: "Tag, categorize and link ingredients so recipes are easy to find." },
   { id: "bring", title: "Bring in recipes", blurb: "Add new recipes, or refresh ones you have." },
@@ -137,7 +137,7 @@ export const JOBS = {
 // old several-jobs pipeline, which automations replace: an automation runs the
 // jobs you pick, in your order, with settings per step and a schedule.
 // Automations and classic Tasks that already use it keep working.
-export const HIDDEN_JOBS = new Set(["organize-apply", "data-maintenance"]);
+const HIDDEN_JOBS = new Set(["organize-apply", "data-maintenance"]);
 
 export function jobInfo(task) {
   const known = JOBS[task.task_id];
@@ -145,7 +145,7 @@ export function jobInfo(task) {
   return { goal: "advanced", icon: "wrench", title: task.title, blurb: task.description, kind: hasOption(task, "dry_run") ? "changes" : "check" };
 }
 
-export function hasOption(task, key) {
+function hasOption(task, key) {
   return (task?.options || []).some((option) => option.key === key);
 }
 
@@ -202,7 +202,8 @@ export function groupJobs(tasks) {
   const order = Object.keys(JOBS);
   const byGoal = new Map(GOALS.map((goal) => [goal.id, []]));
   for (const task of tasks || []) {
-    if (HIDDEN_JOBS.has(task.task_id)) continue;
+    // The server hides jobs only other features start (automations, restores).
+    if (task.hidden || HIDDEN_JOBS.has(task.task_id)) continue;
     const info = jobInfo(task);
     (byGoal.get(info.goal) || byGoal.get("advanced")).push({ task, info });
   }
@@ -216,26 +217,11 @@ export function groupJobs(tasks) {
   return GOALS.map((goal) => ({ ...goal, jobs: byGoal.get(goal.id) })).filter((goal) => goal.jobs.length > 0);
 }
 
-// ── Schedules: "every day at 3 AM", "every Sunday at 8 AM" ──────────────
-
-export const DAY = 86_400;
-export const WEEK = 7 * DAY;
-
-/** Describe a schedule the way a person would say it. */
-export function describeSchedule(schedule, { weekdayNames = WEEKDAY_NAMES } = {}) {
-  const data = schedule?.schedule_data || {};
-  if (schedule?.schedule_kind === "once") {
-    return data.run_at ? `Once, ${new Date(data.run_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "Once";
-  }
-  const seconds = Number(data.seconds || 0);
-  const start = data.start_at ? new Date(data.start_at) : null;
-  const time = start ? start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
-  if (seconds === DAY) return `Every day${time ? ` at ${time}` : ""}`;
-  if (seconds === WEEK) return `Every ${start ? weekdayNames[start.getDay()] : "week"}${time ? ` at ${time}` : ""}`;
-  if (seconds && seconds % DAY === 0) return `Every ${seconds / DAY} days`;
-  if (seconds && seconds % 3600 === 0) return seconds === 3600 ? "Every hour" : `Every ${seconds / 3600} hours`;
-  if (seconds && seconds % 60 === 0) return `Every ${seconds / 60} minutes`;
-  return seconds ? `Every ${seconds} seconds` : "On a schedule";
+/**
+ * Whether a job's Run now and Save automation need an owner's approval this
+ * person doesn't have. A backup ("action") writes to Mealie's server, so it
+ * does, even without pruning; the server would answer 403.
+ */
+export function needsOwnerApproval(kind, canApply) {
+  return kind === "action" && !canApply;
 }
-
-export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

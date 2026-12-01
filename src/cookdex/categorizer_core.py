@@ -11,8 +11,10 @@ import requests
 from json_repair import loads as repair_json_loads
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .categorize_preview import PROMPT_VERSION, SuggestionCache, digest, load_preview, save_preview
-from .config import env_or_config
+from .config import env_or_config, require_float, require_int
+from .recipe_text_cache import stamp
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
 
 RUN_ID_ENV = "COOKDEX_RUN_ID"
@@ -23,28 +25,6 @@ class ProviderUnavailableError(RuntimeError):
 
     Signals the caller to abort immediately rather than retrying further.
     """
-
-
-def require_int(value: object, field: str) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        return int(value.strip())
-    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
-
-
-def require_float(value: object, field: str) -> float:
-    if isinstance(value, bool):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        return float(value.strip())
-    raise ValueError(f"Invalid value for '{field}': expected float-like, got {type(value).__name__}")
 
 
 def parse_json_response(result_text):
@@ -404,7 +384,6 @@ class MealieCategorizer:
         if provider_heartbeat_seconds is None:
             provider_heartbeat_seconds = env_or_config(
                 "AI_BATCH_HEARTBEAT_SECONDS",
-                "categorizer.provider_heartbeat_seconds",
                 30,
                 float,
             )
@@ -415,12 +394,12 @@ class MealieCategorizer:
         self.query_retries = max(
             1,
             require_int(
-                env_or_config("QUERY_RETRIES", "categorizer.query_retries", 3, int),
+                env_or_config("QUERY_RETRIES", 3, int),
                 "categorizer.query_retries",
             ),
         )
         self.query_retry_base_seconds = require_float(
-            env_or_config("QUERY_RETRY_BASE_SECONDS", "categorizer.query_retry_base_seconds", 1.25, float),
+            env_or_config("QUERY_RETRY_BASE_SECONDS", 1.25, float),
             "categorizer.query_retry_base_seconds",
         )
         # All Mealie traffic goes through the shared client (auth, retries,
@@ -492,8 +471,8 @@ class MealieCategorizer:
             return
         try:
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            with self.cache_file.open("w", encoding="utf-8") as f:
-                json.dump(self.cache, f, indent=2)
+            # Saved after every recipe, and only decides what to skip: not worth a disk sync.
+            atomic_write_text(self.cache_file, json.dumps(self.cache, indent=2), durable=False)
         except OSError as exc:
             self.cache_enabled = False
             self.log(f"[warn] Cache disabled: cannot write '{self.cache_file}': {exc}")
@@ -637,6 +616,8 @@ class MealieCategorizer:
             "Duration": f"{(elapsed / 60):.1f} min",
             "Avg Rate": f"{rate:.2f}/s",
         }
+        if stats.get("changed_during_run"):
+            summary["Changed During Run"] = stats["changed_during_run"]
         unclassified = stats["per_recipe_no_classification"]
         if unclassified:
             # The run still finishes, but shows that it didn't do all of it.
@@ -650,7 +631,8 @@ class MealieCategorizer:
     def with_details(self, recipes):
         """Full recipes (ingredients, description) for the prompt; the list has neither.
 
-        A recipe that can't be opened is sent with what the list had.
+        A recipe that can't be opened comes back as the very object the list
+        had (an opened one is always a new dict), so a caller can tell.
         """
         if not recipes:
             return recipes
@@ -677,7 +659,7 @@ class MealieCategorizer:
         return self.client.get_organizer_items("tags")
 
     @staticmethod
-    def _sanitize_field(value: str, max_len: int = 200) -> str:
+    def _sanitize_field(value: str, max_len: int | None = 200) -> str:
         """Strip control chars and truncate to limit prompt injection surface."""
         cleaned = re.sub(r"[\x00-\x1f\x7f]", "", str(value))
         # Collapse sequences that look like prompt injection boundaries
@@ -703,7 +685,8 @@ class MealieCategorizer:
     def _format_recipe_lines(cls, recipes):
         lines = ""
         for recipe in recipes:
-            slug = cls._sanitize_field(recipe.get("slug", ""), 80)
+            # Never shortened: the answer is matched to the recipe by slug.
+            slug = cls._sanitize_field(recipe.get("slug", ""), None)
             name = cls._sanitize_field(recipe.get("name", ""), 200)
             description = cls._sanitize_field(recipe.get("description") or "", 160)
             ingredients = ", ".join(
@@ -777,6 +760,21 @@ Recipes:
     def get_all_tools(self):
         return self.client.list_tools()
 
+    def _changed_since_read(self, recipe):
+        """Whether Mealie changed *recipe* since this run read it (re-read just before saving).
+
+        A recipe that can't be read again, or has no change time, counts as
+        unchanged: the PATCH below then reports what happens.
+        """
+        before = stamp(recipe)
+        if not before:
+            return False
+        try:
+            fresh = self.client.get_recipe(recipe["slug"])
+        except requests.RequestException:
+            return False
+        return isinstance(fresh, dict) and stamp(fresh) != before
+
     def _patch_recipe(self, recipe_slug, payload):
         """PATCH a recipe; returns the raw response so callers can report status.
 
@@ -796,24 +794,24 @@ Recipes:
             self._last_request_time = time.monotonic()
 
     def safe_query_with_retry(self, prompt_text, retries=None):
+        """Ask the provider and parse its JSON, asking again only when the reply
+        isn't valid JSON. The provider call already retried rate limits, server
+        errors and dropped connections, so no reply at all isn't asked again."""
         attempts = retries if retries is not None else self.query_retries
         for attempt in range(attempts):
             self._throttle()
-            try:
-                result = self.query_text(prompt_text)
-            except ProviderUnavailableError:
-                raise  # propagate immediately — no point retrying a hard quota limit
-            if result:
-                parsed = parse_json_response(result)
-                if parsed is not None:
-                    return parsed
-                snippet = result[:200].replace("\n", "\\n")
-                if len(result) > 200:
-                    snippet += f"... ({len(result)} chars total)"
-                reason = f"invalid JSON in response: {snippet}"
-            else:
-                reason = "empty or error response from provider"
-            self.log(f"[retry] Retry {attempt + 1}/{attempts} failed: {reason}")
+            # ProviderUnavailableError propagates: no point retrying a hard quota limit.
+            result = self.query_text(prompt_text)
+            if not result:
+                self.log("[warn] No answer from the provider after its retries.")
+                break
+            parsed = parse_json_response(result)
+            if parsed is not None:
+                return parsed
+            snippet = result[:200].replace("\n", "\\n")
+            if len(result) > 200:
+                snippet += f"... ({len(result)} chars total)"
+            self.log(f"[retry] Retry {attempt + 1}/{attempts} failed: invalid JSON in response: {snippet}")
             self.increment_stat("query_retry_warnings")
             if attempt < attempts - 1:
                 sleep_for = (self.query_retry_base_seconds * (2**attempt)) + random.uniform(0, 0.75)
@@ -953,13 +951,19 @@ Recipes:
         if self.lists_key and recipe.get("slug"):
             self.suggestions.put(recipe["slug"], self._suggestion_key(recipe), categories, tags, tools)
 
-    def _record_item(self, recipe, status, added=None, error=None, suggested=None):
-        """Note one recipe's outcome for the run's results (and a preview's saved plan)."""
+    def _record_item(self, recipe, status, added=None, error=None, suggested=None, removed=None):
+        """Note one recipe's outcome for the run's results (and a preview's saved plan).
+
+        With "Re-categorize All", ``removed`` lists what the update takes off,
+        as ``{"categories": [...], "tags": [...], "tools": [...]}``.
+        """
         item = {"status": status, "slug": recipe.get("slug"), "name": recipe.get("name") or recipe.get("slug")}
         for field, names in zip(("categories", "tags", "tools"), added or ([], [], [])):
             item[field] = list(names)
         if self.replace_existing:
             item["replace"] = True
+            if removed is not None:
+                item["removed"] = dict(zip(("categories", "tags", "tools"), (list(v) for v in removed)))
         if error:
             item["error"] = error
         with self.items_lock:
@@ -1031,6 +1035,20 @@ Recipes:
             self.advance_progress(1)
             return False
         added = (cats_added, tags_added, tools_added)
+        removed = None
+        if self.replace_existing:
+            # A changed list replaces the recipe's whole list; say what that takes off.
+            def taken_off(before, after, changed):
+                if not changed:
+                    return []
+                kept = {item.get("slug") for item in after}
+                return [item.get("name") for item in before if item.get("slug") not in kept]
+
+            removed = (
+                taken_off(recipe.get("recipeCategory") or [], updated_categories, cats_changed),
+                taken_off(recipe.get("tags") or [], updated_tags, tags_changed),
+                taken_off(self._existing_tools(recipe), updated_tools, tools_changed),
+            )
 
         payload = {}
         if cats_changed:
@@ -1056,9 +1074,18 @@ Recipes:
             self.increment_stat("categories_added", len(cats_added))
             self.increment_stat("tags_added", len(tags_added))
             self.increment_stat("tools_added", len(tools_added))
-            self._record_item(recipe, "planned", added, suggested=(category_names or [], tag_names or [], tool_names or []))
+            self._record_item(recipe, "planned", added, suggested=(category_names or [], tag_names or [], tool_names or []), removed=removed)
             self.advance_progress(1)
             return True
+
+        if not self._reviewing and self._changed_since_read(recipe):
+            # Someone edited it in Mealie while the AI was thinking; the lists
+            # above came from the older copy, so saving them would undo that.
+            self.log(f"[skip] {recipe_slug}: changed in Mealie during the run; left alone.")
+            self.increment_stat("changed_during_run")
+            self._record_item(recipe, "skipped", added, error="Changed in Mealie during the run.", removed=removed)
+            self.advance_progress(1)
+            return False
 
         try:
             response = self._patch_recipe(recipe_slug, payload)
@@ -1066,7 +1093,7 @@ Recipes:
             # One unreachable PATCH is one failed recipe, not a crashed batch.
             self.log(f"[error] Update failed '{recipe_slug}': {exc}")
             self.increment_stat("update_failures")
-            self._record_item(recipe, "error", added, error="Mealie couldn't be reached.")
+            self._record_item(recipe, "error", added, error="Mealie couldn't be reached.", removed=removed)
             self.advance_progress(1)
             return False
         if response.status_code == 403:
@@ -1075,18 +1102,18 @@ Recipes:
                 f"stored slug differs from name-derived slug; see mealie#4915)"
             )
             self.increment_stat("update_failures")
-            self._record_item(recipe, "error", added, error="Mealie refused the update (its slug doesn't match its name).")
+            self._record_item(recipe, "error", added, error="Mealie refused the update (its slug doesn't match its name).", removed=removed)
             self.advance_progress(1)
             return False
         if response.status_code != 200:
             self.log(f"[error] Update failed '{recipe_slug}': {response.status_code} {response.text}")
             self.increment_stat("update_failures")
-            self._record_item(recipe, "error", added, error=f"Mealie answered {response.status_code}.")
+            self._record_item(recipe, "error", added, error=f"Mealie answered {response.status_code}.", removed=removed)
             self.advance_progress(1)
             return False
 
         self.increment_stat("recipes_updated")
-        self._record_item(recipe, "applied", added)
+        self._record_item(recipe, "applied", added, removed=removed)
         self.increment_stat("categories_added", len(cats_added))
         self.increment_stat("tags_added", len(tags_added))
         self.increment_stat("tools_added", len(tools_added))
@@ -1166,6 +1193,9 @@ Recipes:
             slug = str(entry.get("slug") or "").strip()
             if not slug:
                 continue
+            if slug in processed:
+                self.log(f"[warn] Ignoring a second answer from the model for: {slug}")
+                continue
             recipe = recipes_by_slug.get(slug)
             if not recipe:
                 self.log(f"[warn] Ignoring unknown slug from model: {slug}")
@@ -1243,8 +1273,10 @@ Recipes:
         tags_by_name,
         tools_by_name,
     ):
+        """Classify each recipe on its own. Returns how many got an answer."""
         self.log("[retry] Falling back to per-recipe classification for this batch.")
         self.increment_stat("fallback_batches")
+        classified = 0
         for recipe in batch:
             if self._provider_unavailable:
                 self.advance_progress(1)
@@ -1264,6 +1296,7 @@ Recipes:
                 self.advance_progress(1)
                 continue
 
+            classified += 1
             categories = self.normalize_name_list(entry.get("categories"))
             tags = self.normalize_name_list(entry.get("tags"))
             tools = self.normalize_name_list(entry.get("tools"))
@@ -1277,6 +1310,7 @@ Recipes:
                 tags_by_name,
                 tools_by_name,
             )
+        return classified
 
     def _apply_saved_suggestions(self, batch, categories_by_name, tags_by_name, tools_by_name):
         """Use saved answers for recipes whose prompt input hasn't changed; return the rest."""
@@ -1381,7 +1415,7 @@ Recipes:
                 return
             self.log("[retry] Batch failed parsing after retries.")
             self.increment_stat("batch_parse_failures")
-            self.process_batch_with_fallback(
+            if self.process_batch_with_fallback(
                 batch,
                 category_names,
                 tag_names,
@@ -1389,7 +1423,9 @@ Recipes:
                 categories_by_name,
                 tags_by_name,
                 tools_by_name,
-            )
+            ):
+                # The provider answers, one recipe at a time (small local models).
+                self._consecutive_failures = 0
             return
 
         self._consecutive_failures = 0  # reset on success
@@ -1582,9 +1618,17 @@ Recipes:
                 chosen.append(planned)
         self.log(f"[info] {len(chosen)} reviewed recipe(s) to update; {len(exclude)} left out in the review.")
 
-        details = self.with_details([by_slug[str(p["slug"])] for p in chosen])
+        listed = [by_slug[str(p["slug"])] for p in chosen]
+        details = self.with_details(listed)
         self.set_progress_total(len(chosen))
-        for planned, recipe in zip(chosen, details):
+        for planned, summary_row, recipe in zip(chosen, listed, details):
+            if recipe is summary_row:
+                # Not "changed since the preview": it couldn't be read at all.
+                self.log(f"[error] Couldn't read '{recipe.get('slug')}' from Mealie to check it before updating.")
+                self.increment_stat("update_failures")
+                self._record_item(recipe, "error", error="Mealie couldn't be reached to read it.")
+                self.advance_progress(1)
+                continue
             reason = None
             if self._content_key(recipe) != planned.get("content_key"):
                 reason = "The recipe changed after the preview, so its suggestions may not fit any more."

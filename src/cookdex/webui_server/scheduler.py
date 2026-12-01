@@ -28,6 +28,8 @@ _HOUSEKEEPING_INTERVAL_SECONDS = 15 * 60
 _DEFAULT_MISFIRE_GRACE_SECONDS = 60
 _MISSED_INTERVAL_GRACE_SECONDS = 7 * 24 * 60 * 60
 _MISSED_ONCE_GRACE_SECONDS = 30 * 24 * 60 * 60
+# The shortest interval a schedule or automation may repeat at.
+MIN_INTERVAL_SECONDS = 300
 
 
 def _dispatcher_id_for_path(sqlite_path: str) -> str:
@@ -118,6 +120,12 @@ def _iso(value: datetime | None) -> str | None:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _next_run_iso(job) -> str | None:
+    # Jobs added before the scheduler starts (at startup, while automations
+    # are migrated) have no next run time yet.
+    return _iso(getattr(job, "next_run_time", None)) if job else None
 
 
 @dataclass(frozen=True)
@@ -215,7 +223,7 @@ class SchedulerService:
         schedules = self.state.list_schedules()
         for item in schedules:
             job = self.scheduler.get_job(item["schedule_id"])
-            item["next_run_at"] = _iso(job.next_run_time) if job else None
+            item["next_run_at"] = _next_run_iso(job)
         return schedules
 
     def create_schedule(self, payload: SchedulePayload) -> dict[str, Any]:
@@ -290,7 +298,7 @@ class SchedulerService:
                     self.state.set_schedule_validation_error(str(item["schedule_id"]), None)
                     item["validation_error"] = None
                 self._sync_schedule_job(item)
-                self._catch_up_if_missed(item, schedule_data)
+                self._catch_up_if_missed(item, self._anchored(item, schedule_data))
             except Exception as exc:
                 detail = str(exc)
                 self.state.set_schedule_validation_error(str(item["schedule_id"]), detail)
@@ -304,7 +312,9 @@ class SchedulerService:
 
         Jobs are rebuilt in memory at start, and a rebuilt interval trigger
         only looks forward, so a schedule marked "run if missed" gets one
-        catch-up run for its most recent missed time (within a week).
+        catch-up run for its most recent missed time (within a week). Only a
+        time after the schedule was last changed counts, so an edited or
+        re-enabled schedule doesn't run for a time it wasn't set to.
         """
         kind = str(record.get("schedule_kind"))
         if not bool(record.get("enabled")) or kind not in {"interval", "calendar"}:
@@ -315,7 +325,8 @@ class SchedulerService:
         due = last_calendar_time(schedule_data, now) if kind == "calendar" else self.last_due_time(schedule_data, now)
         if due is None:
             return
-        since = self._parse_dt(record.get("last_enqueued_at")) or self._parse_dt(record.get("created_at"))
+        stamps = [self._parse_dt(record.get(key)) for key in ("last_enqueued_at", "updated_at", "created_at")]
+        since = max((stamp for stamp in stamps if stamp is not None), default=None)
         if since is not None and due <= since:
             return
         if (datetime.now(timezone.utc) - due).total_seconds() > _MISSED_INTERVAL_GRACE_SECONDS:
@@ -336,10 +347,21 @@ class SchedulerService:
             return None
         return last
 
+    @classmethod
+    def _anchored(cls, record: dict[str, Any], schedule_data: dict[str, Any]) -> dict[str, Any]:
+        """An interval schedule with no start time counts from its last run, or when it was made.
+
+        Without an anchor, its clock would restart at every server start.
+        """
+        if str(record.get("schedule_kind")) != "interval" or schedule_data.get("start_at"):
+            return schedule_data
+        anchor = record.get("last_enqueued_at") or record.get("created_at")
+        return {**schedule_data, "start_at": anchor} if anchor else schedule_data
+
     def _with_next_run(self, record: dict[str, Any]) -> dict[str, Any]:
         job = self.scheduler.get_job(str(record["schedule_id"]))
         payload = dict(record)
-        payload["next_run_at"] = _iso(job.next_run_time) if job else None
+        payload["next_run_at"] = _next_run_iso(job)
         return payload
 
     def _sync_schedule_job(self, record: dict[str, Any]) -> None:
@@ -350,7 +372,7 @@ class SchedulerService:
             except Exception:
                 pass
             return
-        schedule_data = dict(record["schedule_data"])
+        schedule_data = self._anchored(record, dict(record["schedule_data"]))
         trigger = self._build_trigger(record["schedule_kind"], schedule_data)
         misfire_grace_time = self._resolve_misfire_grace_time(str(record["schedule_kind"]), schedule_data)
         self.scheduler.add_job(
@@ -471,6 +493,11 @@ class SchedulerService:
             self._retire_unknown_task(schedule_id, task_id)
             return
         options = dict(record["options"])
+        if self._still_running(schedule_id):
+            self.runner.record_skipped(
+                task_id, options, "scheduler", "Not run: the last run of this schedule hasn't finished yet.", schedule_id=schedule_id
+            )
+            return
         from .responsible_use import blocked_reason
 
         blocked = blocked_reason(self.state, task_id, options)
@@ -505,3 +532,10 @@ class SchedulerService:
             schedule_id=schedule_id,
         )
         self.state.touch_schedule_enqueue(schedule_id)
+
+    def _still_running(self, schedule_id: str) -> bool:
+        """Whether this schedule's last run is still queued or running."""
+        return any(
+            run.get("schedule_id") == schedule_id and run.get("status") in {"queued", "running"}
+            for run in self.state.list_runs(limit=200)
+        )

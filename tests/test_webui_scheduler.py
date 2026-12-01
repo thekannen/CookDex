@@ -46,17 +46,21 @@ class TestBuildTrigger:
 
     def test_once_full_iso_returns_date_trigger(self, tmp_path):
         svc = _make_service(tmp_path)
-        run_at = (datetime.now() + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")
+        # No offset in the text: the server reads it as UTC.
+        run_at = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")
         trigger = svc._build_trigger("once", {"run_at": run_at})
         assert isinstance(trigger, DateTrigger)
+        assert trigger.run_date > datetime.now(timezone.utc)
 
     def test_once_short_format_normalized(self, tmp_path):
         """datetime-local inputs produce "YYYY-MM-DDTHH:MM" without seconds."""
         svc = _make_service(tmp_path)
-        run_at = (datetime.now() + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
+        # No offset in the text: the server reads it as UTC.
+        run_at = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
         assert len(run_at) == 16  # confirm short format
         trigger = svc._build_trigger("once", {"run_at": run_at})
         assert isinstance(trigger, DateTrigger)
+        assert trigger.run_date > datetime.now(timezone.utc)
 
     def test_once_missing_run_at_raises(self, tmp_path):
         svc = _make_service(tmp_path)
@@ -343,9 +347,9 @@ def test_a_schedule_missed_while_down_runs_once_at_start(tmp_path):
         )
     runner = MagicMock()
     service = SchedulerService(state=state, runner=runner, registry=registry, sqlite_path=str(tmp_path / "state.db"))
-    # created_at is now, after the last due time; pretend it was made before.
+    # created_at is now, after the last due time; pretend it was made (and last changed) before.
     with state._connect() as conn:
-        conn.execute("UPDATE schedules SET created_at = ?;", ("2000-01-01T00:00:00Z",))
+        conn.execute("UPDATE schedules SET created_at = ?, updated_at = ?;", ("2000-01-01T00:00:00Z", "2000-01-01T00:00:00Z"))
     service._restore_from_db()
     assert [call.kwargs["schedule_id"] for call in runner.enqueue.call_args_list] == ["missed"]
 
@@ -353,52 +357,6 @@ def test_a_schedule_missed_while_down_runs_once_at_start(tmp_path):
     runner.reset_mock()
     service._restore_from_db()
     runner.enqueue.assert_not_called()
-
-
-def test_state_db_migrations_are_numbered_and_run_once(tmp_path):
-    import sqlite3
-
-    from cookdex.webui_server import migrations
-
-    db = tmp_path / "state.db"
-    # An older database: created before numbering, with a column missing
-    # and APScheduler's copy of the schedules.
-    conn = sqlite3.connect(db)
-    conn.executescript(
-        "CREATE TABLE users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);"
-        "CREATE TABLE apscheduler_jobs (id TEXT PRIMARY KEY);"
-    )
-    conn.close()
-
-    applied = migrations.migrate(str(db))
-    assert applied == [number for number, _, _ in migrations.MIGRATIONS]
-    conn = sqlite3.connect(db)
-    assert migrations.current_version(conn) == applied[-1]
-    assert {"role", "last_sign_in", "force_password_reset"} <= migrations._columns(conn, "users")
-    assert "warning_text" in migrations._columns(conn, "runs")
-    assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'apscheduler_jobs'").fetchone() is None
-    conn.close()
-    assert migrations.migrate(str(db)) == []
-
-
-def test_a_failed_migration_leaves_the_database_at_the_last_good_version(tmp_path):
-    import sqlite3
-
-    from cookdex.webui_server import migrations
-
-    db = tmp_path / "state.db"
-
-    def broken(conn):
-        conn.execute("CREATE TABLE half_done (x INTEGER);")
-        raise RuntimeError("boom")
-
-    steps = [*migrations.MIGRATIONS, (99, "broken", broken)]
-    with pytest.raises(RuntimeError):
-        migrations.migrate(str(db), steps)
-    conn = sqlite3.connect(db)
-    assert migrations.current_version(conn) == migrations.MIGRATIONS[-1][0]
-    assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'half_done'").fetchone() is None
-    conn.close()
 
 
 def test_calendar_schedules_keep_their_local_time_across_daylight_saving(tmp_path):

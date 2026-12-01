@@ -9,7 +9,7 @@ from typing import Any
 import requests
 
 from ..api_client import MealieApiClient
-from .base import Capability, Collection, Food, ImportOutcome, Label, ProviderError, ProviderInfo, Term, Unit, UnsupportedCapability
+from .base import Capability, Collection, Food, ImportOutcome, Label, ProviderError, ProviderInfo, Term, Unit
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +71,34 @@ def _unscrapable(body: str) -> bool:
     return "unknown error" in lowered or "noresultfound" in lowered or "no result found" in lowered
 
 
+# The Mealie releases CookDex is tested with, oldest and newest (major,
+# minor). README.md shows the same range; a test keeps the two in step.
+TESTED_VERSIONS = ((3, 21), (3, 31))
+_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)")
+
+
+def tested_range_text() -> str:
+    (low_major, low_minor), (high_major, high_minor) = TESTED_VERSIONS
+    return f"{low_major}.{low_minor} to {high_major}.{high_minor}"
+
+
+def untested_version_note(version: str) -> str:
+    """A sentence when *version* is outside the tested range, else "".
+
+    Versions that don't start with a number (a nightly build) aren't judged.
+    """
+    match = _VERSION_RE.match(str(version or "").strip())
+    if not match:
+        return ""
+    found = (int(match.group(1)), int(match.group(2)))
+    if TESTED_VERSIONS[0] <= found <= TESTED_VERSIONS[1]:
+        return ""
+    return (
+        f"CookDex is tested with Mealie {tested_range_text()}, and this is Mealie {version}. "
+        "Most jobs should still work; preview before you apply changes."
+    )
+
+
 class MealieProvider:
     kind = "mealie"
     display_name = "Mealie"
@@ -120,7 +148,8 @@ class MealieProvider:
         except requests.RequestException:
             pass
         return ProviderInfo(kind=self.kind, name=self.display_name, version=version,
-                            user=str(user.get("username") or user.get("email") or ""))
+                            user=str(user.get("username") or user.get("email") or ""),
+                            version_note=untested_version_note(version))
 
     def term_kinds(self) -> list[str]:
         return list(TERM_KINDS)
@@ -237,18 +266,6 @@ class MealieProvider:
             self.client.delete_organizer_item(kind, term_id)
         except requests.RequestException as exc:
             raise _problem(exc, f"deleting a {kind[:-1]}") from exc
-
-    def count_recipes(self) -> int:
-        try:
-            return self.client.count_paginated("/recipes")
-        except requests.RequestException as exc:
-            raise _problem(exc, "counting recipes") from exc
-
-    def import_url(self, url: str) -> str:
-        try:
-            return self.client.scrape_recipe_url(url)
-        except requests.RequestException as exc:
-            raise _problem(exc, "importing a recipe") from exc
 
     def import_recipe_url(self, url: str) -> ImportOutcome:
         paths = list(IMPORT_ENDPOINTS)
@@ -568,7 +585,3 @@ class MealieProvider:
         except requests.RequestException as exc:
             raise _problem(exc, f"counting recipes that use a {field_name}") from exc
         return int(data.get("total") or 0) if isinstance(data, dict) else 0
-
-    def require(self, capability: Capability) -> None:
-        if capability not in CAPABILITIES:
-            raise UnsupportedCapability(capability, self.display_name)

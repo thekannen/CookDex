@@ -8,7 +8,7 @@ import ActivityList from "../activity/ActivityList";
 import RunSheet from "../activity/RunSheet";
 import { jobInfo } from "../tools/catalog.mjs";
 import WorkflowBuilder from "./WorkflowBuilder";
-import { describeWorkflow, localTimeZone, stepNote, stepTitle, triggerFromChoice, choiceFromTrigger } from "./workflow.mjs";
+import { describeWorkflow, localTimeZone, startFromNow, stepNote, stepTitle } from "./workflow.mjs";
 
 // Automations: jobs strung together into workflows that run on their own.
 // The list says what each one does in a sentence; the builder edits one.
@@ -17,7 +17,11 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
   const automations = useQuery({ queryKey: ["automations"], queryFn: () => api("/automations") });
   const [editing, setEditing] = useState(null); // automation, or {} for a new one
   const [openRun, setOpenRun] = useState(null);
-  const refresh = (data) => queryClient.setQueryData(["automations"], data);
+  const refresh = (data) => {
+    queryClient.setQueryData(["automations"], data);
+    // Each timed automation is backed by a schedule; the classic page lists them.
+    queryClient.invalidateQueries({ queryKey: ["schedules"] });
+  };
 
   // Owners are asked once before an automation may change Mealie on its own.
   function withApproval(name, send) {
@@ -29,6 +33,8 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
           confirmLabel: "Allow",
           danger: false,
           action: () => send(true).then(resolve, reject),
+          // Cancelled: nothing was saved, and the page must not stay busy.
+          onCancel: () => resolve(null),
         });
       });
     });
@@ -52,13 +58,19 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
     mutationFn: (item) =>
       withApproval(item.name, (allow) => {
         const turningOn = !item.enabled;
-        const trigger = turningOn && item.trigger?.type === "interval" ? triggerFromChoice(choiceFromTrigger(item.trigger)) : null;
+        const interval = turningOn && item.trigger?.type === "interval";
         return api(`/automations/${item.id}/enabled`, {
           method: "POST",
-          body: { enabled: turningOn, start_at: trigger?.start_at || null, timezone: localTimeZone(), allow_changes: allow },
+          body: { enabled: turningOn, start_at: interval ? startFromNow(Number(item.trigger.seconds) || 3600) : null, timezone: localTimeZone(), allow_changes: allow },
         });
       }),
     onSuccess: (data) => data && refresh(data),
+    onError: (exc) => onError?.(exc),
+  });
+
+  const dismiss = useMutation({
+    mutationFn: (item) => api(`/automations/${item.id}/notices/dismiss`, { method: "POST" }),
+    onSuccess: (data) => refresh(data),
     onError: (exc) => onError?.(exc),
   });
 
@@ -71,20 +83,34 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
     onError: (exc) => onError?.(exc),
   });
 
-  async function runNow(item, preview) {
-    try {
-      const run = await api(`/automations/${item.id}/run`, { method: "POST", body: { preview, confirmed: isOwner } });
+  const run = useMutation({
+    mutationFn: ({ item, preview }) => api(`/automations/${item.id}/run`, { method: "POST", body: { preview, confirmed: isOwner } }),
+    onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["runs"] });
-      setOpenRun(run.run_id);
-    } catch (exc) {
-      onError?.(exc);
+      setOpenRun(created.run_id);
+    },
+    onError: (exc) => onError?.(exc),
+  });
+
+  function runNow(item, preview) {
+    if (preview) {
+      run.mutate({ item, preview });
+      return;
     }
+    // A live run changes Mealie, so it asks first, like every other live run.
+    onConfirm({
+      title: `Run “${item.name}” now?`,
+      message: "Its steps apply their changes to Mealie now, not as a preview.",
+      confirmLabel: "Run now",
+      danger: false,
+      action: () => run.mutate({ item, preview: false }),
+    });
   }
 
   const items = automations.data?.items || [];
   const standard = items.filter((item) => item.builtin);
   const mine = items.filter((item) => !item.builtin);
-  const busy = save.isPending || toggle.isPending || remove.isPending;
+  const busy = save.isPending || toggle.isPending || remove.isPending || run.isPending || dismiss.isPending;
   const card = (item) => (
     <AutomationCard
       key={item.id}
@@ -94,6 +120,7 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
       isOwner={isOwner}
       onToggle={() => toggle.mutate(item)}
       onEdit={() => setEditing(item)}
+      onDismiss={() => dismiss.mutate(item)}
       onRun={(preview) => runNow(item, preview)}
       onRemove={() =>
         onConfirm({
@@ -175,7 +202,13 @@ export default function AutomationsPage({ tasks, isOwner, taskTitle, canApplyTas
   );
 }
 
-function AutomationCard({ item, taskTitle, busy, isOwner, onToggle, onEdit, onRun, onRemove, onOpenRun }) {
+// Notes about changes CookDex made to an automation itself, while upgrading.
+const NOTICE_TEXT = {
+  no_cleanups: "CookDex changed this automation so it no longer deletes, renames or merges. The rest of its maintenance still runs.",
+  slowed: "CookDex slowed this automation to every 5 minutes, the shortest gap it allows now.",
+};
+
+function AutomationCard({ item, taskTitle, busy, isOwner, onToggle, onEdit, onDismiss, onRun, onRemove, onOpenRun }) {
   const last = item.last_run;
   const timed = item.trigger?.type && item.trigger.type !== "manual";
   return (
@@ -214,7 +247,25 @@ function AutomationCard({ item, taskTitle, busy, isOwner, onToggle, onEdit, onRu
             );
           })}
         </ol>
-        {item.needs_approval ? (
+        {(item.notices || []).filter((code) => NOTICE_TEXT[code]).map((code) => (
+          <p key={code} className="tiny routine-writes">
+            <Icon name="info" /> {NOTICE_TEXT[code]}
+            {code === "no_cleanups" && item.approval_withdrawn
+              ? ` It won't run on its own until ${isOwner ? "you approve it: edit and save it." : "an owner approves it."}`
+              : ""}{" "}
+            {isOwner ? (
+              <button type="button" className="link-inline" onClick={onDismiss} disabled={busy}>
+                Dismiss
+              </button>
+            ) : null}
+          </p>
+        ))}
+        {item.approval_withdrawn && !(item.notices || []).includes("no_cleanups") ? (
+          <p className="tiny danger-text routine-writes">
+            <Icon name="shield" /> Its approval to change Mealie was withdrawn, so it won't run on its own.{" "}
+            {isOwner ? "Edit and save it to approve it again." : "An owner has to approve it again."}
+          </p>
+        ) : item.needs_approval ? (
           <p className="tiny routine-writes">
             <Icon name="shield" /> {isOwner ? "You'll be asked to approve it changing Mealie on its own." : "Changes Mealie, so an owner has to turn it on."}
           </p>

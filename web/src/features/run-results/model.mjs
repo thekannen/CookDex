@@ -2,20 +2,32 @@
 // review UI shows, and turns a person's selections back into an apply plan.
 // Pure functions, so they can be tested without a browser.
 
+import { plural } from "../../plural.mjs";
+
 export const REVIEWABLE_TASKS = new Set(["clean-recipes", "tag-categorize"]);
 
 /**
- * The job to apply a reviewed preview with: the run's own job, or, for an
- * automation, its reviewable step. Returns { task_id, options } or null.
+ * The jobs a reviewed preview can be applied with: the run's own job, or, for
+ * an automation, each of its reviewable steps (Clean Recipes and Tag &
+ * Categorize are reviewed and applied one at a time). Returns
+ * [{ task_id, options }].
  */
-export function reviewTarget(run) {
-  if (!run) return null;
-  if (REVIEWABLE_TASKS.has(run.task_id)) return { task_id: run.task_id, options: run.options || {} };
+export function reviewTargets(run) {
+  if (!run) return [];
+  if (REVIEWABLE_TASKS.has(run.task_id)) return [{ task_id: run.task_id, options: run.options || {} }];
   const steps = run.options?.workflow?.steps || [];
-  const step = steps.find((item) => REVIEWABLE_TASKS.has(item.task_id));
-  if (!step) return null;
-  const { backup_first: _ignored, ...options } = step.options || {};
-  return { task_id: step.task_id, options: { ...options, dry_run: true } };
+  const targets = [];
+  for (const step of steps) {
+    if (!REVIEWABLE_TASKS.has(step.task_id) || targets.some((target) => target.task_id === step.task_id)) continue;
+    const { backup_first: _ignored, ...options } = step.options || {};
+    targets.push({ task_id: step.task_id, options: { ...options, dry_run: true } });
+  }
+  return targets;
+}
+
+/** The first job a reviewed preview can be applied with, or null. */
+export function reviewTarget(run) {
+  return reviewTargets(run)[0] || null;
 }
 
 /** Whether a run only previewed changes. */
@@ -41,10 +53,6 @@ export const DELETE_GROUP_COPY = {
     hint: "Same source as another recipe. The most complete copy is kept; removed ones stay in Recently deleted for a while.",
   },
 };
-
-function plural(count, one, many) {
-  return `${count} ${count === 1 ? one : many}`;
-}
 
 // Group the recorded items. Later entries for the same slug win, so a
 // pipeline that re-reports an item shows its final state.
@@ -114,6 +122,16 @@ export function hasItems(collected) {
   return renames.length > 0 || categorize.length > 0 || DELETE_GROUP_ORDER.some((group) => deleteGroups[group].length > 0);
 }
 
+// What "Select all" on the renames ticks: planned renames, minus recipes
+// removed in this batch, and minus name clashes, which need a decision (one
+// already ticked by hand stays in, so "Select none" can untick it).
+export function renameSelectAllKeys(renames, selected) {
+  return renames
+    .filter((item) => item.status === "planned" && !selected.has(`delete:${item.slug}`))
+    .filter((item) => !item.conflict || selected.has(`rename:${item.slug}`))
+    .map((item) => `rename:${item.slug}`);
+}
+
 // Items a preview selects before the person changes anything. Review
 // candidates start unselected: they need a human decision.
 export function defaultSelection(collected) {
@@ -135,16 +153,30 @@ export function defaultSelection(collected) {
 
 // What one categorize item adds, e.g. "Adds Category: Dinner · Tags: Quick, Weeknight".
 // Applied items say what was added; planned ones what would be.
-export function describeCategorize(item) {
+// "Category: Dinner · Tags: Quick, Weeknight" from { categories, tags, tools }.
+function taxonomyParts(lists) {
   const parts = [];
   for (const [field, one, many] of [["categories", "Category", "Categories"], ["tags", "Tag", "Tags"], ["tools", "Tool", "Tools"]]) {
-    const names = Array.isArray(item?.[field]) ? item[field] : [];
+    const names = (Array.isArray(lists?.[field]) ? lists[field] : []).filter(Boolean);
     if (names.length) parts.push(`${names.length === 1 ? one : many}: ${names.join(", ")}`);
   }
-  if (!parts.length) return "";
+  return parts.join(" · ");
+}
+
+export function describeCategorize(item) {
+  const parts = taxonomyParts(item);
+  if (!parts) return "";
   const done = item.status === "applied";
   const verb = item.replace ? (done ? "Set" : "Sets") : done ? "Added" : "Adds";
-  return `${verb} ${parts.join(" · ")}`;
+  return `${verb} ${parts}`;
+}
+
+// What "Re-categorize All" takes off a recipe, e.g. "Removes Tags: Old, Stale".
+// The categorizer lists it in `removed` as { categories, tags, tools }.
+export function describeRemoved(item) {
+  const parts = taxonomyParts(item?.removed);
+  if (!parts) return "";
+  return `${item.status === "applied" ? "Removed" : "Removes"} ${parts}`;
 }
 
 // Applied runs list what needs a look first: failures, then skips, then the rest.

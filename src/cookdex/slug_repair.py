@@ -24,7 +24,6 @@ Usage
 from __future__ import annotations
 
 import argparse
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -33,12 +32,12 @@ from uuid import UUID
 from slugify import slugify
 
 from .api_client import MealieApiClient
-from .config import resolve_mealie_api_key, resolve_mealie_url
+from .config import preview_only
 from .db_client import wants_db
-from .reporting import emit_summary
+from .reporting import emit_summary, safe_print
 
 
-def _make_slug(name: str) -> str:
+def mealie_slug(name: str) -> str:
     """Generate a slug matching Mealie's create_recipe_slug()."""
     s = slugify(name)
     if len(s) > 250:
@@ -46,23 +45,15 @@ def _make_slug(name: str) -> str:
     return s
 
 
-def _safe_print(text: str) -> None:
-    """Print text safely on Windows terminals that choke on Unicode."""
-    try:
-        print(text, flush=True)
-    except UnicodeEncodeError:
-        print(text.encode("ascii", errors="replace").decode(), flush=True)
-
-
 def scan_mismatches(
     client: MealieApiClient, recipes: list[dict[str, Any]] | None = None
 ) -> tuple[int, list[dict[str, Any]]]:
     """Return (total_count, mismatches) for *recipes*, fetching them if not given."""
     if recipes is None:
-        _safe_print("[info] Fetching all recipes from Mealie...")
+        safe_print("[info] Fetching all recipes from Mealie...")
         recipes = client.get_recipes()
     total = len(recipes)
-    _safe_print(f"[info] Scanning {total} recipes for slug mismatches...")
+    safe_print(f"[info] Scanning {total} recipes for slug mismatches...")
 
     mismatches: list[dict[str, Any]] = []
     for r in recipes:
@@ -72,7 +63,7 @@ def scan_mismatches(
         if not name or not db_slug:
             continue
 
-        expected_slug = _make_slug(name)
+        expected_slug = mealie_slug(name)
         if expected_slug and expected_slug != db_slug:
             mismatches.append({
                 "id": recipe_id,
@@ -116,12 +107,12 @@ def apply_db_fixes(mismatches: list[dict[str, Any]]) -> tuple[int, int, int]:
             gid = group_of.get(rid)
             if gid is None:
                 failed += 1
-                _safe_print(f"[error] {m['db_slug']}: not found in the database")
+                safe_print(f"[error] {m['db_slug']}: not found in the database")
                 continue
             # Skip if the target slug already belongs to a different recipe.
             if (gid, expected) in taken and expected != m["db_slug"]:
                 skipped += 1
-                _safe_print(
+                safe_print(
                     f"[skip] {idx}/{total} {expected} "
                     f"already exists (collision with another recipe)"
                 )
@@ -138,13 +129,13 @@ def apply_db_fixes(mismatches: list[dict[str, Any]]) -> tuple[int, int, int]:
                 taken.add((gid, expected))
                 applied += 1
                 elapsed = time.monotonic() - t0
-                _safe_print(
+                safe_print(
                     f"[ok] {idx}/{total} {expected} "
                     f"was={m['db_slug']} duration={elapsed:.2f}s"
                 )
             except Exception as exc:
                 failed += 1
-                _safe_print(f"[error] {m['db_slug']}: {exc}")
+                safe_print(f"[error] {m['db_slug']}: {exc}")
 
     return applied, skipped, failed
 
@@ -203,10 +194,10 @@ def apply_api_fixes(client: MealieApiClient, mismatches: list[dict[str, Any]], w
         ):
             if ok:
                 applied += 1
-                _safe_print(f"[ok] {idx}/{total} {m['expected_slug']} was={m['db_slug']}")
+                safe_print(f"[ok] {idx}/{total} {m['expected_slug']} was={m['db_slug']}")
             else:
                 failed += 1
-                _safe_print(f"[error] {idx}/{total} {m['db_slug']}: {why}")
+                safe_print(f"[error] {idx}/{total} {m['db_slug']}: {why}")
     return applied, failed
 
 
@@ -224,18 +215,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    dry_run = not args.apply
+    dry_run = preview_only(args.apply)
     use_db = wants_db(args.use_db)
-    _safe_print(f"[start] Slug Repair -- dry_run={dry_run}" + (" via database" if use_db and not dry_run else ""))
+    safe_print(f"[start] Slug Repair -- dry_run={dry_run}" + (" via database" if use_db and not dry_run else ""))
 
-    mealie_url = resolve_mealie_url()
-    api_key = resolve_mealie_api_key()
-    if not mealie_url or not api_key:
-        _safe_print("[error] MEALIE_URL and MEALIE_API_KEY must be set.")
-        sys.exit(1)
-
-    client = MealieApiClient(mealie_url, api_key, timeout_seconds=60, retries=3, backoff_seconds=0.4)
-    _safe_print("[info] Fetching all recipes from Mealie...")
+    client = MealieApiClient.from_env()
+    safe_print("[info] Fetching all recipes from Mealie...")
     recipes = client.get_recipes()
     total_recipes, mismatches = scan_mismatches(client, recipes)
     summary: dict[str, Any] = {
@@ -244,41 +229,41 @@ def main(argv: list[str] | None = None) -> int:
         "Mismatches": len(mismatches),
     }
     if not mismatches:
-        _safe_print("[done] Every recipe's slug matches its name.")
+        safe_print("[done] Every recipe's slug matches its name.")
         emit_summary(summary)
         return 0
 
     taken = {str(r.get("slug") or "") for r in recipes} - {m["db_slug"] for m in mismatches}
     fixable, blocked = split_collisions(mismatches, taken)
-    _safe_print(
+    safe_print(
         f"[info] {len(mismatches)} of {total_recipes} recipes have a slug that doesn't match their name"
         + (f"; {len(blocked)} can't change because another recipe already has that slug" if blocked else "")
     )
     for m in blocked:
-        _safe_print(f"[skip] {m['db_slug']}: {m['expected_slug']} belongs to another recipe")
+        safe_print(f"[skip] {m['db_slug']}: {m['expected_slug']} belongs to another recipe")
     if blocked:
         summary["Skipped (slug taken)"] = len(blocked)
 
     if dry_run:
         for idx, m in enumerate(fixable, 1):
-            _safe_print(f"[plan] {idx}/{len(fixable)} would change {m['db_slug']} -> {m['expected_slug']}")
+            safe_print(f"[plan] {idx}/{len(fixable)} would change {m['db_slug']} -> {m['expected_slug']}")
         summary["Mode"] = "Scan only (dry run)"
         emit_summary(summary)
         return 0
 
     if use_db:
-        _safe_print(f"[info] Fixing {len(fixable)} through the database...")
+        safe_print(f"[info] Fixing {len(fixable)} through the database...")
         try:
             applied, skipped, failed = apply_db_fixes(fixable)
         except Exception as exc:
-            _safe_print(f"[warn] Couldn't reach the database ({type(exc).__name__}); fixing through Mealie's API instead.")
+            safe_print(f"[warn] Couldn't reach the database ({type(exc).__name__}); fixing through Mealie's API instead.")
             use_db = False
         else:
             summary.update({"Applied": applied, "Failed": failed})
             if skipped:
                 summary["Skipped (slug taken)"] = summary.get("Skipped (slug taken)", 0) + skipped
     if not use_db:
-        _safe_print(f"[info] Fixing {len(fixable)} through Mealie's API...")
+        safe_print(f"[info] Fixing {len(fixable)} through Mealie's API...")
         applied, failed = apply_api_fixes(client, fixable)
         summary.update({"Applied": applied, "Failed": failed})
     emit_summary(summary)

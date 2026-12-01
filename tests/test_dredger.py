@@ -162,7 +162,7 @@ class TestDredgerStoreSites:
 
     def test_update(self, store):
         site_id = store.add_site("https://example.com")
-        assert store.update_site(site_id, enabled=False)
+        assert store.set_site_enabled(site_id, False)
         sites = store.get_all_sites()
         assert sites[0]["enabled"] == 0
 
@@ -174,7 +174,7 @@ class TestDredgerStoreSites:
     def test_get_enabled_sites(self, store):
         store.add_site("https://enabled.example.com")
         disabled_id = store.add_site("https://disabled.example.com")
-        store.update_site(disabled_id, enabled=False)
+        store.set_site_enabled(disabled_id, False)
         enabled = store.get_enabled_sites()
         assert len(enabled) == 1
         assert enabled[0] == "https://enabled.example.com"
@@ -193,13 +193,6 @@ class TestDredgerStoreSites:
         inserted = store.seed_defaults([{"url": "https://new.com"}])
         assert inserted == 0
         assert store.sites_count() == 1
-
-    def test_seed_force_replaces(self, store):
-        store.add_site("https://existing.example.com")
-        inserted = store.seed_defaults([{"url": "https://new.example.com"}], force=True)
-        assert inserted == 1
-        sites = store.get_enabled_sites()
-        assert sites == ["https://new.example.com"]
 
 
 # ---------------------------------------------------------------------------
@@ -380,6 +373,23 @@ def test_rate_limiter_accepts_decimal_robotparser_crawl_delay(monkeypatch):
     assert limiter._get_crawl_delay("example.com") == 2.5
 
 
+def test_rate_limiter_shares_one_delay_between_www_and_bare_host(monkeypatch):
+    monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
+    asked: list[str] = []
+    slept: list[float] = []
+    limiter = RateLimiter(default_delay=5.0)
+    monkeypatch.setattr(
+        "cookdex.recipe_dredger.rate_limiter.read_robots_txt", lambda _session, url: asked.append(url)
+    )
+    monkeypatch.setattr("cookdex.recipe_dredger.rate_limiter.time.sleep", slept.append)
+
+    limiter.wait_if_needed("https://www.example.com/a")
+    limiter.wait_if_needed("https://example.com/b")
+
+    assert asked == ["https://www.example.com/robots.txt"]
+    assert len(slept) == 1
+
+
 def test_crawler_filters_private_urls_from_sitemaps(store, monkeypatch):
     monkeypatch.setattr("cookdex.url_security.socket.getaddrinfo", _fake_getaddrinfo)
     xml = """
@@ -390,7 +400,7 @@ def test_crawler_filters_private_urls_from_sitemaps(store, monkeypatch):
     """
     crawler = SitemapCrawler(_FakeSession(_FakeResponse(200, xml)), store)
 
-    urls = crawler.fetch_sitemap_urls("https://example.com/sitemap.xml")
+    urls = crawler._collect_sitemap_urls("https://example.com/sitemap.xml", 0, [])
 
     assert urls == ["https://example.com/recipe"]
 
@@ -533,6 +543,9 @@ class _SuccessfulImporter:
     def __init__(self, *_args, **_kwargs) -> None:
         pass
 
+    def load_source_index(self, **_kwargs) -> None:
+        pass
+
     def import_recipe(self, _url: str):
         return True, None, False
 
@@ -603,6 +616,22 @@ def test_dredger_dry_run_does_not_persist_rejects(store, monkeypatch):
 
     assert store.rejected_count() == 0
     assert not store.is_known("https://example.com/recipe")
+
+
+def test_dredger_bad_number_settings_fall_back_to_defaults_with_a_warning(store, monkeypatch, capsys):
+    store.add_site("https://example.com")
+    _patch_dredger_runtime(monkeypatch, store, _RecipeVerifier)
+    monkeypatch.setenv("DREDGER_CRAWL_DELAY", "slow")
+    monkeypatch.setenv("DREDGER_CACHE_EXPIRY_DAYS", "1.5")
+    delays: list[float] = []
+    monkeypatch.setattr(dredger_main, "RateLimiter", lambda default_delay: delays.append(default_delay) or _NoopRateLimiter())
+
+    assert dredger_main.run(_dredger_args(dry_run=True)) == 0
+
+    out = capsys.readouterr().out
+    assert delays == [2.0]
+    assert "[warn] DREDGER_CRAWL_DELAY='slow' isn't a valid number; using 2.0." in out
+    assert "[warn] DREDGER_CACHE_EXPIRY_DAYS='1.5' isn't a valid number; using 7." in out
 
 
 # ---------------------------------------------------------------------------
@@ -835,17 +864,7 @@ def test_dredger_state_moves_out_of_state_db_once(tmp_path):
 import requests  # noqa: E402
 
 from cookdex.recipe_dredger.importer import ImportManager, build_import_provider  # noqa: E402
-
-
-class _Resp:
-    def __init__(self, status_code, payload=None, text=""):
-        self.status_code = status_code
-        self._payload = payload
-        self.text = text
-        self.url = ""
-
-    def json(self):
-        return self._payload
+from tests.fakes import FakeResponse  # noqa: E402
 
 
 def _importer(monkeypatch, store, handler, *, precheck=False, url="http://mealie:9000"):
@@ -862,14 +881,14 @@ def _importer(monkeypatch, store, handler, *, precheck=False, url="http://mealie
 
 
 def test_import_uses_the_api_path_once(monkeypatch, store):
-    manager, calls = _importer(monkeypatch, store, lambda m, u, **k: _Resp(201, "slug"), url="http://mealie:9000/api/")
+    manager, calls = _importer(monkeypatch, store, lambda m, u, **k: FakeResponse(201, "slug"), url="http://mealie:9000/api/")
     assert manager.import_recipe("https://example.com/soup") == (True, None, False)
     assert calls == [("POST", "http://mealie:9000/api/recipes/create/url")]
 
 
 def test_import_falls_back_to_the_older_endpoint(monkeypatch, store):
     def handler(method, url, **kwargs):
-        return _Resp(404) if url.endswith("/create/url") else _Resp(201, "slug")
+        return FakeResponse(404) if url.endswith("/create/url") else FakeResponse(201, "slug")
 
     manager, calls = _importer(monkeypatch, store, handler)
     assert manager.import_recipe("https://example.com/soup")[0] is True
@@ -879,7 +898,7 @@ def test_import_falls_back_to_the_older_endpoint(monkeypatch, store):
 
 
 def test_import_reports_conflict_as_duplicate(monkeypatch, store):
-    manager, _ = _importer(monkeypatch, store, lambda m, u, **k: _Resp(409))
+    manager, _ = _importer(monkeypatch, store, lambda m, u, **k: FakeResponse(409))
     assert manager.import_recipe("https://example.com/soup") == (False, "duplicate", False)
 
 
@@ -894,7 +913,7 @@ def test_import_timeout_is_transient(monkeypatch, store):
 
 
 def test_import_permanent_mealie_500_is_not_retried(monkeypatch, store):
-    manager, _ = _importer(monkeypatch, store, lambda m, u, **k: _Resp(500, text="Unknown Error"))
+    manager, _ = _importer(monkeypatch, store, lambda m, u, **k: FakeResponse(500, text="Unknown Error"))
     ok, error, transient = manager.import_recipe("https://example.com/soup")
     assert (ok, transient) == (False, False)
     assert "Unknown Error" in error
@@ -903,8 +922,8 @@ def test_import_permanent_mealie_500_is_not_retried(monkeypatch, store):
 def test_import_skips_sources_already_in_mealie(monkeypatch, store):
     def handler(method, url, **kwargs):
         if method == "GET":
-            return _Resp(200, {"items": [{"orgURL": "https://www.example.com/soup/"}], "next": None})
-        return _Resp(201, "slug")
+            return FakeResponse(200, {"items": [{"orgURL": "https://www.example.com/soup/"}], "next": None})
+        return FakeResponse(201, "slug")
 
     manager, calls = _importer(monkeypatch, store, handler, precheck=True)
     assert manager.import_recipe("https://example.com/soup") == (False, "duplicate", False)
@@ -1218,7 +1237,7 @@ def test_gzip_sitemap_is_read(store, monkeypatch):
     url = "https://example.com/sitemap.xml.gz"
     crawler = SitemapCrawler(_FakeSession(_BytesResponse(200, gzip.compress(xml), url=url)), store)
 
-    assert crawler.fetch_sitemap_urls(url) == ["https://example.com/soup"]
+    assert crawler._collect_sitemap_urls(url, 0, []) == ["https://example.com/soup"]
 
 
 def test_oversized_gzip_sitemap_is_refused(store, monkeypatch):
@@ -1232,7 +1251,7 @@ def test_oversized_gzip_sitemap_is_refused(store, monkeypatch):
     url = "https://example.com/sitemap.xml.gz"
     crawler = SitemapCrawler(_FakeSession(_BytesResponse(200, gzip.compress(xml), url=url)), store)
 
-    assert crawler.fetch_sitemap_urls(url) == []
+    assert crawler._collect_sitemap_urls(url, 0, []) == []
 
 
 def test_per_site_limit_of_zero_means_no_limit(store, monkeypatch):

@@ -29,6 +29,13 @@ step()  { echo -e "\n${BOLD}── Step $1 ──${RESET}"; }
 KEY_NAME="cookdex_mealie"
 KEY_PATH="$HOME/.ssh/$KEY_NAME"
 CONTAINER_KEY_PATH="/app/.ssh/$KEY_NAME"
+DEFAULT_SSH_USER="cookdex-tunnel"
+DB_PORT=5432
+# What the key may do on the Mealie host: forward to the database port, and no
+# terminal, agent or X11. Both names are listed because sshd compares them as
+# text, and CookDex may ask for either. "restrict" doesn't stop commands, so
+# the user itself should have no special rights.
+KEY_OPTIONS="restrict,port-forwarding,permitopen=\"127.0.0.1:$DB_PORT\",permitopen=\"localhost:$DB_PORT\""
 COMPOSE_FILES=("compose.yaml" "compose.yml" "compose.ghcr.yml" "docker-compose.yaml" "docker-compose.yml")
 
 # ── Find CookDex directory ──────────────────────────────────────
@@ -65,6 +72,66 @@ find_state_db() {
   done
   echo ""
 }
+
+# Replace a file with what a filter (sed, awk) makes of it. Works the same
+# with GNU and BSD tools (macOS has no "sed -i" without a suffix), and
+# writing back over the file keeps its owner and permissions.
+rewrite_file() {
+  local file="$1"
+  shift
+  local tmp
+  tmp="$(mktemp "${file}.XXXXXX")"
+  if "$@" < "$file" > "$tmp"; then
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+# The public half of the key, made from the private key when only that is there.
+ensure_public_key() {
+  local key="$1"
+  if [ ! -f "${key}.pub" ]; then
+    info "No ${key}.pub; making it from the private key..."
+    ssh-keygen -y -f "$key" > "${key}.pub"
+    ok "Created ${key}.pub"
+  fi
+}
+
+# Mount the key into the container: uncomment a line naming it, or add one
+# after the last /app volume.
+add_key_volume() {
+  local compose="$1"
+  if grep -q "$KEY_NAME" "$compose" 2>/dev/null; then
+    if grep -qE '^[[:space:]]*#.*'"$KEY_NAME" "$compose" 2>/dev/null; then
+      info "Uncommenting SSH key volume in $compose..."
+      rewrite_file "$compose" sed 's|^\([[:space:]]*\)#[[:space:]]*\(- .*'"$KEY_NAME"'.*\)|\1\2|'
+      ok "Volume mount enabled"
+    else
+      ok "SSH key volume already enabled"
+    fi
+    return
+  fi
+  info "Adding SSH key volume to $compose..."
+  local last_line indent
+  last_line=$(grep -n '^[[:space:]]*-.*:/app/' "$compose" | tail -1 | cut -d: -f1)
+  if [ -n "$last_line" ]; then
+    indent=$(sed -n "${last_line}p" "$compose" | sed 's/^\([[:space:]]*\).*/\1/')
+    rewrite_file "$compose" awk -v n="$last_line" -v line="${indent}- ${KEY_PATH}:${CONTAINER_KEY_PATH}:ro" \
+      '{ print } NR == n { print line }'
+    ok "Volume mount added"
+  else
+    warn "Could not find volumes section. Add this line manually under volumes:"
+    echo "      - ${KEY_PATH}:${CONTAINER_KEY_PATH}:ro"
+  fi
+}
+
+# tests/test_setup_db_tunnel.py sources the script for the functions above.
+if [ "${COOKDEX_TUNNEL_FUNCTIONS_ONLY:-}" = 1 ]; then
+  return 0
+fi
 
 # ── Welcome ─────────────────────────────────────────────────────
 echo ""
@@ -110,11 +177,15 @@ fi
 
 echo ""
 echo -e "Enter the ${BOLD}SSH username${RESET} on that machine."
-echo -e "${DIM}This user needs to be able to run 'docker' commands on the Mealie host.${RESET}"
+echo -e "${DIM}Use a user made only for this, with no sudo and not in the docker group.${RESET}"
+echo -e "${DIM}To create one, run these on the Mealie host:${RESET}"
 echo ""
-echo -e -n "${BOLD}SSH user${RESET} ${DIM}(default: root)${RESET}: "
+echo "      sudo useradd --create-home --shell /bin/sh $DEFAULT_SSH_USER"
+echo "      sudo passwd $DEFAULT_SSH_USER"
+echo ""
+echo -e -n "${BOLD}SSH user${RESET} ${DIM}(default: $DEFAULT_SSH_USER)${RESET}: "
 read -r SSH_USER
-SSH_USER="${SSH_USER:-root}"
+SSH_USER="${SSH_USER:-$DEFAULT_SSH_USER}"
 
 ok "Will connect as ${BOLD}$SSH_USER@$MEALIE_HOST${RESET}"
 
@@ -130,19 +201,33 @@ else
   ssh-keygen -t ed25519 -f "$KEY_PATH" -N "" -q
   ok "Created $KEY_PATH"
 fi
+ensure_public_key "$KEY_PATH"
 
 echo ""
 info "Copying public key to $SSH_USER@$MEALIE_HOST..."
-echo -e "${DIM}You'll be asked for $SSH_USER's password — this is the only time.${RESET}"
+echo -e "${DIM}You may be asked for $SSH_USER's password.${RESET}"
 echo ""
 
-if ssh-copy-id -i "${KEY_PATH}.pub" "$SSH_USER@$MEALIE_HOST" 2>/dev/null; then
-  ok "Public key installed"
+# ssh-copy-id can't add options, so the line is written here. Any earlier line
+# for this key is replaced: sshd uses the first one that matches.
+AUTH_LINE="$KEY_OPTIONS $(cat "${KEY_PATH}.pub")"
+read -r _ KEY_BLOB KEY_COMMENT < "${KEY_PATH}.pub"
+REMOTE_INSTALL="umask 077; mkdir -p ~/.ssh && cd ~/.ssh && touch authorized_keys \
+  && { grep -vF '$KEY_BLOB' authorized_keys > authorized_keys.cookdex; [ \$? -le 1 ]; } \
+  && cat >> authorized_keys.cookdex && cat authorized_keys.cookdex > authorized_keys \
+  && rm authorized_keys.cookdex && chmod 700 . && chmod 600 authorized_keys"
+
+if printf '%s\n' "$AUTH_LINE" | ssh -i "$KEY_PATH" "$SSH_USER@$MEALIE_HOST" "$REMOTE_INSTALL"; then
+  ok "Public key installed (limited to port $DB_PORT)"
 else
-  warn "ssh-copy-id failed. Trying manual method..."
-  cat "${KEY_PATH}.pub" | ssh "$SSH_USER@$MEALIE_HOST" \
-    "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
-  ok "Public key installed (manual method)"
+  err "Could not install the key. Add this line to ~$SSH_USER/.ssh/authorized_keys on the Mealie host, then run this script again:"
+  echo "      $AUTH_LINE"
+  exit 1
+fi
+
+if [ "$SSH_USER" != "root" ]; then
+  echo -e "${DIM}Earlier versions of this script used root. If you ran one, remove the${RESET}"
+  echo -e "${DIM}'$KEY_COMMENT' key from /root/.ssh/authorized_keys on the Mealie host.${RESET}"
 fi
 
 echo ""
@@ -158,27 +243,7 @@ fi
 # ── Step 3: Volume mount ────────────────────────────────────────
 step "3/5: Docker Volume Mount"
 
-if grep -q "$KEY_NAME" "$COMPOSE_FILE" 2>/dev/null; then
-  if grep -qE '^\s*#.*'"$KEY_NAME" "$COMPOSE_FILE" 2>/dev/null; then
-    info "Uncommenting SSH key volume in $COMPOSE_FILE..."
-    sed -i 's|^\(\s*\)#\s*\(- .*'"$KEY_NAME"'.*\)|\1\2|' "$COMPOSE_FILE"
-    ok "Volume mount enabled"
-  else
-    ok "SSH key volume already enabled"
-  fi
-else
-  info "Adding SSH key volume to $COMPOSE_FILE..."
-  # Find the last volume line and append after it
-  LAST_VOL_LINE=$(grep -n '^\s*-.*:/app/' "$COMPOSE_FILE" | tail -1 | cut -d: -f1)
-  if [ -n "$LAST_VOL_LINE" ]; then
-    INDENT=$(sed -n "${LAST_VOL_LINE}p" "$COMPOSE_FILE" | sed 's/\(^\s*\).*/\1/')
-    sed -i "${LAST_VOL_LINE}a\\${INDENT}- ${KEY_PATH}:${CONTAINER_KEY_PATH}:ro" "$COMPOSE_FILE"
-    ok "Volume mount added"
-  else
-    warn "Could not find volumes section. Add this line manually under volumes:"
-    echo "      - ${KEY_PATH}:${CONTAINER_KEY_PATH}:ro"
-  fi
-fi
+add_key_volume "$COMPOSE_FILE"
 
 # ── Step 4: Save settings to CookDex ───────────────────────────
 step "4/5: Configure CookDex Settings"
@@ -260,9 +325,13 @@ echo ""
 echo -e "  ${BOLD}Last step:${RESET}"
 echo ""
 echo -e "  1. Open CookDex in your browser"
-echo -e "  2. Go to ${BOLD}Settings${RESET} → click ${BOLD}Auto-detect DB${RESET}"
-echo -e "  3. Click ${BOLD}Apply Changes${RESET}, then ${BOLD}Test DB${RESET} to confirm"
+echo -e "  2. Go to ${BOLD}Settings${RESET} → Direct database → ${BOLD}Find and save over SSH${RESET}"
+echo -e "  3. Click ${BOLD}Test connection${RESET} to confirm"
 echo ""
-echo -e "  ${DIM}CookDex will SSH into $MEALIE_HOST, find your Mealie"
-echo -e "  database, and fill in all credentials automatically.${RESET}"
+echo -e "  ${DIM}Auto-detect reads Mealie's config over SSH, so it only works if"
+echo -e "  $SSH_USER can read it. If it can't, enter the database details yourself.${RESET}"
+echo ""
+echo -e "  ${DIM}The key only reaches localhost:$DB_PORT on $MEALIE_HOST, so use localhost"
+echo -e "  as the database host. For any other address or port, edit permitopen"
+echo -e "  in $SSH_USER's authorized_keys (running this script again resets it).${RESET}"
 echo ""

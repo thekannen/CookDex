@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import automations as store
-from ..deps import ROLE_OWNER, Services, enforce_safety, require_editor_session, require_services
+from ..deps import ROLE_OWNER, Services, enforce_safety, require_editor_session, require_owner_session, require_services
 from ..responsible_use import blocked_reason
 from ..state import utc_now_iso
 from ..tasks import WORKFLOW_TASK
@@ -89,7 +89,9 @@ def _problem_text(exc: Exception) -> str:
     return str(exc.args[0] if exc.args else exc)
 
 
-def _describe(services: Services, record: dict[str, Any], schedules: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _describe(
+    services: Services, record: dict[str, Any], schedules: dict[str, dict[str, Any]], policies: dict[str, Any]
+) -> dict[str, Any]:
     problem = ""
     try:
         changes = store.writes(services.registry, record)
@@ -97,12 +99,16 @@ def _describe(services: Services, record: dict[str, Any], schedules: dict[str, d
         changes = record.get("mode") == "apply"
         problem = _problem_text(exc)
     schedule = schedules.get(record.get("schedule_id") or "")
-    approved = store.is_approved(services.state, record)
+    approved = store.is_approved(services.state, record, policies)
     return {
         **record,
         "writes": changes,
         "approved": approved,
         "needs_approval": changes and not approved,
+        # Switching on needs the approval, so an automation that is on and
+        # lacks one had it withdrawn: its scheduled runs are skipped.
+        "approval_withdrawn": bool(record.get("enabled")) and changes and not approved,
+        "notices": list(record.get("notices") or []),
         "problem": problem or (schedule or {}).get("validation_error") or "",
         "next_run_at": (schedule or {}).get("next_run_at"),
         "last_run": _last_run(services, record),
@@ -110,12 +116,14 @@ def _describe(services: Services, record: dict[str, Any], schedules: dict[str, d
 
 
 def _listing(services: Services) -> dict[str, Any]:
-    doc = store.load(services.state)
-    if store.adopt_schedules(services.state, services.scheduler, services.registry, doc):
-        store.save(services.state, doc)
+    with store.LOCK:
+        doc = store.load(services.state)
+        if store.adopt_schedules(services.state, services.scheduler, services.registry, doc):
+            store.save(services.state, doc)
     schedules = {s["schedule_id"]: s for s in services.scheduler.list_schedules()}
     items = [doc["items"][rid] for rid in doc["order"] if rid in doc["items"]]
-    return {"items": [_describe(services, record, schedules) for record in items]}
+    policies = services.state.list_task_policies()
+    return {"items": [_describe(services, record, schedules, policies) for record in items]}
 
 
 def _get(doc: dict[str, Any], automation_id: str) -> dict[str, Any]:
@@ -173,13 +181,14 @@ def create_automation(
     session: dict[str, Any] = Depends(require_editor_session),
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
-    doc = store.load(services.state)
-    body = payload.model_dump(exclude={"allow_changes"})
-    record = store.new_record(body, enabled=payload.enabled, trigger=body["trigger"])
-    changes = _check_steps(services, record)
-    if record["enabled"] and changes:
-        _approve_or_refuse(services, session, record, payload.allow_changes)
-    _save(services, doc, record)
+    with store.LOCK:
+        doc = store.load(services.state)
+        body = payload.model_dump(exclude={"allow_changes"})
+        record = store.new_record(body, enabled=payload.enabled, trigger=body["trigger"])
+        changes = _check_steps(services, record)
+        if record["enabled"] and changes:
+            _approve_or_refuse(services, session, record, payload.allow_changes)
+        _save(services, doc, record)
     return _listing(services)
 
 
@@ -190,18 +199,35 @@ def update_automation(
     session: dict[str, Any] = Depends(require_editor_session),
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
-    doc = store.load(services.state)
-    current = _get(doc, automation_id)
-    body = payload.model_dump(exclude={"allow_changes"})
-    record = {**current, **body}
-    changes = _check_steps(services, record)
-    what_it_does = ("steps", "mode", "backup_first", "stop_on_error")
-    if not _is_owner(session) and any(current.get(key) != record.get(key) for key in what_it_does):
-        # What was approved isn't what will run any more.
-        store.set_approved(services.state, record, False)
-    if record["enabled"] and changes:
-        _approve_or_refuse(services, session, record, payload.allow_changes)
-    _save(services, doc, record)
+    with store.LOCK:
+        doc = store.load(services.state)
+        current = _get(doc, automation_id)
+        body = payload.model_dump(exclude={"allow_changes"})
+        record = {**current, **body}
+        changes = _check_steps(services, record)
+        if record["enabled"] and changes:
+            _approve_or_refuse(services, session, record, payload.allow_changes)
+        what_it_does = ("steps", "mode", "backup_first", "stop_on_error")
+        if not _is_owner(session) and any(current.get(key) != record.get(key) for key in what_it_does):
+            # What was approved isn't what will run any more.
+            store.set_approved(services.state, record, False)
+        if _is_owner(session):
+            store.clear_notices(record)
+        _save(services, doc, record)
+    return _listing(services)
+
+
+@router.post("/automations/{automation_id}/notices/dismiss")
+def dismiss_notices(
+    automation_id: str,
+    _session: dict[str, Any] = Depends(require_owner_session),
+    services: Services = Depends(require_services),
+) -> dict[str, Any]:
+    """Hide the notes about changes CookDex made to this automation itself."""
+    with store.LOCK:
+        doc = store.load(services.state)
+        store.clear_notices(_get(doc, automation_id))
+        store.save(services.state, doc)
     return _listing(services)
 
 
@@ -212,19 +238,20 @@ def set_enabled(
     session: dict[str, Any] = Depends(require_editor_session),
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
-    doc = store.load(services.state)
-    record = dict(_get(doc, automation_id))
-    record["enabled"] = payload.enabled
-    trigger = dict(record.get("trigger") or {})
-    if payload.enabled and payload.start_at and trigger.get("type") == "interval":
-        trigger["start_at"] = payload.start_at
-    if payload.enabled and payload.timezone and trigger.get("type") == "calendar":
-        # Switched on by someone: their time zone is what "8:00 AM" means.
-        trigger["timezone"] = payload.timezone
-    record["trigger"] = trigger
-    if payload.enabled and _check_steps(services, record):
-        _approve_or_refuse(services, session, record, payload.allow_changes)
-    _save(services, doc, record)
+    with store.LOCK:
+        doc = store.load(services.state)
+        record = dict(_get(doc, automation_id))
+        record["enabled"] = payload.enabled
+        trigger = dict(record.get("trigger") or {})
+        if payload.enabled and payload.start_at and trigger.get("type") == "interval":
+            trigger["start_at"] = payload.start_at
+        if payload.enabled and payload.timezone and trigger.get("type") == "calendar":
+            # Switched on by someone: their time zone is what "8:00 AM" means.
+            trigger["timezone"] = payload.timezone
+        record["trigger"] = trigger
+        if payload.enabled and _check_steps(services, record):
+            _approve_or_refuse(services, session, record, payload.allow_changes)
+        _save(services, doc, record)
     return _listing(services)
 
 
@@ -234,14 +261,15 @@ def delete_automation(
     _session: dict[str, Any] = Depends(require_editor_session),
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
-    doc = store.load(services.state)
-    record = _get(doc, automation_id)
-    if record.get("schedule_id"):
-        services.scheduler.delete_schedule(record["schedule_id"])
-    store.set_approved(services.state, record, False)
-    doc["items"].pop(automation_id, None)
-    doc["order"] = [rid for rid in doc["order"] if rid != automation_id]
-    store.save(services.state, doc)
+    with store.LOCK:
+        doc = store.load(services.state)
+        record = _get(doc, automation_id)
+        if record.get("schedule_id"):
+            services.scheduler.delete_schedule(record["schedule_id"])
+        store.set_approved(services.state, record, False)
+        doc["items"].pop(automation_id, None)
+        doc["order"] = [rid for rid in doc["order"] if rid != automation_id]
+        store.save(services.state, doc)
     return _listing(services)
 
 
@@ -252,8 +280,7 @@ def run_automation(
     session: dict[str, Any] = Depends(require_editor_session),
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
-    doc = store.load(services.state)
-    record = _get(doc, automation_id)
+    record = _get(store.load(services.state), automation_id)
     options = store.workflow_options(record, mode="preview" if payload.preview else None)
     # Refused now, like a direct run, rather than failing once it starts.
     blocked = blocked_reason(services.state, WORKFLOW_TASK, options)

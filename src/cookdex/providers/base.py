@@ -45,18 +45,14 @@ class ProviderError(RuntimeError):
     """A backend call failed. The message is meant for people."""
 
 
-class UnsupportedCapability(ProviderError):
-    def __init__(self, capability: Capability, backend: str) -> None:
-        super().__init__(f"{backend} doesn't support {capability.value.replace('_', ' ')}.")
-        self.capability = capability
-
-
 @dataclass(frozen=True)
 class ProviderInfo:
     kind: str           # "mealie", later "tandoor"
     name: str           # display name, e.g. "Mealie"
     version: str = ""
     user: str = ""
+    # Set when the version is outside the range CookDex is tested with.
+    version_note: str = ""
 
 
 @dataclass
@@ -158,12 +154,6 @@ class RecipeProvider(Protocol):
     def merge_terms(self, kind: str, source_id: str, target_id: str) -> None: ...
 
     def delete_term(self, kind: str, term_id: str) -> None: ...
-
-    def count_recipes(self) -> int: ...
-
-    def import_url(self, url: str) -> str:
-        """Import a recipe from a URL; return the backend's id or slug for it."""
-        ...
 
     def import_recipe_url(self, url: str) -> ImportOutcome:
         """Import a recipe from a URL and report the outcome instead of raising,

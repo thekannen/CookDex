@@ -47,30 +47,37 @@ class LoginRateLimiter:
             del self._attempts[key]
 
     def check(self, client_ip: str, username: str | None = None) -> None:
+        """Count one login attempt, or raise 429 if the limit is reached.
+
+        The attempt is counted here, before the password is checked, so
+        requests sent in parallel can't all pass before any failure counts.
+        """
         with self._lock:
             now = time.monotonic()
             cutoff = now - self.window_seconds
             self._sweep(now)
-            for key, limit in self._keys(client_ip, username):
+            keys = self._keys(client_ip, username)
+            for key, limit in keys:
                 attempts = [t for t in self._attempts.get(key, []) if t > cutoff]
-                if attempts:
-                    self._attempts[key] = attempts
+                self._attempts[key] = attempts
                 if len(attempts) >= limit:
                     raise HTTPException(
                         status_code=429,
                         detail="Too many login attempts. Try again later.",
                     )
-
-    def record_failure(self, client_ip: str, username: str | None = None) -> None:
-        with self._lock:
-            now = time.monotonic()
-            for key, _limit in self._keys(client_ip, username):
+            for key, _limit in keys:
                 self._attempts[key].append(now)
 
-    def clear(self, client_ip: str, username: str | None = None) -> None:
+    def clear_user(self, client_ip: str, username: str) -> None:
+        """Forget a user's attempts after they sign in. The IP keeps its
+        failures, so one good account can't reset the cap on guessing
+        others; only this successful attempt stops counting against it."""
+        (ip_key, _), (user_key, _) = self._keys(client_ip, username)
         with self._lock:
-            for key, _limit in self._keys(client_ip, username):
-                self._attempts.pop(key, None)
+            self._attempts.pop(user_key, None)
+            ip_attempts = self._attempts.get(ip_key)
+            if ip_attempts:
+                ip_attempts.pop()
 
 
 class ActionRateLimiter:

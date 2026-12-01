@@ -1,6 +1,6 @@
 """Direct-database jobs against Mealie's real schema, on SQLite and PostgreSQL.
 
-Every test runs on a fresh database built from Mealie's own schema
+Every test runs on a fresh database with Mealie's own schema
 (tests/fixtures), once each for v3.28, v3.29, which added structured
 recipe times, v3.30, which added step durations, and v3.31, which dropped
 the recipe cook_time column. SQLite always runs. PostgreSQL runs when
@@ -14,7 +14,9 @@ wherever the jobs receive them from the API.
 """
 from __future__ import annotations
 
+import functools
 import os
+import shutil
 import sqlite3
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -137,13 +139,29 @@ class MealieDB:
         return self.sql(f"SELECT COUNT(*) FROM {table} WHERE {column} = %s", (self.native(recipe_id),))[0][0]
 
 
+@pytest.fixture(scope="session")
+def sqlite_template(tmp_path_factory):
+    """An empty SQLite database with Mealie's schema, built once per version. Tests only ever copy it."""
+    folder = tmp_path_factory.mktemp("mealie-templates")
+
+    @functools.cache
+    def build(version: str) -> Path:
+        path = folder / f"v{version}.db"
+        conn = sqlite3.connect(path)
+        conn.executescript((FIXTURES / f"mealie_v{version}_sqlite_schema.sql").read_text(encoding="utf-8"))
+        conn.close()
+        return path
+
+    return build
+
+
 @pytest.fixture(params=ENGINES)
 def mealie_db(request, tmp_path):
     engine, version = request.param
     if engine == "sqlite":
         path = tmp_path / "mealie.db"
+        shutil.copyfile(request.getfixturevalue("sqlite_template")(version), path)
         raw = sqlite3.connect(path)
-        raw.executescript((FIXTURES / f"mealie_v{version}_sqlite_schema.sql").read_text(encoding="utf-8"))
         db = MealieDB("sqlite", f"sqlite:///{path}", raw, version)
         yield db
         raw.close()

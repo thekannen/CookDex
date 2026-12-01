@@ -1,5 +1,7 @@
 // Wording for staged Organize changes. Pure, so it can be tested in Node.
 
+import { plural } from "../../plural.mjs";
+
 
 export function describeChange(change, { short = false } = {}) {
   if (change.kind === "cookbooks") {
@@ -25,10 +27,6 @@ export function describeChange(change, { short = false } = {}) {
   return String(change.op);
 }
 
-function plural(count, word) {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
-
 export function stagedSummary(changes) {
   const counts = { rename: 0, merge: 0, delete: 0, create: 0, update: 0 };
   for (const change of changes) counts[change.op] = (counts[change.op] || 0) + 1;
@@ -39,6 +37,16 @@ export function stagedSummary(changes) {
   if (counts.create) parts.push(`${counts.create} new`);
   if (counts.update) parts.push(plural(counts.update, "edit"));
   return `${plural(changes.length, "change")} staged: ${parts.join(", ")}`;
+}
+
+/** The question asked before staged changes are thrown away. */
+export function discardQuestion(changes, backend = "Mealie") {
+  return {
+    title: `Discard ${plural(changes.length, "staged change")}?`,
+    message: `Nothing has been sent to ${backend} yet. Discarding drops them, and you'd have to stage them again.`,
+    confirmLabel: "Discard",
+    danger: true,
+  };
 }
 
 // Group for the confirmation dialog, e.g. [["Tags: merges", [...]], ...].
@@ -116,4 +124,24 @@ export function applyOutcome(run, result) {
     return { applied, tone: "warning", text: "No changes were confirmed applied. Your changes are still staged. Check Recent activity in Tools before retrying." };
   }
   return { applied, tone: "success", text: `Applied ${count} change${count === 1 ? "" : "s"} to Mealie.` };
+}
+
+// "Delete all unused": only the rows on screen (search and filter applied),
+// not already staged, and not named by a cookbook's filter (Mealie refuses
+// those, and the row's own Delete is disabled for them).
+export function bulkUnusedDeletes(rows, staged, kind) {
+  return (rows || [])
+    .filter((item) => isUnused(item) && !staged[item.id] && !item.cookbooks?.length)
+    .map((item) => ({ op: "delete", kind, id: item.id, name: item.name, unused: true }));
+}
+
+// "Merge all suggested": only the rows on screen, not already staged, and
+// never into something that is itself staged or merged in the same batch
+// (the plan would refuse that chain).
+export function bulkSuggestedMerges(rows, staged, kind) {
+  const candidates = (rows || []).filter((item) => item.merge_into && !staged[item.id]);
+  const sources = new Set(candidates.map((item) => item.id));
+  return candidates
+    .filter((item) => !staged[item.merge_into.id] && !sources.has(item.merge_into.id))
+    .map((item) => ({ op: "merge", kind, id: item.id, name: item.name, target_id: item.merge_into.id, target_name: item.merge_into.name }));
 }

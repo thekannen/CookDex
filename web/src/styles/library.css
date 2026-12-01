@@ -69,7 +69,7 @@
 
 .library-clear { color: var(--success); font-weight: 600; }
 
-.finding-list, .activity-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.finding-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
 
 .finding {
   display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) auto; align-items: center; gap: 0.8rem;
@@ -110,13 +110,6 @@
 .finding-body strong { font-size: 0.92rem; }
 
 .finding-body .muted { font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.activity-list li {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.7rem;
-  padding: 0.45rem 0.1rem; border-bottom: 1px solid var(--line-soft); font-size: var(--text-md);
-}
-
-.activity-list li:last-child { border-bottom: none; }
 
 @media (max-width: 640px) {
   .score-parts li { grid-template-columns: 7.5rem minmax(0, 1fr) 2.6rem; }

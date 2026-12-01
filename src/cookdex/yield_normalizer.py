@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -44,9 +45,10 @@ from pathlib import Path
 from typing import Any
 
 from .api_client import MealieApiClient
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
+from .atomic_write import atomic_write_text
+from .config import env_or_config, resolve_repo_path, to_bool
 from .db_client import resolve_db_client, wants_db
-from .reporting import emit_summary
+from .reporting import emit_summary, safe_print
 
 DEFAULT_REPORT = "reports/yield_normalize_report.json"
 DEFAULT_WORKERS = 8
@@ -132,6 +134,38 @@ _YIELD_PATTERNS: list[re.Pattern[str]] = [
 ]
 
 
+# A number that measures an amount or a pan, not how many it serves:
+# "1 1/2 cups", "500 ml", "350g", "One 9-inch pie", "9x13 pan".
+_MEASURE_RE = re.compile(
+    r"\d\s*(?:-\s*)?(?:inch(?:es)?\b|in\.|[\"\u201d]|cm\b|mm\b)"
+    r"|\d\s*[x\u00d7]\s*\d"
+    r"|\d\s*(?:cups?|c\.|ml|millilit(?:er|re)s?|l|lit(?:er|re)s?|dl|g|grams?|kg|kilograms?|oz|ounces?|fl\.?\s*oz"
+    r"|lbs?|pounds?|qts?|quarts?|pints?|pt|gallons?|gal|tbsps?|tablespoons?|tsps?|teaspoons?)\b",
+    re.IGNORECASE,
+)
+_DOZEN_RE = re.compile(r"((?:\d+\s+)?\d+/\d+|\d+(?:\.\d+)?)\s*dozen", re.IGNORECASE)
+
+
+# Asides that describe each serving, not how many there are:
+# "4 servings (1 cup each)", "Serves 6, 1 1/2 cups each", "16 (2-inch) squares".
+_ASIDE_RE = re.compile(r"\([^)]*\)|,[^,]*\beach\b[^,]*", re.IGNORECASE)
+
+
+def _count_part(text: str) -> str:
+    """*text* without asides, so their sizes don't hide the count.
+
+    A yield written wholly in brackets, like "(4 servings)", is its own
+    count: then only the brackets go.
+    """
+    without = re.sub(r"\s+", " ", _ASIDE_RE.sub(" ", text)).strip()
+    return without or re.sub(r"\s+", " ", re.sub(r"[()]", " ", text)).strip()
+
+
+def _is_measure(text: str) -> bool:
+    """Whether a yield reads as an amount or pan size rather than a count."""
+    return bool(_MEASURE_RE.search(_normalize_unicode_fractions(text)))
+
+
 def _parse_yield_text(text: str) -> float | None:
     """Parse a yield string into a numeric value.
 
@@ -139,17 +173,21 @@ def _parse_yield_text(text: str) -> float | None:
     Handles vulgar fractions, mixed fractions, decimals, dozens, and common
     yield patterns to stay aligned with Mealie's own quantity extraction.
     """
-    text = text.strip()
+    text = _count_part(text.strip())
     if not text:
         return None
 
     # Normalise Unicode fractions for pattern matching.
     normalized = _normalize_unicode_fractions(text)
+    # "2 cups" or "One 9-inch pie" isn't a servings count; guessing one would
+    # write a wrong number, so it's left for review.
+    if _is_measure(text):
+        return None
 
-    # "1 dozen", "2 dozen cookies" -> multiply
-    m = re.search(r"(\d+)\s+dozen", normalized, re.IGNORECASE)
+    # "1 dozen", "1 1/2 dozen", "½ dozen" -> multiply
+    m = _DOZEN_RE.search(normalized)
     if m:
-        return int(m.group(1)) * _DOZEN
+        return _extract_number(m.group(1)) * _DOZEN
     if re.search(r"\bdozen\b", normalized, re.IGNORECASE):
         return float(_DOZEN)
 
@@ -165,7 +203,7 @@ def _parse_yield_text(text: str) -> float | None:
 
 
 def _build_yield_text(n: float) -> str:
-    count = int(n)
+    count = math.ceil(n)  # half a serving is still one, never "0 servings"
     return f"{count} serving" if count == 1 else f"{count} servings"
 
 
@@ -181,22 +219,12 @@ def _float_field(d: dict, key: str) -> float:
         return 0.0
 
 
-def _safe_print(text: str) -> None:
-    """Print text safely on Windows terminals that choke on Unicode."""
-    try:
-        print(text, flush=True)
-    except UnicodeEncodeError:
-        print(text.encode("ascii", errors="replace").decode(), flush=True)
-
-
 @dataclass
 class YieldAction:
     slug: str
     name: str
     action: str        # "set_text" | "set_servings" | "sync_qty"
-    old_yield: str
     new_yield: str
-    old_servings: float
     new_servings: float
     payload: dict = field(default_factory=dict)
 
@@ -214,8 +242,7 @@ def _analyze_recipe(r: dict) -> YieldAction | None:
         new_text = _build_yield_text(numeric)
         return YieldAction(
             slug=slug, name=name, action="set_text",
-            old_yield="", new_yield=new_text,
-            old_servings=numeric, new_servings=numeric,
+            new_yield=new_text, new_servings=numeric,
             payload={
                 "recipeYield": new_text,
                 "recipeYieldQuantity": numeric,
@@ -229,8 +256,7 @@ def _analyze_recipe(r: dict) -> YieldAction | None:
         if parsed and parsed > 0:
             return YieldAction(
                 slug=slug, name=name, action="set_servings",
-                old_yield=yield_text, new_yield=yield_text,
-                old_servings=0.0, new_servings=float(parsed),
+                new_yield=yield_text, new_servings=float(parsed),
                 payload={
                     "recipeYield": yield_text,
                     "recipeYieldQuantity": float(parsed),
@@ -242,8 +268,7 @@ def _analyze_recipe(r: dict) -> YieldAction | None:
     if yield_text and servings > 0 and qty == 0:
         return YieldAction(
             slug=slug, name=name, action="sync_qty",
-            old_yield=yield_text, new_yield=yield_text,
-            old_servings=servings, new_servings=servings,
+            new_yield=yield_text, new_servings=servings,
             payload={
                 "recipeYieldQuantity": servings,
             },
@@ -299,14 +324,14 @@ class YieldNormalizer:
                         "new_yield": action.new_yield,
                         "new_servings": action.new_servings,
                     })
-                    _safe_print(
+                    safe_print(
                         f"[ok] {counter}/{total} {action.slug} "
                         f"{action.action}='{action.new_yield}' servings={action.new_servings}"
                     )
                 else:
                     failed += 1
                     action_log.append({"status": "error", "slug": action.slug, "error": err})
-                    _safe_print(f"[error] {action.slug}: {err}")
+                    safe_print(f"[error] {action.slug}: {err}")
 
         return action_log, applied, failed
 
@@ -334,9 +359,23 @@ class YieldNormalizer:
         # DB mode is a single atomic transaction — emit one summary [ok]
         # line instead of per-row output (avoids stdout pipe stalls on
         # large batches).
-        _safe_print(f"[ok] 1/1 db-transaction applied={applied} failed={failed}")
+        safe_print(f"[ok] 1/1 db-transaction applied={applied} failed={failed}")
+
+        # The bulk update only counts failures, so when there are any, read
+        # the rows back: a recipe that still has its gap wasn't updated.
+        not_done: set[str] = set()
+        if failed:
+            by_slug = {str(r.get("slug") or ""): r for r in db_client.get_recipe_rows(group_id)}
+            not_done = {
+                a.slug for a in actions
+                if a.slug not in by_slug or _analyze_recipe(by_slug[a.slug]) is not None
+            }
+            for slug in sorted(not_done):
+                safe_print(f"[error] {slug}: the database update didn't apply")
 
         action_log: list[dict] = [
+            {"status": "error", "slug": a.slug, "error": "The database update didn't apply.", "mode": "db"}
+            if a.slug in not_done else
             {
                 "status": "ok",
                 "slug": a.slug,
@@ -357,16 +396,16 @@ class YieldNormalizer:
         if self.use_db:
             db_client = resolve_db_client()
             if db_client is None:
-                _safe_print("[warn] Couldn't reach the database; reading through Mealie's API instead.")
+                safe_print("[warn] Couldn't reach the database; reading through Mealie's API instead.")
                 self.use_db = False
             else:
                 group_id = db_client.get_group_id()
 
         if self.use_db and db_client is not None:
-            _safe_print("[start] Fetching recipes from DB ...")
+            safe_print("[start] Fetching recipes from DB ...")
             recipes = db_client.get_recipe_rows(group_id)
         else:
-            _safe_print("[start] Fetching all recipes from API ...")
+            safe_print("[start] Fetching all recipes from API ...")
             recipes = self.client.get_recipes()
 
         total = len(recipes)
@@ -386,17 +425,23 @@ class YieldNormalizer:
                     skipped.append({
                         "slug": str(r.get("slug") or ""),
                         "yield_text": yield_text,
+                        "reason": (
+                            "an amount or pan size, not a servings count; left for review"
+                            if _is_measure(yield_text) else "unparseable yield text"
+                        ),
                     })
 
         set_text = sum(1 for a in actions if a.action == "set_text")
         set_servings = sum(1 for a in actions if a.action == "set_servings")
         sync_qty = sum(1 for a in actions if a.action == "sync_qty")
-        _safe_print(
+        safe_print(
             f"[info] {total} recipes scanned -> {len(actions)} yield gaps "
             f"({set_text} need text, {set_servings} need numeric, {sync_qty} need qty sync)"
         )
         if skipped:
-            _safe_print(f"[info] {len(skipped)} recipes have yield text but couldn't be parsed")
+            safe_print(f"[info] {len(skipped)} recipes have yield text but couldn't be parsed")
+            for s in skipped:
+                safe_print(f"[skip] {s['slug']}: {s['reason']} '{s['yield_text']}'")
 
         action_log: list[dict] = []
         applied = 0
@@ -404,12 +449,12 @@ class YieldNormalizer:
 
         if executable:
             if self.use_db and db_client is not None:
-                _safe_print(f"[info] Applying {len(actions)} yield patches via DB (single transaction) ...")
+                safe_print(f"[info] Applying {len(actions)} yield patches via DB (single transaction) ...")
                 action_log, applied, failed = self._apply_db(actions, group_id, db_client)
-                _safe_print(f"[info] DB transaction committed: {applied} applied, {failed} failed.")
+                safe_print(f"[info] DB transaction committed: {applied} applied, {failed} failed.")
                 db_client.close()
             else:
-                _safe_print(f"[info] Applying {len(actions)} yield patches via API (workers={self.workers}) ...")
+                safe_print(f"[info] Applying {len(actions)} yield patches via API (workers={self.workers}) ...")
                 action_log, applied, failed = self._apply_concurrent(actions)
         else:
             if db_client is not None:
@@ -424,12 +469,10 @@ class YieldNormalizer:
                     "new_yield": action.new_yield,
                     "new_servings": action.new_servings,
                 })
-                _safe_print(
+                safe_print(
                     f"[plan] {idx}/{ntotal} {action.slug} "
                     f"{action.action}='{action.new_yield}' servings={action.new_servings}"
                 )
-            for s in skipped:
-                _safe_print(f"[skip] {s['slug']}: unparseable yield text '{s['yield_text']}'")
 
         report: dict[str, Any] = {
             "summary": {
@@ -439,6 +482,7 @@ class YieldNormalizer:
                 "set_servings_actions": set_servings,
                 "sync_qty_actions": sync_qty,
                 "skipped_unparseable": len(skipped),
+                "skipped": skipped,
                 "applied": applied,
                 "failed": failed,
                 "mode": "apply" if executable else "audit",
@@ -448,9 +492,9 @@ class YieldNormalizer:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
-        _safe_print(
+        safe_print(
             f"[done] {len(actions)} yield gap(s) found in {total} recipes -- "
             f"{applied} applied ({mode} mode)"
         )
@@ -493,17 +537,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
-        _safe_print("[start] runtime.dry_run=true (writes disabled; planning only).")
+        safe_print("[start] runtime.dry_run=true (writes disabled; planning only).")
     manager = YieldNormalizer(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         dry_run=dry_run,
         apply=bool(args.apply),
         report_file=resolve_repo_path(DEFAULT_REPORT),

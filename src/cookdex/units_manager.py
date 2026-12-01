@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import (
     env_or_config,
-    resolve_mealie_api_key,
-    resolve_mealie_url,
+    require_int,
     resolve_repo_path,
     to_bool,
 )
+from .merge_checkpoint import MergeCheckpointMixin
 from .reporting import emit_summary
 
 
@@ -27,7 +28,7 @@ class UnitMergeAction:
     reason: str
 
 
-class UnitsCleanupManager:
+class UnitsCleanupManager(MergeCheckpointMixin):
     def __init__(
         self,
         client: MealieApiClient,
@@ -50,9 +51,14 @@ class UnitsCleanupManager:
 
     @staticmethod
     def normalize_name(name: str) -> str:
-        text = unicodedata.normalize("NFKC", str(name or ""))
-        text = " ".join(text.strip().casefold().split())
-        return text
+        """Fold case, except in spellings of one or two characters.
+
+        ``T`` is a tablespoon and ``t`` a teaspoon, ``C`` a cup and ``c`` maybe
+        not, so short names and abbreviations must match exactly. ``Cup`` and
+        ``cup`` still fold together.
+        """
+        text = " ".join(unicodedata.normalize("NFKC", str(name or "")).split())
+        return text if len(text) <= 2 else MergeCheckpointMixin.normalize_name(text)
 
     @classmethod
     def live_alias_entries(cls, units: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -171,25 +177,6 @@ class UnitsCleanupManager:
                     )
                 alias_to_canonical[alias_norm] = canonical_norm
         return canonical_display, alias_to_canonical, unit_metadata
-
-    def load_checkpoint(self) -> set[str]:
-        if not self.checkpoint_path.exists():
-            return set()
-        try:
-            payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
-        except Exception:
-            return set()
-        merged = payload.get("merged_source_ids", [])
-        if not isinstance(merged, list):
-            return set()
-        return {str(item) for item in merged if str(item).strip()}
-
-    def save_checkpoint(self, merged_source_ids: set[str]) -> None:
-        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        self.checkpoint_path.write_text(
-            json.dumps({"merged_source_ids": sorted(merged_source_ids)}, indent=2),
-            encoding="utf-8",
-        )
 
     def run(self) -> dict[str, Any]:
         canonical_display, alias_to_canonical, unit_metadata = self.load_aliases()
@@ -389,7 +376,7 @@ class UnitsCleanupManager:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2))
         s = report["summary"]
         print(
             f"[done] {s['merge_candidates_total']} merge candidate(s) -- "
@@ -409,20 +396,6 @@ class UnitsCleanupManager:
         return report
 
 
-def require_int(value: object, field: str) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if text:
-            return int(text)
-    raise ValueError(f"Invalid value for '{field}': expected integer-like, got {type(value).__name__}")
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Mealie units standardization manager.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -432,7 +405,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-actions",
         type=int,
         default=require_int(
-            env_or_config("MAX_ACTIONS_PER_STAGE", "maintenance.max_actions_per_stage", 250, int),
+            env_or_config("MAX_ACTIONS_PER_STAGE", 250, int),
             "maintenance.max_actions_per_stage",
         ),
     )
@@ -442,11 +415,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cleanup.add_argument(
         "--report-file",
-        default=str(env_or_config("UNITS_REPORT_FILE", "units.report_file", "reports/units_cleanup_report.json")),
+        default=str(env_or_config("UNITS_REPORT_FILE", "reports/units_cleanup_report.json")),
     )
     cleanup.add_argument(
         "--checkpoint-dir",
-        default=str(env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")),
+        default=str(env_or_config("CHECKPOINT_DIR", "cache/maintenance")),
     )
     return parser
 
@@ -456,17 +429,11 @@ def main() -> int:
     if args.command != "cleanup":
         raise RuntimeError(f"Unsupported command: {args.command}")
 
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
 
-    client = MealieApiClient(
-        base_url=resolve_mealie_url(),
-        api_key=resolve_mealie_api_key(required=True),
-        timeout_seconds=60,
-        retries=3,
-        backoff_seconds=0.4,
-    )
+    client = MealieApiClient.from_env()
     manager = UnitsCleanupManager(
         client,
         dry_run=dry_run,

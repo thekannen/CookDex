@@ -2,7 +2,16 @@
 // junk filter or the duplicate finder deleted. Pure functions, so they can be
 // tested without a browser.
 
+import { format, isValid } from "date-fns";
+
 const DAY_MS = 86_400_000;
+
+/** "Deleted Nov 3, 2026 4:05 PM", or "" when the date is missing or unreadable. */
+export function deletedAtText(item) {
+  if (!item?.deleted_at) return "";
+  const date = new Date(item.deleted_at);
+  return isValid(date) ? `Deleted ${format(date, "PP p")}` : "";
+}
 
 export function formatBytes(bytes) {
   const value = Number(bytes) || 0;
@@ -83,4 +92,23 @@ export function restoreNotice({ restored, failed }) {
     return { text: `Couldn't restore “${first?.name || "the recipe"}”.${reason}`, tone: "warning" };
   }
   return { text: `${restored.length} restored, ${failed.length} couldn't be.${reason}`, tone: "warning" };
+}
+
+/** What a restore can't bring back for this copy, as the server listed it. */
+export function notRestored(item) {
+  const list = Array.isArray(item?.not_restored) ? item.not_restored : [];
+  return list.map((line) => String(line || "").trim()).filter(Boolean);
+}
+
+/** The question asked before a restore, saying what won't come back. */
+export function restoreQuestion(item) {
+  const lost = notRestored(item);
+  const name = item?.name || item?.slug || "this recipe";
+  return {
+    title: `Restore “${name}”?`,
+    message: `It goes back into Mealie. Its web address and id may change.${lost.length ? " Won't come back:" : ""}`,
+    details: lost,
+    confirmLabel: "Restore",
+    danger: false,
+  };
 }

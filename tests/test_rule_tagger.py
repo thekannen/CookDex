@@ -144,7 +144,9 @@ class _FakeMealie:
 
     def get_recipe(self, slug):
         self.opened.append(slug)
-        return self.full[slug]
+        # Mealie's full recipe carries the summary's fields too.
+        summary = next((r for r in self.recipes if r["slug"] == slug), {})
+        return {**summary, **self.full.get(slug, {})}
 
     def patch_recipe(self, slug, payload):
         self.patched[slug] = payload
@@ -238,7 +240,8 @@ def test_api_saves_each_recipe_once_with_only_the_new_links(monkeypatch, tmp_pat
         "tags": [quick, BREAKFAST],
         "recipeCategory": [dinner],
     }
-    assert client.opened == []  # text rules never open full recipes
+    # Text rules open no recipe to match; the one saved is read again just before its PATCH.
+    assert client.opened == ["r1"]
 
 
 def test_api_tool_and_ingredient_rules_read_steps_and_foods_once(monkeypatch, tmp_path) -> None:
@@ -262,7 +265,8 @@ def test_api_tool_and_ingredient_rules_read_steps_and_foods_once(monkeypatch, tm
     client = _FakeMealie(recipes, terms={"tools": [fryer], "tags": [thai]}, full=full)
     _api_run(monkeypatch, tmp_path, client, rules)
     assert client.patched == {"r1": {"tools": [fryer]}, "r2": {"tags": [thai]}}
-    assert sorted(client.opened) == ["r1", "r2"]
+    # Read once for the text cache, once more just before each PATCH.
+    assert sorted(client.opened) == ["r1", "r1", "r2", "r2"]
 
     # A second run reuses the cached text, including for the recipes the first
     # run saved (their updatedAt moved, and the cache followed).
@@ -297,5 +301,6 @@ def test_api_retries_a_rejected_save_from_a_fresh_copy(monkeypatch, tmp_path) ->
         full={"r1": {"slug": "r1", "tags": [BREAKFAST]}},
     )
     _api_run(monkeypatch, tmp_path, client, {"text_tags": [{"tag": "Breakfast", "pattern": "breakfast"}]})
-    assert client.opened == ["r1"]
-    assert client.patched["r1"] == {"tags": [BREAKFAST]}
+    assert client.opened == ["r1", "r1"]
+    # The fresh copy already has every link, so there's nothing left to send.
+    assert "r1" not in client.patched

@@ -28,6 +28,7 @@ from typing import Any, Mapping
 import requests
 
 from .api_client import MealieApiClient
+from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path
 from .reporting import emit_summary
 
@@ -47,7 +48,7 @@ def _positive_int(raw: str) -> int:
 
 
 def default_ledger_path() -> Path:
-    base = env_or_config("CHECKPOINT_DIR", "maintenance.checkpoint_dir", "cache/maintenance")
+    base = env_or_config("CHECKPOINT_DIR", "cache/maintenance")
     return resolve_repo_path(str(base)) / LEDGER_NAME
 
 
@@ -62,9 +63,7 @@ def read_ledger(path: Path) -> list[dict[str, Any]]:
 
 def write_ledger(path: Path, entries: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"backups": entries}, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps({"backups": entries}, indent=2) + "\n")
 
 
 # ── Mealie calls ─────────────────────────────────────────────────────
@@ -105,7 +104,7 @@ def create_backup(client: MealieApiClient, *, kind: str = "cookdex", ledger: Pat
     try:
         before = {str(b.get("name")) for b in list_backups(client)}
         data = client.request_json("POST", "/admin/backups", timeout=backup_timeout_seconds())
-        msg = data.get("message", "") if isinstance(data, dict) else str(data)
+        msg = str(data.get("message") or "") if isinstance(data, dict) else str(data)
         print(f"[ok] Backup created: {msg}", flush=True)
     except Exception as exc:
         print(f"[error] Backup failed: {exc}", flush=True)
@@ -124,22 +123,32 @@ def create_backup(client: MealieApiClient, *, kind: str = "cookdex", ledger: Pat
             )
         return False
 
-    # Mealie doesn't return the new name, so find it by comparing listings.
+    # Mealie doesn't reliably return the new name, so find it by comparing
+    # listings. Someone else may have made a backup meanwhile, and prune would
+    # later delete whatever is recorded here, so record only one we can tell is ours.
     try:
-        created = [b for b in list_backups(client) if str(b.get("name")) not in before]
+        appeared = [b for b in list_backups(client) if str(b.get("name")) not in before]
     except Exception as exc:
         print(f"[warn] Couldn't list backups to record the new one ({exc}); it won't be pruned later.", flush=True)
         return True
+    named = [b for b in appeared if str(b.get("name")) in msg]
+    created = named if len(named) == 1 else appeared
     if not created:
         print("[warn] Couldn't tell which backup is new; it won't be pruned later.", flush=True)
         return True
+    if len(created) > 1:
+        print(
+            f"[warn] {len(created)} backups appeared while this one was made, so CookDex can't tell which is "
+            "its own. None of them is recorded, so none will be pruned later.",
+            flush=True,
+        )
+        return True
+    backup = created[0]
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     entries = read_ledger(ledger)
-    known = {e["name"] for e in entries}
-    for backup in created:
-        if str(backup["name"]) not in known:
-            entries.append({"name": str(backup["name"]), "kind": kind, "created_at": _backup_time(backup) or now})
-            print(f"[info] Recorded {backup['name']} as a {kind} backup.", flush=True)
+    if str(backup["name"]) not in {e["name"] for e in entries}:
+        entries.append({"name": str(backup["name"]), "kind": kind, "created_at": _backup_time(backup) or now})
+        print(f"[info] Recorded {backup['name']} as a {kind} backup.", flush=True)
     try:
         write_ledger(ledger, entries)
     except OSError as exc:

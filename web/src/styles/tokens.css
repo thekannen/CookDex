@@ -38,17 +38,22 @@
   --accent: #f47a2a;
   --accent-strong: #c44e1f;
   --accent-soft: #fff1e2;
+  /* Keyboard focus outline. Darker than the brand accent, which is under
+     the 3:1 a focus indicator needs against light backgrounds. */
+  --focus-ring: var(--accent-strong);
   /* Fills behind white text (buttons, the selected nav item, chips).
      Ember 700 so white text passes 4.5:1; the same in both themes. */
   --accent-fill: #c44e1f;
   --accent-fill-hover: #8f3817;
   --danger: #a84d3e;
   --danger-soft: #fff1ee;
-  --warning: #9a7b2f;
+  /* Text on a --danger fill. */
+  --on-danger: #fff;
+  --warning: #8a6e2a;
   --warning-soft: #fff8e1;
-  --success: #2f8b57;
+  --success: #2a7d4e;
   --success-soft: #e8f5ed;
-  --running: #af7a2f;
+  --running: #906527;
   --shadow: none;
   --group-pipeline: #5b82c4;
   --group-actions: #d67040;
@@ -68,8 +73,10 @@
   --accent: #f47a2a;
   --accent-strong: #d56624;
   --accent-soft: #453123;
+  --focus-ring: var(--accent);
   --danger: #e28272;
   --danger-soft: #4b2b25;
+  --on-danger: var(--bg);
   --warning: #e0b84a;
   --warning-soft: #3d3321;
   --success: #88c89f;

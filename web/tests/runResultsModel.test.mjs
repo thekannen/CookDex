@@ -231,3 +231,68 @@ test("withoutKept hides recipes left as is until they change", async () => {
   assert.deepEqual(out.renames.map((item) => item.slug), ["constructor"]); // not mistaken for a built-in key
   assert.equal(withoutKept(collected, {}), collected);
 });
+
+import { renameSelectAllKeys, reviewTarget, reviewTargets, runWasPreview } from "../src/features/run-results/model.mjs";
+
+test("Select all on renames leaves out name clashes and recipes removed in the batch", () => {
+  const renames = [
+    { slug: "a", status: "planned" },
+    { slug: "b", status: "planned", conflict: "existing" },
+    { slug: "c", status: "planned" },
+    { slug: "d", status: "applied" },
+  ];
+  assert.deepEqual(renameSelectAllKeys(renames, new Set(["delete:c"])), ["rename:a"]);
+});
+
+test("A clash ticked by hand stays in Select all, so Select none can untick it", () => {
+  const renames = [
+    { slug: "a", status: "planned" },
+    { slug: "b", status: "planned", conflict: "batch" },
+  ];
+  assert.deepEqual(renameSelectAllKeys(renames, new Set(["rename:b"])), ["rename:a", "rename:b"]);
+});
+
+test("An automation with clean and tag steps has a review for each", () => {
+  const run = {
+    task_id: "workflow",
+    options: {
+      workflow: {
+        mode: "preview",
+        steps: [
+          { task_id: "clean-recipes", options: { backup_first: true, junk: true } },
+          { task_id: "health-check", options: {} },
+          { task_id: "tag-categorize", options: { method: "ai" } },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(reviewTargets(run), [
+    { task_id: "clean-recipes", options: { junk: true, dry_run: true } },
+    { task_id: "tag-categorize", options: { method: "ai", dry_run: true } },
+  ]);
+  assert.equal(reviewTarget(run).task_id, "clean-recipes");
+  assert.deepEqual(reviewTargets({ task_id: "health-check", options: {} }), []);
+  assert.equal(reviewTarget(null), null);
+});
+
+test("An applied automation run never reads as a preview", () => {
+  // Automation runs carry no top-level dry_run, which once read as "preview".
+  const applied = { task_id: "workflow", options: { workflow: { mode: "apply", steps: [] } } };
+  assert.equal(runWasPreview(applied), false);
+  assert.equal(runWasPreview({ task_id: "workflow", options: { workflow: { mode: "preview" } } }), true);
+  assert.equal(runWasPreview({ task_id: "clean-recipes", options: { dry_run: false } }), false);
+  assert.equal(runWasPreview({ task_id: "clean-recipes", options: { dry_run: true } }), true);
+  const collected = collectItems([
+    { kind: "recipe_delete", items: [{ slug: "x", name: "X", group: "junk", status: "applied" }] },
+  ]);
+  assert.equal(describeResult(collected, { preview: runWasPreview(applied) }), "Applied: removed 1 recipe.");
+});
+
+test("a re-categorize preview says what it takes off, beside what it adds", async () => {
+  const { describeRemoved } = await import("../src/features/run-results/model.mjs");
+  const item = { status: "planned", replace: true, tags: ["Quick"], removed: { categories: [], tags: ["Old", "Stale"], tools: ["Wok"] } };
+  assert.equal(describeRemoved(item), "Removes Tags: Old, Stale · Tool: Wok");
+  assert.equal(describeRemoved({ ...item, status: "applied" }), "Removed Tags: Old, Stale · Tool: Wok");
+  assert.equal(describeRemoved({ status: "planned", tags: ["Quick"] }), "");
+  assert.equal(describeRemoved({ status: "planned", removed: { categories: [], tags: [], tools: [] } }), "");
+});

@@ -2,13 +2,17 @@
 // library, then clean up the recipe list, and let me review it". Pure
 // functions, so they can be tested without a browser.
 
+import { plural } from "../../plural.mjs";
 import { nextOccurrence, WEEKDAYS } from "./schedule.mjs";
 
-export const HOUR = 3600;
+const MINUTE = 60;
+const HOUR = 3600;
 export const DAY = 86_400;
 export const WEEK = 7 * DAY;
+// The most the "Every few hours" box offers.
+const MAX_HOURS = 23;
 
-export const EVERY_CHOICES = [
+const EVERY_CHOICES = [
   { value: "manual", label: "Only when I run it" },
   { value: "day", label: "Every day" },
   { value: "week", label: "Every week" },
@@ -49,7 +53,40 @@ export function choiceFromTrigger(trigger = {}) {
   const seconds = Number(trigger.seconds || 0);
   if (seconds === WEEK) return { every: "week", time, weekday, hours: 6, date: "" };
   if (seconds === DAY) return { every: "day", time, weekday, hours: 6, date: "" };
-  return { every: "hours", time, weekday, hours: Math.max(1, Math.round(seconds / HOUR)), date: "" };
+  const hours = seconds / HOUR;
+  // An interval the choices don't offer (5 minutes, 90, two days) is kept as it is.
+  if (seconds > 0 && !(Number.isInteger(hours) && hours <= MAX_HOURS)) {
+    return { every: "kept", time, weekday, hours: 6, date: "", seconds };
+  }
+  return { every: "hours", time, weekday, hours: Math.max(1, hours), date: "" };
+}
+
+/** The "How often" choices for an automation opened as *initial*; an interval they don't offer is listed first, to keep. */
+export function everyChoices(initial) {
+  if (initial?.every !== "kept") return EVERY_CHOICES;
+  return [{ value: "kept", label: `Keep ${lowerFirst(describeInterval(initial.seconds))}` }, ...EVERY_CHOICES];
+}
+
+// The fields that say when each kind of choice runs; the rest is the form's memory.
+const TIMING_FIELDS = { hours: ["hours"], kept: ["seconds"], day: ["time"], week: ["time", "weekday"], once: ["date", "time"] };
+
+/** Whether two choices run at the same times. */
+export function sameTiming(a, b) {
+  return a.every === b.every && (TIMING_FIELDS[a.every] || []).every((field) => a[field] === b[field]);
+}
+
+/**
+ * The trigger to save from the builder: the stored *original* as it was while
+ * the form still shows its timing (*initial*), so editing anything else keeps
+ * when it runs; otherwise what the form shows now.
+ */
+export function savedTrigger(choice, initial, original) {
+  return original && sameTiming(choice, initial) ? original : triggerFromChoice(choice);
+}
+
+/** When an interval of *seconds* started now first runs. */
+export function startFromNow(seconds, now = new Date()) {
+  return new Date(now.getTime() + seconds * 1000).toISOString();
 }
 
 /** The trigger to store for what the builder shows. start_at is the next local occurrence, in UTC. */
@@ -63,8 +100,8 @@ export function triggerFromChoice(choice, now = new Date()) {
     return { type: "once", run_at: at.toISOString(), time };
   }
   if (every === "hours") {
-    const seconds = Math.min(Math.max(Number(hours) || 1, 1), 23) * HOUR;
-    return { type: "interval", seconds, start_at: new Date(now.getTime() + seconds * 1000).toISOString() };
+    const seconds = Math.min(Math.max(Number(hours) || 1, 1), MAX_HOURS) * HOUR;
+    return { type: "interval", seconds, start_at: startFromNow(seconds, now) };
   }
   // Daily and weekly runs keep their wall-clock time in this browser's time
   // zone, through daylight-saving changes.
@@ -79,6 +116,16 @@ export function localTimeZone() {
   }
 }
 
+const INTERVAL_UNITS = [[DAY, "day"], [HOUR, "hour"], [MINUTE, "minute"], [1, "second"]];
+
+/** "Every 5 minutes", "Every hour", "Every 2 days": the largest whole unit. */
+export function describeInterval(seconds) {
+  const n = Number(seconds) > 0 ? Number(seconds) : HOUR;
+  const [size, unit] = INTERVAL_UNITS.find(([size]) => n % size === 0);
+  const count = n / size;
+  return count === 1 ? `Every ${unit}` : `Every ${plural(count, unit)}`;
+}
+
 /** "Every Sunday at 8:00 AM" */
 export function describeTrigger(trigger = {}) {
   const choice = choiceFromTrigger(trigger);
@@ -86,7 +133,7 @@ export function describeTrigger(trigger = {}) {
   if (choice.every === "once") {
     return trigger.run_at ? `Once, ${new Date(trigger.run_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "Once";
   }
-  if (choice.every === "hours") return choice.hours === 1 ? "Every hour" : `Every ${choice.hours} hours`;
+  if (choice.every === "hours" || choice.every === "kept") return describeInterval(trigger.seconds);
   if (choice.every === "day") return `Every day at ${clockLabel(choice.time)}`;
   return `Every ${WEEKDAYS[choice.weekday] || "week"} at ${clockLabel(choice.time)}`;
 }

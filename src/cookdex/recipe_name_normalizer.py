@@ -6,8 +6,9 @@ turning strings like "how-to-make-chicken-pasta-recipe" into "Chicken Pasta".
 Transformations applied (in order):
   1. Replace hyphens and underscores with spaces.
   2. Collapse repeated whitespace.
-  3. Strip common URL-artifact prefixes: "recipe for", "how to make",
-     "how to cook", "how to", "make", "cook".
+  3. Strip common URL-artifact prefixes: "how to make", "how to cook",
+     "how to", and "recipe for" on slug-style names. A bare leading "make" or
+     "cook" stays ("Make-Ahead Mashed Potatoes", "Cook Out Burgers").
   4. Strip trailing word "recipe".
   5. Smart title-case (preserves small words, apostrophes, and acronyms).
 
@@ -15,8 +16,8 @@ A recipe is a candidate for renaming when its name is entirely lowercase
 (i.e. it was never given proper casing by a human).  You can also force all
 recipes through the normalizer with --all.
 
-Writes PATCH calls to Mealie via the HTTP API.  Use DRY_RUN=true (the default)
-to preview changes without writing anything.
+Writes PATCH calls to Mealie via the HTTP API.  Previews unless --apply is
+given; DRY_RUN=true keeps it a preview even with --apply.
 """
 from __future__ import annotations
 
@@ -27,35 +28,29 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Collection
 
-from slugify import slugify
 from titlecase import titlecase
 
 from . import kept_recipes
 from .api_client import MealieApiClient
-from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path, to_bool
+from .atomic_write import atomic_write_text
+from .config import env_or_config, resolve_repo_path, to_bool
 from .reporting import emit_items, emit_summary, load_apply_plan
+from .slug_repair import mealie_slug
 
 DEFAULT_REPORT = "reports/recipe_name_normalize_report.json"
 DEFAULT_WORKERS = 8
 
 
-def _make_slug(name: str) -> str:
-    """Generate a slug matching Mealie's create_recipe_slug()."""
-    s = slugify(name)
-    if len(s) > 250:
-        s = s[:250]
-    return s
-
-
 # Ordered from most-specific to least-specific.
 _PREFIX_PATTERNS: list[re.Pattern] = [
-    re.compile(r"^recipe\s+for\s+", re.IGNORECASE),
     re.compile(r"^how\s+to\s+(?:make|cook)\s+", re.IGNORECASE),
     re.compile(r"^how\s+to\s+", re.IGNORECASE),
-    re.compile(r"^(?:make|cook)\s+", re.IGNORECASE),
 ]
+# Only on a slug ("recipe-for-banana-bread"): a typed "Recipe for Disaster
+# Cake" is a title someone chose.
+_SLUG_PREFIX_RE = re.compile(r"^recipe\s+for\s+", re.IGNORECASE)
 _SUFFIX_PATTERN = re.compile(r"\s+recipe$", re.IGNORECASE)
 
 # SEO decoration scraped along with the title.
@@ -67,7 +62,7 @@ _RECIPE_TAIL_RE = re.compile(
 _VIDEO_TAIL_RE = re.compile(r"\s+(?:with\s+)?video\s*$", re.IGNORECASE)
 _SHOUTED_HYPE_RE = re.compile(r"^(?:THE\s+BEST|BEST\s+EVER|THE\s+ULTIMATE|THE\s+EASIEST)\b\s*")
 _SLUG_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)+$")
-_SLUG_COPY_SUFFIX_RE = re.compile(r"\s+\d{1,2}$")  # "banana-bread-2" from a slug collision
+_SLUG_COPY_SUFFIX_RE = re.compile(r"-\d{1,2}$")  # "banana-bread-2" from a slug collision
 _LETTERS_RE = re.compile(r"[^\W\d_]{2,}")
 
 # Common food/cooking abbreviations that should stay uppercase.
@@ -139,8 +134,13 @@ def repair_mojibake(text: str) -> str:
     return fixed
 
 
-def normalize_recipe_name(raw: str) -> str:
-    """Return a cleaned version of *raw*, or the original if no change needed."""
+def normalize_recipe_name(raw: str, *, taken_slugs: Collection[str] = ()) -> str:
+    """Return a cleaned version of *raw*, or the original if no change needed.
+
+    A slug-style name's trailing "-N" is a slug collision ("banana-bread-2")
+    only when another recipe holds the base slug (in *taken_slugs*);
+    otherwise it's part of the name ("french-75").
+    """
     repaired = repair_mojibake(raw)
     if _MOJIBAKE_RE.search(repaired):
         # Couldn't be repaired; changing its case would only garble it further.
@@ -148,26 +148,30 @@ def normalize_recipe_name(raw: str) -> str:
     if repaired != raw:
         # Quotes around a whole title are scraper leftovers once repaired.
         cleaned = repaired.strip().strip("\u201c\u201d\"'").strip()
-        return normalize_recipe_name(cleaned) if cleaned else raw
+        return normalize_recipe_name(cleaned, taken_slugs=taken_slugs) if cleaned else raw
     marker = _COPY_MARKER_RE.search(raw)
     if marker:
         # Clean the name itself, then keep Mealie's copy marker so the result
         # doesn't collide with the original recipe's name.
-        cleaned = normalize_recipe_name(raw[: marker.start()])
+        cleaned = normalize_recipe_name(raw[: marker.start()], taken_slugs=taken_slugs)
         return f"{cleaned} ({marker.group(1)})"
-    from_slug = bool(_SLUG_NAME_RE.match(raw.strip()))
-    name = _SITE_TAIL_RE.sub("", unicodedata.normalize("NFC", raw))
+    stripped = raw.strip()
+    from_slug = bool(_SLUG_NAME_RE.match(stripped))
+    name = raw
+    if from_slug:
+        collision = _SLUG_COPY_SUFFIX_RE.search(stripped)
+        if collision and stripped[: collision.start()] in taken_slugs:
+            name = stripped[: collision.start()]
+    name = _SITE_TAIL_RE.sub("", unicodedata.normalize("NFC", name))
     name = _EXCLAIM_PAREN_RE.sub("", name)
     name = _SHOUTED_HYPE_RE.sub("", name.strip())
     name = name.replace("-", " ").replace("_", " ")
     name = re.sub(r"\s+", " ", name).strip()
-    for pat in _PREFIX_PATTERNS:
+    for pat in _PREFIX_PATTERNS + ([_SLUG_PREFIX_RE] if from_slug else []):
         name = pat.sub("", name).strip()
     name = _RECIPE_TAIL_RE.sub("", name).strip()
     name = _VIDEO_TAIL_RE.sub("", name).strip()
     name = _SUFFIX_PATTERN.sub("", name).strip()
-    if from_slug:
-        name = _SLUG_COPY_SUFFIX_RE.sub("", name).strip()
     # Recompose after the case change: "İ" lowercases to "i" plus a combining dot.
     return unicodedata.normalize("NFC", _smart_title_case(name)) if name else raw
 
@@ -197,15 +201,15 @@ def _has_seo_noise(name: str) -> bool:
     )
 
 
-def _should_normalize(recipe: dict[str, Any], *, force_all: bool) -> bool:
+def _should_normalize(recipe: dict[str, Any], *, force_all: bool, taken_slugs: Collection[str] = ()) -> bool:
     name = str(recipe.get("name") or "").strip()
     slug = str(recipe.get("slug") or "").strip()
     if not name or not slug:
         return False
     if force_all:
-        return normalize_recipe_name(name) != name
+        return normalize_recipe_name(name, taken_slugs=taken_slugs) != name
     garbled = repair_mojibake(name) != name
-    return (garbled or _looks_unformatted(name) or _has_seo_noise(name)) and normalize_recipe_name(name) != name
+    return (garbled or _looks_unformatted(name) or _has_seo_noise(name)) and normalize_recipe_name(name, taken_slugs=taken_slugs) != name
 
 
 @dataclass
@@ -254,7 +258,7 @@ def mark_conflicts(actions: list[NameAction], recipes: list[dict[str, Any]]) -> 
 
 def _free_slug(name: str, taken: set[str]) -> str:
     """Mealie's slug for *name*, with a -2, -3... suffix if another recipe has it."""
-    base = _make_slug(name)
+    base = mealie_slug(name)
     slug, n = base, 2
     while slug in taken:
         slug, n = f"{base}-{n}", n + 1
@@ -262,11 +266,13 @@ def _free_slug(name: str, taken: set[str]) -> str:
     return slug
 
 
-def _analyze_recipe(recipe: dict[str, Any], *, force_all: bool) -> NameAction | None:
-    if not _should_normalize(recipe, force_all=force_all):
+def _analyze_recipe(
+    recipe: dict[str, Any], *, force_all: bool, taken_slugs: Collection[str] = ()
+) -> NameAction | None:
+    if not _should_normalize(recipe, force_all=force_all, taken_slugs=taken_slugs):
         return None
     old_name = str(recipe.get("name") or "").strip()
-    new_name = normalize_recipe_name(old_name)
+    new_name = normalize_recipe_name(old_name, taken_slugs=taken_slugs)
     if new_name == old_name:
         return None
     return NameAction(slug=str(recipe.get("slug") or ""), old_name=old_name, new_name=new_name)
@@ -307,7 +313,7 @@ class RecipeNameNormalizer:
         deferred: list[NameAction] = []
         for action in actions:
             taken.discard(action.slug)
-            if _make_slug(action.new_name) in renamed - {action.slug}:
+            if mealie_slug(action.new_name) in renamed - {action.slug}:
                 deferred.append(action)
             else:
                 new_slugs[action.slug] = _free_slug(action.new_name, taken)
@@ -382,7 +388,7 @@ class RecipeNameNormalizer:
             return row
 
         def blocker(action: NameAction) -> str:
-            return _make_slug(action.new_name)
+            return mealie_slug(action.new_name)
 
         def finish(action: NameAction, address: str) -> bool:
             nonlocal applied, failed
@@ -506,11 +512,12 @@ class RecipeNameNormalizer:
         actions: list[NameAction] = []
         kept = kept_recipes.load()
         left_as_is = 0
+        slugs = {str(r.get("slug") or "") for r in recipes}
         for r in recipes:
             if kept_recipes.is_kept(r, kept):
                 left_as_is += 1
                 continue
-            action = _analyze_recipe(r, force_all=self.force_all)
+            action = _analyze_recipe(r, force_all=self.force_all, taken_slugs=slugs)
             if action:
                 action.updated_at = kept_recipes.stamp(r)
                 actions.append(action)
@@ -638,7 +645,7 @@ class RecipeNameNormalizer:
         }
 
         self.report_file.parent.mkdir(parents=True, exist_ok=True)
-        self.report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(self.report_file, json.dumps(report, indent=2, ensure_ascii=False))
         mode = "apply" if executable else "audit"
         scope = "all" if self.force_all else "lowercase-only"
         print(
@@ -681,17 +688,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    dry_run = bool(env_or_config("DRY_RUN", "runtime.dry_run", False, to_bool))
+    dry_run = bool(env_or_config("DRY_RUN", False, to_bool))
     if dry_run:
         print("[start] runtime.dry_run=true (writes disabled; planning only).", flush=True)
     normalizer = RecipeNameNormalizer(
-        MealieApiClient(
-            base_url=resolve_mealie_url(),
-            api_key=resolve_mealie_api_key(required=True),
-            timeout_seconds=60,
-            retries=3,
-            backoff_seconds=0.4,
-        ),
+        MealieApiClient.from_env(),
         dry_run=dry_run,
         apply=bool(args.apply),
         force_all=bool(args.force_all),

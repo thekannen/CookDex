@@ -29,16 +29,34 @@ class OptionSpec:
 WORKFLOW_TASK = "workflow"
 
 
+def workflow_digest(spec: dict[str, Any]) -> str:
+    """A short hash of what an automation does: its steps, mode and settings.
+
+    Part of the automation's approval key, so changing what it does (even
+    through options sent with a run) needs a new approval.
+    """
+    body = {
+        "mode": "apply" if spec.get("mode") == "apply" else "preview",
+        "backup_first": bool(spec.get("backup_first", True)),
+        "stop_on_error": bool(spec.get("stop_on_error", True)),
+        "steps": spec.get("steps") or [],
+    }
+    from ..categorize_preview import digest
+
+    return digest(body)[:16]
+
+
 def policy_key(task_id: str, options: dict[str, Any] | None = None) -> str:
     """Where a run's unattended-change approval is kept.
 
-    Jobs are approved per job. Automations are approved one by one, since
-    each combines its own jobs and settings.
+    Jobs are approved per job. Automations are approved one by one, for the
+    exact steps and settings that were approved (see workflow_digest).
     """
     if task_id == WORKFLOW_TASK:
         spec = (options or {}).get("workflow")
-        workflow_id = str(spec.get("id") or "") if isinstance(spec, dict) else ""
-        return f"workflow:{workflow_id}"
+        if not isinstance(spec, dict):
+            return "workflow:"
+        return f"workflow:{spec.get('id') or ''}:{workflow_digest(spec)}"
     return task_id
 
 
@@ -90,6 +108,12 @@ class TaskDefinition:
     lane: str = lanes.HEAVY
     # What the task writes in Mealie when it isn't a preview.
     writes: frozenset[str] | WritesFn = frozenset({lanes.EVERYTHING})
+    # False for a job that only adds a restore point: it needs approval from
+    # editors, but an owner needn't confirm it and nothing is backed up first.
+    changes_library: bool = True
+
+    def has_option(self, key: str) -> bool:
+        return any(option.key == key for option in self.options)
 
 
 def _py_module(module: str, *args: str) -> list[str]:
@@ -263,7 +287,9 @@ def _build_mealie_backup(options: dict[str, Any]) -> TaskExecution:
         cmd.extend(["--prune-only", str(keep)])
     elif keep is not None:
         cmd.extend(["--prune", str(keep)])
-    return TaskExecution(cmd, {}, dangerous_requested=(keep is not None))
+    # Making a backup writes to Mealie's server too (and can fill its disk),
+    # so it counts as a change: editors need an owner's approval for it.
+    return TaskExecution(cmd, {}, dangerous_requested=True)
 
 
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
@@ -336,13 +362,10 @@ def _build_tag_categorize(options: dict[str, Any]) -> TaskExecution:
             cmd.append("--skip-rules")
     elif method == "rules":
         cmd = _py_module("cookdex.rule_tagger", "--from-taxonomy")
-        dry_run = _bool_option(options, "dry_run", True)
         use_db = _bool_option(options, "use_db", False)
         missing_targets = (_str_option(options, "missing_targets", "skip") or "skip").strip().lower()
         if missing_targets not in {"skip", "create"}:
             raise ValueError("Option 'missing_targets' must be 'skip' or 'create'.")
-        if not dry_run:
-            cmd.append("--apply")
         if use_db:
             cmd.append("--use-db")
         cmd.extend(["--missing-targets", missing_targets])
@@ -355,6 +378,8 @@ def _build_tag_categorize(options: dict[str, Any]) -> TaskExecution:
             cmd.append("--recat")
         cmd.extend(ai_limit)
 
+    if dangerous:
+        cmd.append("--apply")
     return _maybe_add_backup(TaskExecution(cmd, env, dangerous_requested=dangerous), options)
 
 
@@ -454,6 +479,8 @@ def _build_ingredient_parse(options: dict[str, Any]) -> TaskExecution:
     default_unit = _str_option(options, "default_unit", "")
     if default_unit:
         cmd.extend(["--default-unit", default_unit])
+    if dangerous:
+        cmd.append("--apply")
 
     return _maybe_add_backup(TaskExecution(cmd, env, dangerous_requested=dangerous), options)
 
@@ -463,7 +490,7 @@ def _ingredient_parse_writes(_options: dict[str, Any], env: dict[str, str]) -> f
     # and tags recipes it isn't sure about with one review tag.
     from ..config import env_or_config
 
-    review_tag = env.get("PARSER_REVIEW_TAG") or env_or_config("PARSER_REVIEW_TAG", "parser.review_tag_name", "Parser: Needs Review")
+    review_tag = env.get("PARSER_REVIEW_TAG") or env_or_config("PARSER_REVIEW_TAG", "Parser: Needs Review")
     return lanes.scope("recipes", "foods", "units", lanes.item("tags", review_tag))
 
 
@@ -826,8 +853,7 @@ def _build_recipe_dredger(options: dict[str, Any]) -> TaskExecution:
     env, dangerous = _common_env(options)
     cmd = _py_module("cookdex.recipe_dredger")
     dry_run = _bool_option(options, "dry_run", True)
-    if dry_run:
-        cmd.append("--dry-run")
+    cmd.append("--dry-run" if dry_run else "--apply")
     limit = _int_option(options, "limit", 50)
     if limit is not None and limit != 50:
         cmd.extend(["--limit", str(limit)])
@@ -1151,6 +1177,7 @@ class TaskRegistry:
                 ],
                 build=_build_mealie_backup,
                 writes=lanes.scope("backups"),
+                changes_library=False,
             )
         )
 
@@ -1450,7 +1477,7 @@ class TaskRegistry:
                         "Re-categorize All",
                         "boolean",
                         default=False,
-                        help_text="Re-process every recipe, even those that already have categories/tags/tools assigned.",
+                        help_text="Re-process every recipe, even those that already have categories, tags or tools. Each recipe's existing tags, categories and tools are replaced with the new picks.",
                         hidden_when={"key": "method", "value": "rules"},
                     ),
                     OptionSpec(

@@ -8,8 +8,9 @@ from fastapi.testclient import TestClient
 from cookdex import workflow_runner
 from cookdex.webui_server import automations as store
 from cookdex.webui_server.tasks import TaskRegistry
-from tests.test_webui_app import _CSRF, _login
-from tests.test_webui_library import _make_app
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import login as _login
+from tests.webapp import make_app as _make_app
 
 API = "/cookdex/api/v1"
 START = "2030-01-06T08:00:00Z"

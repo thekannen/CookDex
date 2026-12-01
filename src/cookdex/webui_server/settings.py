@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from ..config import REPO_ROOT
+from ..config import REPO_ROOT, env_bool, env_int
 from ..config import state_db_path as resolve_state_db_path
 
 DEFAULT_BASE_PATH = "/cookdex"
@@ -78,6 +78,19 @@ def _normalize_fernet_key(raw: str) -> str:
         return base64.urlsafe_b64encode(digest).decode("utf-8")
 
 
+def _write_private_file(path: Path, data: bytes) -> None:
+    """Write a key file readable only by its owner from the moment it exists
+    (writing first and chmod-ing after leaves a window where others can read it)."""
+    # O_BINARY: without it Windows writes the key in text mode, turning \n into \r\n.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    try:
+        path.chmod(0o600)  # the file may have existed with wider permissions
+    except OSError:
+        pass
+
+
 def _load_master_key(state_db_path: Path) -> tuple[str, bool]:
     # Priority 1: explicit env var
     value = os.environ.get("MO_WEBUI_MASTER_KEY", "").strip()
@@ -115,20 +128,13 @@ def _load_master_key(state_db_path: Path) -> tuple[str, bool]:
     except OSError:
         pass
     new_key = Fernet.generate_key().decode("utf-8")
-    auto_key_path.write_text(new_key, encoding="utf-8")
-    try:
-        auto_key_path.chmod(0o600)
-    except OSError:
-        pass
+    _write_private_file(auto_key_path, new_key.encode("utf-8"))
     print("[webui] auto-generated encryption key", flush=True)
     return new_key, False
 
 
 def _int_env(name: str, default: int, *, min_val: int | None = None, max_val: int | None = None) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    value = int(raw)
+    value = env_int(name, default, strict=True)
     if min_val is not None and value < min_val:
         print(f"[webui] WARNING: {name}={value} is below minimum {min_val}, using {min_val}", flush=True)
         return min_val
@@ -136,13 +142,6 @@ def _int_env(name: str, default: int, *, min_val: int | None = None, max_val: in
         print(f"[webui] WARNING: {name}={value} is above maximum {max_val}, using {max_val}", flush=True)
         return max_val
     return value
-
-
-def _bool_env(name: str, default: bool) -> bool:
-    raw = os.environ.get(name, "").strip().lower()
-    if not raw:
-        return default
-    return raw not in {"0", "false", "no", "off"}
 
 
 def _ensure_ssl_cert(state_db_path: Path) -> tuple[Path, Path]:
@@ -191,19 +190,15 @@ def _ensure_ssl_cert(state_db_path: Path) -> tuple[Path, Path]:
         .sign(private_key, hashes.SHA256())
     )
 
-    key_path.write_bytes(
+    _write_private_file(
+        key_path,
         private_key.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
-        )
+        ),
     )
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-
-    try:
-        key_path.chmod(0o600)
-    except OSError:
-        pass
 
     print(f"[webui] auto-generated self-signed TLS certificate at {cert_path}", flush=True)
     return cert_path, key_path
@@ -234,7 +229,7 @@ def load_webui_settings() -> WebUISettings:
     fernet_key, weak_master_key = _load_master_key(state_db_path)
 
     # --- SSL / TLS ---
-    ssl_enabled = _bool_env("WEB_SSL", True)
+    ssl_enabled = env_bool("WEB_SSL", True, on_unknown=True)
     ssl_certfile: Path | None = None
     ssl_keyfile: Path | None = None
 
@@ -254,11 +249,7 @@ def load_webui_settings() -> WebUISettings:
             ssl_certfile, ssl_keyfile = _ensure_ssl_cert(state_db_path)
 
     # Default cookie_secure to match SSL state unless explicitly overridden
-    cookie_secure_raw = os.environ.get("WEB_COOKIE_SECURE", "").strip().lower()
-    if cookie_secure_raw:
-        cookie_secure = cookie_secure_raw not in {"0", "false", "no", "off"}
-    else:
-        cookie_secure = ssl_enabled
+    cookie_secure = env_bool("WEB_COOKIE_SECURE", ssl_enabled, on_unknown=True)
 
     return WebUISettings(
         bind_host=bind_host,

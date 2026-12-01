@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { format } from "date-fns";
 
 import Icon from "../../components/Icon";
 import LoadError from "../../components/LoadError";
 import RunSheet from "../activity/RunSheet";
 import { api } from "../../utils.jsx";
 import {
-  contentsText, deletedBy, expiryText, formatBytes, matchesSearch, restoreNotice, restoreOutcome,
+  contentsText, deletedAtText, deletedBy, expiryText, formatBytes, matchesSearch, restoreNotice, restoreOutcome,
+  restoreQuestion,
 } from "./deleted.mjs";
 
 // Recipes the junk filter or the duplicate finder deleted, kept for a while so
@@ -63,6 +63,11 @@ export default function RecentlyDeleted({ canChange, taskTitle, onConfirm, onNot
 
   const shown = useMemo(() => items.filter((item) => matchesSearch(item, search)), [items, search]);
 
+  // Asks first, and says what won't come back with it.
+  function askRestore(item) {
+    onConfirm?.({ ...restoreQuestion(item), action: () => restore.mutate([item.id]) });
+  }
+
   function askClear(item) {
     onConfirm?.({
       title: "Delete this copy now?",
@@ -114,7 +119,7 @@ export default function RecentlyDeleted({ canChange, taskTitle, onConfirm, onNot
       ) : (
         <>
           <p className="muted tiny deleted-note">
-            A restored recipe comes back with its ingredients, steps, photo, tags and categories. Its web address and id may change.
+            A restored recipe comes back with its ingredients, steps, photo, tags, categories and attached files. Its web address and id may change.
           </p>
           {shown.length === 0 ? <p className="muted library-quiet">No deleted recipe matches “{search}”.</p> : null}
           <ul className="finding-list deleted-list">
@@ -128,7 +133,7 @@ export default function RecentlyDeleted({ canChange, taskTitle, onConfirm, onNot
                     <span className="muted">{item.reason}</span>
                     <span className="muted tiny">
                       {[
-                        item.deleted_at ? `Deleted ${format(new Date(item.deleted_at), "PP p")}` : "",
+                        deletedAtText(item),
                         deletedBy(item),
                         contentsText(item),
                         expiryText(item, keepDays),
@@ -151,7 +156,7 @@ export default function RecentlyDeleted({ canChange, taskTitle, onConfirm, onNot
                         <button
                           type="button"
                           className="ghost"
-                          onClick={() => restore.mutate([item.id])}
+                          onClick={() => askRestore(item)}
                           disabled={restore.isPending}
                         >
                           <Icon name="refresh" /> Restore

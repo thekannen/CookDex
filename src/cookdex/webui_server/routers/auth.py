@@ -63,14 +63,13 @@ def login(
 
     client_ip = request.client.host if request.client else "unknown"
     username = normalize_username(payload.username)
-    _limiter.check(client_ip, username)
+    _limiter.check(client_ip, username)  # counts this attempt
 
     password_hash = services.state.get_password_hash(username)
     if not verify_password_or_dummy(payload.password, password_hash):
-        _limiter.record_failure(client_ip, username)
         raise HTTPException(status_code=401, detail="Invalid username or password.")
 
-    _limiter.clear(client_ip, username)
+    _limiter.clear_user(client_ip, username)
     token, expires_at, expires_at_dt = _create_session(services, username)
     _set_session_cookie(response, services, token, expires_at_dt)
     force_reset = services.state.get_force_password_reset(username)

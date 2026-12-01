@@ -7,8 +7,8 @@ import time
 from dataclasses import dataclass
 from typing import Sequence
 
-from .config import env_or_config
-from .reporting import emit_summary
+from .config import env_or_config, to_bool
+from .reporting import emit_summary, fmt_elapsed
 
 VALID_STAGES = {
     "parse", "foods", "units",
@@ -92,6 +92,9 @@ def stage_command(
 ) -> list[str]:
     opts = stage_options or StageRuntimeOptions()
     python_cmd = [sys.executable, "-m"]
+    # Parsing and tagging write whenever the pipeline isn't a preview, with or
+    # without apply_cleanups. Only an explicit DRY_RUN=false says it isn't.
+    pipeline_writes = not env_or_config("DRY_RUN", True, to_bool)
     if stage == "parse":
         cmd = python_cmd + ["cookdex.ingredient_parser"]
         if opts.parse_confidence is not None:
@@ -116,6 +119,8 @@ def stage_command(
             cmd.extend(["--backoff", str(opts.parse_backoff_seconds)])
         if opts.parse_no_cache:
             cmd.append("--no-cache")
+        if pipeline_writes:
+            cmd.append("--apply")
         return cmd
     if stage == "foods":
         cmd = python_cmd + ["cookdex.foods_manager", "cleanup"]
@@ -133,6 +138,8 @@ def stage_command(
             cmd.append("--skip-ai")
         if opts.provider:
             cmd.extend(["--provider", opts.provider])
+        if pipeline_writes:
+            cmd.append("--apply")
         return cmd
     if stage == "yield":
         cmd = python_cmd + ["cookdex.yield_normalizer"]
@@ -175,23 +182,12 @@ def stage_command(
 
 
 def default_stage_string() -> str:
-    raw = env_or_config("MAINTENANCE_STAGES", "maintenance.default_stages", DEFAULT_STAGE_ORDER)
+    raw = env_or_config("MAINTENANCE_STAGES", DEFAULT_STAGE_ORDER)
     if isinstance(raw, str):
         return raw
     if isinstance(raw, list):
         return ",".join(str(item).strip() for item in raw if str(item).strip())
     return ",".join(DEFAULT_STAGE_ORDER)
-
-
-def _fmt_elapsed(seconds: float) -> str:
-    if seconds < 60:
-        return f"{seconds:.1f}s"
-    minutes = int(seconds // 60)
-    secs = int(round(seconds - (minutes * 60)))
-    if secs == 60:
-        minutes += 1
-        secs = 0
-    return f"{minutes}m {secs}s"
 
 
 def run_stage(
@@ -219,10 +215,10 @@ def run_stage(
     completed = subprocess.run(cmd, check=False)
     elapsed = time.monotonic() - t0
     if completed.returncode == 0:
-        print(f"[done] {stage} ({_fmt_elapsed(elapsed)})", flush=True)
+        print(f"[done] {stage} ({fmt_elapsed(elapsed)})", flush=True)
     else:
         print(
-            f"[error] {stage}: exit code {completed.returncode} ({_fmt_elapsed(elapsed)})",
+            f"[error] {stage}: exit code {completed.returncode} ({fmt_elapsed(elapsed)})",
             flush=True,
         )
     return StageResult(stage=stage, command=cmd, exit_code=completed.returncode, elapsed_seconds=elapsed)
@@ -266,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--apply-cleanups",
         action="store_true",
-        help="Apply cleanup writes for foods/units/yield cleanup.",
+        help="Apply cleanup writes (dedup, junk, names, foods, units, yield). Parsing and tagging write only with DRY_RUN=false.",
     )
     parser.add_argument(
         "--skip-ai",
@@ -369,13 +365,13 @@ def main() -> int:
     print(
         f"[done] {len(results)} stage(s) run — {passed_count} passed"
         + (f", {len(failed)} failed: {', '.join(failed_stages)}" if failed else "")
-        + f" ({_fmt_elapsed(total_elapsed)} total)",
+        + f" ({fmt_elapsed(total_elapsed)} total)",
         flush=True,
     )
     if failed:
         for r in failed:
             print(
-                f"  FAILED: {r.stage} (exit code {r.exit_code}, {_fmt_elapsed(r.elapsed_seconds)})",
+                f"  FAILED: {r.stage} (exit code {r.exit_code}, {fmt_elapsed(r.elapsed_seconds)})",
                 flush=True,
             )
     emit_summary({
@@ -384,7 +380,7 @@ def main() -> int:
         "Failed": len(failed),
         "Failed Stages": ", ".join(failed_stages) if failed_stages else "none",
         "All Stages": ", ".join(all_stages),
-        "Elapsed": _fmt_elapsed(total_elapsed),
+        "Elapsed": fmt_elapsed(total_elapsed),
     })
     if failed:
         return 1

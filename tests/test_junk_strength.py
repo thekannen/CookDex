@@ -73,14 +73,8 @@ def test_about_contact_and_policy_pages_are_detected(recipe):
     assert code == "about_page", reason
 
 
-@pytest.mark.parametrize("recipe", TRIP_POSTS, ids=lambda r: r["slug"])
-def test_trip_posts_are_detected(recipe):
-    code, reason = _classify_content(_content_facts(recipe), recipe["name"], recipe["slug"])
-    assert code in PAGE_CODES, reason
-
-
-@pytest.mark.parametrize("recipe", STORY_POSTS, ids=lambda r: r["slug"])
-def test_story_posts_are_detected(recipe):
+@pytest.mark.parametrize("recipe", TRIP_POSTS + STORY_POSTS, ids=lambda r: r["slug"])
+def test_trip_and_story_posts_are_detected(recipe):
     code, reason = _classify_content(_content_facts(recipe), recipe["name"], recipe["slug"])
     assert code in PAGE_CODES, reason
 

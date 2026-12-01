@@ -13,6 +13,12 @@ from cookdex.taxonomy_duplicates import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _pending_repoints_in_tmp(tmp_path, monkeypatch):
+    """Keep the pending-repoint notes out of the repo's cache folder."""
+    monkeypatch.setenv("CHECKPOINT_DIR", str(tmp_path / "checkpoints"))
+
+
 def _http_error(status: int, body: bytes) -> requests.HTTPError:
     response = requests.Response()
     response.status_code = status
@@ -39,6 +45,9 @@ class FakeOrganizerClient:
 
     def list_cookbooks(self, per_page=1000):
         return list(self.cookbooks)
+
+    def get_cookbook(self, cookbook_id):
+        return dict(next(c for c in self.list_cookbooks() if str(c["id"]) == cookbook_id))
 
     def update_cookbook(self, cookbook):
         self.cookbook_updates.append(cookbook)
@@ -186,9 +195,7 @@ def test_main_exits_nonzero_when_cookbooks_could_not_be_checked(tmp_path, monkey
 
     client = FakeOrganizerClient(items={"tags": [_item("t1", "Pie", 5), _item("t2", "Pies", 1)]})
     client.list_cookbooks = _cookbooks_down
-    monkeypatch.setattr(taxonomy_duplicates, "MealieApiClient", lambda **_kw: client)
-    monkeypatch.setattr(taxonomy_duplicates, "resolve_mealie_url", lambda: "http://mealie.test/api")
-    monkeypatch.setattr(taxonomy_duplicates, "resolve_mealie_api_key", lambda required=False: "token")
+    monkeypatch.setattr(taxonomy_duplicates.MealieApiClient, "from_env", lambda: client)
     monkeypatch.setenv("DRY_RUN", "false")
     monkeypatch.setattr(
         "sys.argv",

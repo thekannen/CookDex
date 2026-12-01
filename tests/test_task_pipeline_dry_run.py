@@ -19,22 +19,26 @@ from cookdex.webui_server.tasks import TaskRegistry
 
 REGISTRY = TaskRegistry()
 
-ALL_TASK_IDS = [
-    "clean-recipes",
-    "cleanup-duplicates",
-    "health-check",
-    "ingredient-parse",
-    "mealie-backup",
-    "recipe-dredger",
-    "reimport-recipes",
-    "slug-repair",
-    "tag-categorize",
-    "yield-normalize",
-]
+ALL_TASK_IDS = REGISTRY.task_ids
+# The jobs listed in Tools; the rest run from other pages.
+VISIBLE_TASK_IDS = [task_id for task_id in ALL_TASK_IDS if not REGISTRY.get(task_id).hidden]
 
-# Tasks with a user-visible dry_run option
-_NO_DRY_RUN = {"health-check", "mealie-backup"}
-DRY_RUN_OPTION_TASKS = [t for t in ALL_TASK_IDS if t not in _NO_DRY_RUN]
+# The least each job needs to build. Jobs that run from other pages (Organize,
+# Recently deleted, Automations) can't build without them.
+MINIMAL_OPTIONS: dict[str, dict] = {
+    "organize-apply": {"plan": {"organize": {"changes": [{"op": "rename", "kind": "tags", "id": "t1", "name": "Old", "to": "New"}]}}},
+    "recipe-restore": {"ids": ["saved-1"]},
+    "workflow": {"workflow": {"id": "a1", "name": "Check", "steps": [{"task_id": "slug-repair", "options": {}}]}},
+}
+
+# Jobs that change Mealie whenever they run: they have no preview, so they
+# always need an owner's approval or confirmation.
+ALWAYS_WRITES = {"mealie-backup", "recipe-restore"}
+
+_DRY_RUN_KEYS = {task_id for task_id in ALL_TASK_IDS if any(o.key == "dry_run" for o in REGISTRY.get(task_id).options)}
+DRY_RUN_OPTION_TASKS = sorted(_DRY_RUN_KEYS)
+_NO_DRY_RUN = set(ALL_TASK_IDS) - _DRY_RUN_KEYS
+_APPLY_FLAGS = ("--apply", "--apply-cleanups")
 
 
 # ---------------------------------------------------------------------------
@@ -43,7 +47,7 @@ DRY_RUN_OPTION_TASKS = [t for t in ALL_TASK_IDS if t not in _NO_DRY_RUN]
 
 
 def _build(task_id: str, options: dict | None = None):
-    return REGISTRY.build_execution(task_id, options or {})
+    return REGISTRY.build_execution(task_id, {**MINIMAL_OPTIONS.get(task_id, {}), **(options or {})})
 
 
 def _assert_dry_run_safe(execution) -> None:
@@ -65,17 +69,21 @@ def _assert_valid_command(execution) -> None:
 
 
 @pytest.mark.parametrize("task_id", ALL_TASK_IDS)
-def test_all_tasks_registered(task_id: str) -> None:
-    assert task_id in REGISTRY.task_ids
-
-
-@pytest.mark.parametrize("task_id", ALL_TASK_IDS)
 def test_dry_run_defaults_are_safe(task_id: str) -> None:
-    """Building each task with no explicit options must default to dry-run / safe."""
+    """Every job, hidden ones too, built with only what it needs, is a dry run that asks for nothing dangerous."""
     execution = _build(task_id)
-    if task_id not in _NO_DRY_RUN:
-        _assert_dry_run_safe(execution)
     _assert_valid_command(execution)
+    if task_id in ALWAYS_WRITES:
+        assert execution.dangerous_requested is True
+        return
+    _assert_dry_run_safe(execution)
+    assert execution.pre_commands == []
+    assert not any(flag in execution.command for flag in _APPLY_FLAGS)
+
+
+def test_only_these_jobs_have_no_preview() -> None:
+    assert ALWAYS_WRITES <= _NO_DRY_RUN
+    assert _NO_DRY_RUN - ALWAYS_WRITES == {"health-check", "workflow"}
 
 
 @pytest.mark.parametrize("task_id", DRY_RUN_OPTION_TASKS)
@@ -104,6 +112,13 @@ def test_mealie_backup_prune_is_dangerous() -> None:
     assert execution.dangerous_requested is True
 
 
+def test_mealie_backup_counts_as_a_change() -> None:
+    # Making a backup needs approval for editors, like any other change.
+    execution = _build("mealie-backup")
+    assert execution.dangerous_requested is True
+    assert execution.pre_commands == []  # a backup isn't backed up first
+
+
 def test_mealie_backup_prune_only_requires_positive_keep() -> None:
     with pytest.raises(ValueError, match="keep.*required"):
         _build("mealie-backup", {"prune_only": True})
@@ -121,7 +136,7 @@ def test_describe_tasks_returns_all_tasks() -> None:
     descriptions = REGISTRY.describe_tasks()
     visible_ids = {d["task_id"] for d in descriptions if not d["hidden"]}
     hidden_ids = {d["task_id"] for d in descriptions if d["hidden"]}
-    assert visible_ids == set(ALL_TASK_IDS)
+    assert visible_ids == set(VISIBLE_TASK_IDS)
     # Hidden tasks run from other pages (Organize, Automations), or were replaced
     # (data-maintenance, by automations), and have no catalog guide.
     assert hidden_ids == {"organize-apply", "workflow", "data-maintenance", "recipe-restore"}
@@ -137,14 +152,14 @@ def test_task_doc_links_match_registry() -> None:
     block_match = re.search(r"const TASK_DOC_PAGES\s*=\s*\{(.+?)\};", text, re.DOTALL)
     assert block_match, "Could not find TASK_DOC_PAGES in constants.js"
     linked_ids = set(re.findall(r'"([^"]+)":\s*"', block_match.group(1)))
-    assert linked_ids == set(ALL_TASK_IDS), (
+    assert linked_ids == set(VISIBLE_TASK_IDS), (
         f"Docs links out of sync with registry. "
-        f"Missing links: {set(ALL_TASK_IDS) - linked_ids}. "
-        f"Unknown links: {linked_ids - set(ALL_TASK_IDS)}."
+        f"Missing links: {set(VISIBLE_TASK_IDS) - linked_ids}. "
+        f"Unknown links: {linked_ids - set(VISIBLE_TASK_IDS)}."
     )
 
 
-@pytest.mark.parametrize("task_id", ALL_TASK_IDS)
+@pytest.mark.parametrize("task_id", VISIBLE_TASK_IDS)
 def test_task_description_has_required_fields(task_id: str) -> None:
     descriptions = {d["task_id"]: d for d in REGISTRY.describe_tasks()}
     desc = descriptions[task_id]
@@ -184,7 +199,7 @@ def test_no_task_offers_a_direct_db_switch() -> None:
 
 
 @pytest.mark.parametrize("task_id", DRY_RUN_OPTION_TASKS)
-def test_every_non_audit_task_has_dry_run_option(task_id: str) -> None:
+def test_described_options_still_include_dry_run(task_id: str) -> None:
     descriptions = {d["task_id"]: d for d in REGISTRY.describe_tasks()}
     option_keys = {o["key"] for o in descriptions[task_id]["options"]}
     assert "dry_run" in option_keys

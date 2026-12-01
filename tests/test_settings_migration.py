@@ -95,7 +95,7 @@ def test_database_test_leaves_the_server_environment_alone(store, monkeypatch) -
     seen = {}
 
     class FakeClient:
-        def __init__(self, config):
+        def __init__(self, config, **_kwargs):
             seen["config"] = config
 
         def __enter__(self):

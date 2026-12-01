@@ -13,6 +13,13 @@ from .url_utils import canonicalize_url
 
 logger = logging.getLogger("dredger")
 
+# A big library's recipe list can take longer than one import is given.
+SOURCE_LIST_RETRY_TIMEOUT = 180
+
+
+class DuplicateCheckUnavailable(RuntimeError):
+    """The library's recipe list couldn't be read, so an import could make a duplicate."""
+
 
 class ImportManager:
     def __init__(
@@ -34,30 +41,55 @@ class ImportManager:
 
         self._known_source_urls: Set[str] = set()
         self._source_index_loaded = False
-        self._source_index_failed = False
         self._source_lock = threading.Lock()
 
-    def _load_existing_sources(self) -> None:
-        if self._source_index_loaded or self._source_index_failed:
-            return
+    def _read_sources_slowly(self) -> list[str]:
+        """The source list again, with more time to answer than an import gets."""
+        client = getattr(self.provider, "client", None)
+        before = getattr(client, "timeout_seconds", None)
+        if before is None:
+            return self.provider.recipe_source_urls()
+        # Only read while the source lock is held, before any import uses the client.
+        client.timeout_seconds = max(before, SOURCE_LIST_RETRY_TIMEOUT)
         try:
-            sources = self.provider.recipe_source_urls()
-        except Exception as exc:
-            logger.warning(f"Duplicate precheck unavailable: {exc}")
-            self._source_index_failed = True
+            return self.provider.recipe_source_urls()
+        finally:
+            client.timeout_seconds = before
+
+    def load_source_index(self, *, retry_slowly: bool = True) -> None:
+        """Read the source URL of every recipe in the library, once.
+
+        Tried a second time with a longer wait (unless *retry_slowly* is
+        False, as for a preview); raises DuplicateCheckUnavailable when that
+        fails too, since importing without it can make duplicates.
+        """
+        if not self.precheck_duplicates:
             return
-        self._known_source_urls = {canonical for canonical in map(canonicalize_url, sources) if canonical}
-        self._source_index_loaded = True
+        with self._source_lock:
+            if self._source_index_loaded:
+                return
+            try:
+                sources = self.provider.recipe_source_urls()
+            except Exception as exc:
+                if not retry_slowly:
+                    raise DuplicateCheckUnavailable(
+                        f"Couldn't read Mealie's recipe list to check for duplicates: {exc}"
+                    ) from exc
+                logger.warning(f"Couldn't read the recipe list to check for duplicates ({exc}); trying once more")
+                try:
+                    sources = self._read_sources_slowly()
+                except Exception as again:
+                    raise DuplicateCheckUnavailable(
+                        f"Couldn't read Mealie's recipe list to check for duplicates: {again}"
+                    ) from again
+            self._known_source_urls = {canonical for canonical in map(canonicalize_url, sources) if canonical}
+            self._source_index_loaded = True
         logger.debug(f"Duplicate precheck index loaded: {len(self._known_source_urls)} entries")
 
     def _is_duplicate_source(self, url: str) -> bool:
-        if not self.precheck_duplicates:
-            return False
+        self.load_source_index()  # nothing to load when the precheck is off
+        canonical = canonicalize_url(url)
         with self._source_lock:
-            self._load_existing_sources()
-            if self._source_index_failed:
-                return False
-            canonical = canonicalize_url(url)
             if canonical and canonical in self._known_source_urls:
                 logger.debug(f"Duplicate source URL, skipping: {url}")
                 return True
@@ -74,14 +106,15 @@ class ImportManager:
 
         Returns (success, error_message, is_transient_error).
         """
-        if self.dry_run:
-            logger.debug(f"[DRY RUN] Would import: {url}")
-            return True, None, False
-
         try:
             if self._is_duplicate_source(url):
                 return False, "duplicate", False
+            if self.dry_run:
+                logger.debug(f"[DRY RUN] Would import: {url}")
+                return True, None, False
             outcome = self.provider.import_recipe_url(url)
+        except DuplicateCheckUnavailable as exc:
+            return False, str(exc), True  # never imported unchecked; tried again later
         except Exception as exc:
             return False, str(exc), False
 

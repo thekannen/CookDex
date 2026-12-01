@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import threading
 from pathlib import Path
 
@@ -13,29 +12,15 @@ from fastapi.testclient import TestClient
 from cookdex.webui_server import deps
 from cookdex.webui_server.setup_code import ALPHABET, SetupCode
 from cookdex.webui_server.state import StateStore
-from tests.test_webui_app import _CSRF, _seed_config_root
+from tests.webapp import CSRF as _CSRF
+from tests.webapp import OWNER, login, make_app
 
 _ENV_KEYS = ("MEALIE_URL", "MEALIE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "MEALIE_PG_HOST", "MEALIE_PG_PASS")
 
 
 def _app(tmp_path: Path, monkeypatch, *, bootstrap_password: str | None = None):
-    config_root = tmp_path / "repo"
-    _seed_config_root(config_root)
-    monkeypatch.setenv("MO_WEBUI_MASTER_KEY", Fernet.generate_key().decode("utf-8"))
-    if bootstrap_password:
-        monkeypatch.setenv("WEB_BOOTSTRAP_PASSWORD", bootstrap_password)
-    else:
-        monkeypatch.delenv("WEB_BOOTSTRAP_PASSWORD", raising=False)
-    monkeypatch.setenv("WEB_BOOTSTRAP_USER", "admin")
-    monkeypatch.setenv("WEB_STATE_DB_PATH", str(tmp_path / "state.db"))
-    monkeypatch.setenv("WEB_BASE_PATH", "/cookdex")
-    monkeypatch.setenv("WEB_CONFIG_ROOT", str(config_root))
-    monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
-    for key in _ENV_KEYS:
-        monkeypatch.delenv(key, raising=False)
-    app_module = importlib.import_module("cookdex.webui_server.app")
-    importlib.reload(app_module)
-    return app_module.create_app()
+    unset = dict.fromkeys(_ENV_KEYS)
+    return make_app(tmp_path, monkeypatch, WEB_BOOTSTRAP_PASSWORD=bootstrap_password, **unset)[0]
 
 
 def _register(client: TestClient, code: str, username: str = "admin"):
@@ -126,17 +111,23 @@ def test_create_first_owner_only_once_under_a_race(tmp_path: Path) -> None:
     store = StateStore(tmp_path / "state.db")
     store.initialize([])
     results: list[bool] = []
-    barrier = threading.Barrier(8)
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(8, timeout=30)
 
     def attempt(i: int) -> None:
-        barrier.wait()
-        results.append(store.create_first_owner(f"user{i}", "hash"))
+        try:
+            barrier.wait()
+            results.append(store.create_first_owner(f"user{i}", "hash"))
+        except BaseException as exc:  # a thread's exception would otherwise be dropped
+            errors.append(exc)
 
     threads = [threading.Thread(target=attempt, args=(i,)) for i in range(8)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    assert errors == []
+    assert len(results) == 8
     assert results.count(True) == 1
     assert len(store.list_users()) == 1
 
@@ -164,13 +155,10 @@ def test_openai_default_address_counts_as_an_address() -> None:
 
 
 def _owner_client(tmp_path: Path, monkeypatch) -> tuple[TestClient, object]:
-    app = _app(tmp_path, monkeypatch, bootstrap_password="Secret-pass1")
+    app = _app(tmp_path, monkeypatch, bootstrap_password=OWNER[1])
     client = TestClient(app)
     client.__enter__()
-    login = client.post(
-        "/cookdex/api/v1/auth/login", json={"username": "admin", "password": "Secret-pass1"}, headers=_CSRF
-    )
-    assert login.status_code == 200
+    login(client)
     return client, app
 
 

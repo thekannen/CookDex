@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import zipfile
 from datetime import datetime, timedelta, timezone
 
@@ -16,6 +17,10 @@ from cookdex.recipe_junk_filter import RecipeJunkFilter
 from tests.fixtures.mealie_placeholders import PLACEHOLDER_INGREDIENT, PLACEHOLDER_STEP
 
 IMAGE = b"RIFF\x00\x00\x00\x00WEBPVP8 fake image"
+
+
+def _stamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _http_error(status: int) -> requests.HTTPError:
@@ -36,6 +41,7 @@ class FakeMealie:
         self.organizers = {"tags": [], "categories": [], "tools": [], "foods": [], "units": []}
         self.created: list[tuple[str, str]] = []
         self.calls: list[str] = []
+        self.assets: dict[tuple[str, str], bytes] = {}
         self._next = 0
 
     def _id(self) -> str:
@@ -73,6 +79,46 @@ class FakeMealie:
     def get_recipe_image(self, recipe_id):
         return self.images.get(recipe_id)
 
+    def request_json(self, method, path, params=None, timeout=None):
+        assert (method, path) == ("GET", "/recipes")
+        params = params or {}
+        if "search" in params:
+            found = [r for r in self.recipes.values() if params["search"].lower() in r["name"].lower()]
+        else:
+            source = params["queryFilter"].split('"')[1]
+            found = [r for r in self.recipes.values() if r.get("orgURL") == source]
+        return {"items": json.loads(json.dumps(found))}
+
+    def request(self, method, path, timeout=None):
+        recipe_id, file_name = re.match(r"^/media/recipes/([^/]+)/assets/(.+)$", path).groups()
+        response = requests.Response()
+        data = self.assets.get((recipe_id, file_name))
+        response.status_code = 200 if data is not None else 404
+        response._content = data or b""
+        return response
+
+    # Set to make Mealie store an upload under another name, as it does for a clash.
+    rename_assets: dict = {}
+    # Set to make the next asset upload fail.
+    asset_upload_fails = False
+
+    def _request_raw(self, method, path, files=None, data=None, timeout=None):
+        slug = re.match(r"^/recipes/([^/]+)/assets$", path).group(1)
+        self.calls.append("asset")
+        # Mealie's asset route needs all three form fields.
+        assert data and data["name"] and "icon" in data and data["extension"], data
+        if self.asset_upload_fails:
+            raise _http_error(500)
+        recipe = self.recipes[slug]
+        file_name, content = files["file"]
+        stored = self.rename_assets.get(file_name, file_name)
+        self.assets[(recipe["id"], stored)] = content
+        recipe.setdefault("assets", []).append({"name": data["name"], "icon": data["icon"], "fileName": stored})
+        response = requests.Response()
+        response.status_code = 200
+        response._content = json.dumps({"fileName": stored}).encode()
+        return response
+
     # writing
     def delete_recipe(self, slug):
         self.calls.append(f"delete {slug}")
@@ -97,6 +143,7 @@ class FakeMealie:
         if not recipe.get("recipeIngredient"):
             recipe["recipeIngredient"] = [dict(PLACEHOLDER_INGREDIENT)]
         recipe["slug"] = self._free_slug(recipe["slug"])
+        recipe["createdAt"] = _stamp()
         self.recipes[recipe["slug"]] = recipe
         if image:
             self.images[recipe["id"]] = image
@@ -105,7 +152,7 @@ class FakeMealie:
     def create_recipe(self, name):
         self.calls.append("create")
         slug = self._free_slug(name.lower().replace(" ", "-"))
-        self.recipes[slug] = {"id": self._id(), "slug": slug, "name": name, "image": None,
+        self.recipes[slug] = {"id": self._id(), "slug": slug, "name": name, "image": None, "createdAt": _stamp(),
                               "recipeIngredient": [dict(PLACEHOLDER_INGREDIENT)], "recipeInstructions": [dict(PLACEHOLDER_STEP)]}
         return slug
 
@@ -271,7 +318,8 @@ def test_restore_uses_zip_import(tmp_path):
     meta = archive.save("chili", reason="r", reason_code="c")
     mealie.delete_recipe("chili")
     result = archive.restore(meta["id"])
-    assert result == {"slug": "chili", "name": "Chili", "method": "zip"}
+    assert {k: result[k] for k in ("slug", "name", "method")} == {"slug": "chili", "name": "Chili", "method": "zip"}
+    assert "Comments" in result["not_restored"]
     assert mealie.recipes["chili"]["recipeIngredient"] == original["recipeIngredient"]
     assert mealie.images[mealie.recipes["chili"]["id"]] == IMAGE
     assert archive.list() == []
@@ -435,13 +483,21 @@ def test_keep_days_setting():
 # ── Web UI: Recently deleted ──────────────────────────────────────────
 
 
-def _saved_copy(root, entry_id="20261020T120000Z-about-us-1234abcd", **extra):
+def _days_ago(days: int) -> tuple[str, str]:
+    """A copy id prefix and deleted_at for *days* ago, so the copy is never past the keep limit."""
+    moment = datetime.now(timezone.utc) - timedelta(days=days)
+    return moment.strftime("%Y%m%dT%H%M%SZ"), moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _saved_copy(root, entry_id=None, **extra):
+    stamp, deleted_at = _days_ago(1)
+    entry_id = entry_id or f"{stamp}-about-us-1234abcd"
     folder = root / entry_id
     folder.mkdir(parents=True)
     (folder / "recipe.json").write_text(json.dumps({"slug": "about-us", "name": "About Us"}))
     (folder / "meta.json").write_text(json.dumps({
         "id": entry_id, "slug": "about-us", "name": "About Us", "reason": "Utility page slug: 'about'",
-        "reason_code": "utility", "deleted_at": "2026-10-20T12:00:00Z", "run_id": "r1", "triggered_by": "admin",
+        "reason_code": "utility", "deleted_at": deleted_at, "run_id": "r1", "triggered_by": "admin",
         **extra,
     }))
     return entry_id
@@ -450,24 +506,31 @@ def _saved_copy(root, entry_id="20261020T120000Z-about-us-1234abcd", **extra):
 def test_recently_deleted_api_lists_restores_and_clears(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from tests.test_webui_app import _CSRF, _login, _login_as
-    from tests.test_webui_library import _make_app
+    from tests.webapp import CSRF as _CSRF
+    from tests.webapp import login as _login
+    from tests.webapp import login_as as _login_as
+    from tests.webapp import make_app as _make_app
 
     app, _ = _make_app(tmp_path, monkeypatch)
     root = tmp_path / "deleted-recipes"
     first = _saved_copy(root)
-    second = _saved_copy(root, "20261019T120000Z-contact-5678abcd", deleted_at="2026-10-19T12:00:00Z")
+    second_stamp, second_at = _days_ago(2)
+    second = _saved_copy(root, f"{second_stamp}-contact-5678abcd", deleted_at=second_at)
+    third_stamp, third_at = _days_ago(3)
+    third = f"{third_stamp}-gone-run-0000abcd"
     queued: list[dict] = []
     with TestClient(app) as client:
         services = app.state.services
         monkeypatch.setattr(services.runner, "enqueue", lambda **kw: queued.append(kw) or {"run_id": "run-r", **kw})
         _login(client)
         services.state.create_run("r1", "clean-recipes", {}, "admin", None, str(tmp_path / "r1.log"))
-        _saved_copy(root, "20261018T120000Z-gone-run-0000abcd", deleted_at="2026-10-18T12:00:00Z", run_id="pruned")
+        _saved_copy(root, third, deleted_at=third_at, run_id="pruned")
         listing = client.get("/cookdex/api/v1/deleted-recipes").json()
         assert [item["id"] for item in listing["items"]][:2] == [first, second]
         assert [item["run_in_history"] for item in listing["items"]] == [True, True, False]
-        client.delete("/cookdex/api/v1/deleted-recipes/20261018T120000Z-gone-run-0000abcd", headers=_CSRF)
+        # A copy saved before CookDex kept attached files still lists what won't come back.
+        assert "Comments" in listing["items"][0]["not_restored"]
+        client.delete(f"/cookdex/api/v1/deleted-recipes/{third}", headers=_CSRF)
         assert listing["keep_days"] == 30 and listing["total_bytes"] > 0
 
         restore = client.post("/cookdex/api/v1/deleted-recipes/restore", json={"ids": [first]}, headers=_CSRF)
@@ -508,11 +571,11 @@ def test_restore_task_runs_in_the_light_lane():
 def test_housekeeping_removes_expired_copies(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from tests.test_webui_library import _make_app
+    from tests.webapp import make_app as _make_app
 
     app, _ = _make_app(tmp_path, monkeypatch)
     root = tmp_path / "deleted-recipes"
-    old = _saved_copy(root, deleted_at="2026-01-01T00:00:00Z")
+    old = _saved_copy(root, "20260101T000000Z-about-us-1234abcd", deleted_at="2026-01-01T00:00:00Z")
     with TestClient(app):
         services = app.state.services
         services.state.set_settings({"DELETED_RECIPES_KEEP_DAYS": "7"})
@@ -656,7 +719,10 @@ def _client_answering(delete_error, exists_status):
     follow-up GET answers *exists_status* (or fails when it's None)."""
     from cookdex.api_client import MealieApiClient
 
+    calls = []
+
     def request_raw(method, path, **kwargs):
+        calls.append((method, path))
         if method == "DELETE":
             raise delete_error
         if exists_status is None:
@@ -667,13 +733,16 @@ def _client_answering(delete_error, exists_status):
 
     client = MealieApiClient.__new__(MealieApiClient)
     client._request_raw = request_raw
+    client.calls = calls
     return client
 
 
 def test_a_delete_that_errors_but_went_through_counts_as_deleted():
     # A busy Mealie can time out on a delete it still finishes.
     client = _client_answering(requests.HTTPError("read timed out"), 404)
-    client.delete_recipe("about-us")  # no error: it's gone
+    assert client.delete_recipe("about-us") is None  # no error: it's gone
+    # It only knows that because it looked afterwards.
+    assert client.calls == [("DELETE", "/recipes/about-us"), ("GET", "/recipes/about-us")]
 
 
 def test_a_delete_that_errors_with_the_recipe_still_there_raises():

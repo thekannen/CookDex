@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { DAY, WEEK, choiceFromTrigger, describeTrigger, describeWorkflow, stepNote, stepsFromLog, triggerFromChoice } from "../src/features/automations/workflow.mjs";
+import { DAY, WEEK, choiceFromTrigger, describeTrigger, describeWorkflow, everyChoices, savedTrigger, stepNote, stepsFromLog, triggerFromChoice } from "../src/features/automations/workflow.mjs";
 
 const titles = { "health-check": "Check library health", "clean-recipes": "Clean up the recipe list", "mealie-backup": "Back up Mealie" };
 const jobTitle = (id) => titles[id] || id;
@@ -74,4 +74,45 @@ test("a cap of 0 reads as no limit, not up to 0", () => {
   assert.equal(stepNote({ task_id: "recipe-dredger", options: { max_total: "0" } }), "no limit");
   assert.equal(stepNote({ task_id: "recipe-dredger", options: { max_total: 0 } }), "no limit");
   assert.equal(stepNote({ task_id: "recipe-dredger", options: {} }), "");
+});
+
+test("an interval reads as what actually runs", () => {
+  const start_at = "2030-01-06T08:00:00Z";
+  const read = (seconds) => describeTrigger({ type: "interval", seconds, start_at });
+  assert.equal(read(300), "Every 5 minutes");
+  assert.equal(read(1800), "Every 30 minutes");
+  assert.equal(read(3600), "Every hour");
+  assert.equal(read(5400), "Every 90 minutes");
+  assert.equal(read(21600), "Every 6 hours");
+  assert.equal(read(2 * DAY), "Every 2 days");
+  assert.match(read(DAY), /^Every day at /);
+  assert.match(read(WEEK), /^Every Sunday at /);
+});
+
+test("opening and saving an automation keeps an interval the form doesn't offer", () => {
+  for (const seconds of [300, 5400, 2 * DAY]) {
+    const original = { type: "interval", seconds, start_at: "2026-11-28T09:00:00Z" };
+    const initial = choiceFromTrigger(original);
+    assert.equal(initial.every, "kept");
+    assert.equal(everyChoices(initial)[0].value, "kept");
+    assert.deepEqual(savedTrigger(initial, initial, original), original);
+    // Trying another choice, then going back to the kept one, keeps it too.
+    assert.deepEqual(savedTrigger({ ...initial, every: "hours", hours: 2 }, initial, original).seconds, 7200);
+    assert.deepEqual(savedTrigger({ ...initial, weekday: 3 }, initial, original), original);
+  }
+  assert.equal(everyChoices(choiceFromTrigger({ type: "interval", seconds: 300 }))[0].label, "Keep every 5 minutes");
+  assert.equal(everyChoices(choiceFromTrigger({ type: "interval", seconds: 6 * 3600 }))[0].value, "manual");
+});
+
+test("an untouched timing is saved as it was; a changed one starts afresh", () => {
+  const hourly = { type: "interval", seconds: 3 * 3600, start_at: "2026-11-28T09:00:00Z" };
+  const initial = choiceFromTrigger(hourly);
+  assert.deepEqual(savedTrigger(initial, initial, hourly), hourly);
+  const changed = savedTrigger({ ...initial, hours: 4 }, initial, hourly);
+  assert.equal(changed.seconds, 4 * 3600);
+  assert.notEqual(changed.start_at, hourly.start_at);
+  const weekly = { type: "calendar", every: "week", time: "08:00", weekday: 0, timezone: "America/Chicago" };
+  assert.deepEqual(savedTrigger(choiceFromTrigger(weekly), choiceFromTrigger(weekly), weekly), weekly);
+  // A new automation has nothing to keep.
+  assert.equal(savedTrigger(initial, initial, null).seconds, 3 * 3600);
 });

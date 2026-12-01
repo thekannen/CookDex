@@ -99,6 +99,6 @@
 
 .modal-card-floating { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 901; }
 
-.modal-card-floating:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.modal-card-floating:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 .page-loading { padding: var(--space-4); }

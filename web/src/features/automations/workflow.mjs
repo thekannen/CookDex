@@ -71,7 +71,7 @@ export function everyChoices(initial) {
 const TIMING_FIELDS = { hours: ["hours"], kept: ["seconds"], day: ["time"], week: ["time", "weekday"], once: ["date", "time"] };
 
 /** Whether two choices run at the same times. */
-export function sameTiming(a, b) {
+function sameTiming(a, b) {
   return a.every === b.every && (TIMING_FIELDS[a.every] || []).every((field) => a[field] === b[field]);
 }
 
@@ -119,7 +119,7 @@ export function localTimeZone() {
 const INTERVAL_UNITS = [[DAY, "day"], [HOUR, "hour"], [MINUTE, "minute"], [1, "second"]];
 
 /** "Every 5 minutes", "Every hour", "Every 2 days": the largest whole unit. */
-export function describeInterval(seconds) {
+function describeInterval(seconds) {
   const n = Number(seconds) > 0 ? Number(seconds) : HOUR;
   const [size, unit] = INTERVAL_UNITS.find(([size]) => n % size === 0);
   const count = n / size;

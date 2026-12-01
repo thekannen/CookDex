@@ -11,6 +11,20 @@ function DocLink({ href, children }) {
   );
 }
 
+// The parts of a debug report's health block, each defaulting to empty.
+function healthParts(debugLog) {
+  const h = debugLog.health || {};
+  const runs = h.runs || {};
+  return {
+    db: h.db || {},
+    cfg: h.config || {},
+    conns: h.connections || {},
+    runs,
+    sc: h.scheduler || {},
+    statusCounts: runs.status_counts || {},
+  };
+}
+
 export default function HelpPage({ aboutMeta }) {
   const docsUrl = aboutMeta?.links?.docs || DOCS_URL;
   const [debugLog, setDebugLog] = useState(null);
@@ -30,13 +44,7 @@ export default function HelpPage({ aboutMeta }) {
 
   function downloadDebugLog() {
     if (!debugLog) return;
-    const h = debugLog.health || {};
-    const db = h.db || {};
-    const cfg = h.config || {};
-    const conns = h.connections || {};
-    const runs = h.runs || {};
-    const sc = h.scheduler || {};
-    const statusCounts = runs.status_counts || {};
+    const { db, cfg, conns, runs, sc, statusCounts } = healthParts(debugLog);
     const connLine = (label, c) => `${label.padEnd(12)}${c?.ok ? "OK" : "FAIL"}  ${c?.detail || ""}`;
 
     const sections = [
@@ -152,13 +160,7 @@ export default function HelpPage({ aboutMeta }) {
                 {debugLog.error ? (
                   <p className="muted tiny" style={{ color: "var(--danger)" }}>{debugLog.error}</p>
                 ) : (() => {
-                  const h = debugLog.health || {};
-                  const db = h.db || {};
-                  const cfg = h.config || {};
-                  const conns = h.connections || {};
-                  const runs = h.runs || {};
-                  const sc = h.scheduler || {};
-                  const counts = runs.status_counts || {};
+                  const { db, cfg, conns, runs, sc, statusCounts: counts } = healthParts(debugLog);
                   const ConnRow = ({ label, conn, detail }) => (
                     <div className="debug-health-row">
                       <span className="muted tiny">{label}</span>

@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from cookdex import categorizer_core
 from test_categorize_preview import RUN_ID, _apply_plan, _items, _Library, _recipe, run_env  # noqa: F401
 
 
@@ -26,6 +27,8 @@ def test_working_per_recipe_fallback_resets_the_failure_count(monkeypatch, tmp_p
     cat = library.categorizer(monkeypatch, tmp_path, dry_run=True)
     cat.batch_size = 2
     cat.query_retry_base_seconds = 0
+    # Each retry still waits a random moment; don't really wait for it.
+    monkeypatch.setattr(categorizer_core.time, "sleep", lambda _seconds: None)
     cat.run()
     stats = cat.stats_snapshot()
     assert stats["fallback_batches"] == 4

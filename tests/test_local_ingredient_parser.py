@@ -164,6 +164,13 @@ def test_a_matched_food_is_only_replaced_by_an_exact_whole_name():
     assert unit["unit"]["id"] == "u-cup"
 
 
+def test_a_note_of_only_a_second_measurement_has_confidence():
+    # Mealie 3.32: the "(2 tbsp)" that goes into the note counts toward its confidence.
+    result = _parser().parse_one("30 ml (2 tbsp) olive oil")
+    assert "2 tbsp" in result["ingredient"]["note"]
+    assert result["confidence"]["comment"] > 0.5
+
+
 def test_parse_never_drops_a_line():
     lines = ["2 cups flour", "???", "Salt", "1 Prise Salz", "-"]
     results = _parser().parse(lines)

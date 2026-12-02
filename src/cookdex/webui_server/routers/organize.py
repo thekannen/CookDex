@@ -68,6 +68,17 @@ def list_cookbooks(
     }
 
 
+def _merge_suggestions(raw: list[dict[str, Any]], usage: dict[str, int]) -> dict[str, dict[str, Any]]:
+    """For each duplicate name, the id and name of the one to merge it into."""
+    suggestions: dict[str, dict[str, Any]] = {}
+    for candidates in build_duplicate_groups(raw).values():
+        canonical = choose_canonical(candidates, usage)
+        for item in candidates:
+            if item["id"] != canonical["id"]:
+                suggestions[item["id"]] = {"id": canonical["id"], "name": canonical["name"]}
+    return suggestions
+
+
 @router.get("/organize/labels")
 def list_labels(
     _session: dict[str, Any] = Depends(require_editor_session),
@@ -83,12 +94,7 @@ def list_labels(
     # Suggested merges: the same name in different case or spacing.
     raw = [{"id": label.id, "name": label.name, "groupId": ""} for label in labels]
     usage = {label.id: label.count for label in labels}
-    suggestions: dict[str, dict[str, Any]] = {}
-    for candidates in build_duplicate_groups(raw).values():
-        canonical = choose_canonical(candidates, usage)
-        for item in candidates:
-            if item["id"] != canonical["id"]:
-                suggestions[item["id"]] = {"id": canonical["id"], "name": canonical["name"]}
+    suggestions = _merge_suggestions(raw, usage)
     unused = provider.list_unused("labels")
     items = [
         {"id": label.id, "name": label.name, "color": label.color, "count": label.count,
@@ -379,12 +385,7 @@ def list_organizers(
     # Suggested merges: near-duplicate spellings go to the most-used one.
     raw = [{"id": t.id, "name": t.name, "groupId": t.extra.get("groupId") or ""} for t in terms]
     usage = {t.id: t.count for t in terms}
-    suggestions: dict[str, dict[str, Any]] = {}
-    for candidates in build_duplicate_groups(raw).values():
-        canonical = choose_canonical(candidates, usage)
-        for item in candidates:
-            if item["id"] != canonical["id"]:
-                suggestions[item["id"]] = {"id": canonical["id"], "name": canonical["name"]}
+    suggestions = _merge_suggestions(raw, usage)
 
     unused = provider.list_unused(kind)
     in_cookbooks = _cookbook_uses(provider, kind, terms)

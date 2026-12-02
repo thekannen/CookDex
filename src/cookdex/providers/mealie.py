@@ -73,7 +73,7 @@ def _unscrapable(body: str) -> bool:
 
 # The Mealie releases CookDex is tested with, oldest and newest (major,
 # minor). README.md shows the same range; a test keeps the two in step.
-TESTED_VERSIONS = ((3, 21), (3, 31))
+TESTED_VERSIONS = ((3, 21), (3, 32))
 _VERSION_RE = re.compile(r"v?(\d+)\.(\d+)")
 
 

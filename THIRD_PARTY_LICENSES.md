@@ -22,7 +22,7 @@ The direct runtime dependencies in `pyproject.toml`, including the `db` extra, w
 | `beautifulsoup4` | 4.15.0 | MIT |
 | `cryptography` | 50.0.2 | Apache-2.0 OR BSD-3-Clause |
 | `fastapi` | 0.165.0 | MIT |
-| `ingredient-parser-nlp` | 2.9.2 | MIT |
+| `ingredient-parser-nlp` | 2.10.0 | MIT |
 | `json-repair` | 0.64.9 | MIT |
 | `langdetect` | 1.0.9 | Apache-2.0 (its license and notice files; the package metadata also says MIT) |
 | `lark` | 1.3.1 | MIT |

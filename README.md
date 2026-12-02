@@ -3,7 +3,7 @@
 <p>
   <img alt="Release" src="https://img.shields.io/github/v/release/thekannen/cookdex?color=f47a2a&label=release">
   <a href="https://github.com/thekannen/CookDex/pkgs/container/cookdex"><img alt="Container pulls" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fthekannen%2FCookDex%2Fbadges%2Fghcr-pulls.json&cacheSeconds=21600"></a>
-  <img alt="Mealie 3.21 to 3.31" src="https://img.shields.io/badge/Mealie-3.21%E2%80%933.31-4caf50?labelColor=2e7d32&logoColor=white">
+  <img alt="Mealie 3.21 to 3.32" src="https://img.shields.io/badge/Mealie-3.21%E2%80%933.32-4caf50?labelColor=2e7d32&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-3776ab?logo=python&logoColor=white">
   <img alt="License" src="https://img.shields.io/github/license/thekannen/cookdex?color=f47a2a">
   <img alt="Docker" src="https://img.shields.io/badge/Docker-ready-2496ed?logo=docker&logoColor=white">

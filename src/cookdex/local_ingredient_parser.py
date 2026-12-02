@@ -14,7 +14,9 @@ as Mealie's ``POST /parser/ingredients`` so the rest of the ingredient parser
 handles both alike.
 
 Ported from Mealie v3.30 (``mealie/services/parser_services``), AGPL-3.0;
-v3.31 only renamed its schemas and moved to ingredient-parser-nlp 2.9.2.
+v3.31 only renamed its schemas and moved to ingredient-parser-nlp 2.9.2; v3.32
+moved to 2.10.0 and counts extra amounts toward the note's confidence. Mealie
+3.31 runs 2.9.2, so its confidence scores and a few food names differ.
 Mealie 3.29 runs ingredient-parser-nlp 2.8.0 and 3.28 runs 2.7.0, so food names
 can differ from those. 3.28 also made a second measurement ("1 (14 oz) can") a
 substitution note.
@@ -233,6 +235,9 @@ class LocalIngredientParser:
             if part:
                 texts.append(part.text)
                 confidences.append(part.confidence)
+        # Mealie 3.32: extra amounts go into the note, so their confidence counts
+        # toward it; before, a note of only extra amounts ("(30 ml)") scored 0.
+        confidences.extend(amount.confidence for amount in extra_amounts)
         confidence = sum(confidences) / len(confidences) if confidences else 0
         note = ", ".join(texts).replace("(", "").replace(")", "")
         if extra_amounts:

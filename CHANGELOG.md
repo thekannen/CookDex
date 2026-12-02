@@ -4,6 +4,11 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **Works with Mealie 3.32** — Certified against Mealie v3.32.0: reviewed the release and the changes to Mealie's API and database, then ran all 21 non-AI job scenarios, as previews and as live runs, on API and direct-database (PostgreSQL) connections, on a library upgraded from 3.31 as an existing install would be. Mealie 3.32 removes nothing CookDex uses. Its database adds a meal plan order and an AI setting, and a recipe deleted through a database connection still leaves the meal plan with it. A step's duration and its ingredient links survive a live ingredient parse, and a restored recipe keeps its owner. Imports in Mealie 3.32 also keep the tools a recipe page lists, so recipes added with Discover can now come with tools. The note shown for an untested Mealie version now starts after 3.32.
+- **Link ingredients follows Mealie 3.32** — CookDex reads ingredients with the same library version as Mealie 3.32 (ingredient-parser-nlp 2.10.0), and a second measurement such as "(2 tbsp)" now counts toward how sure a line's note is, as in Mealie 3.32. In tests, all 1,040 lines matched Mealie 3.32's own parser. On Mealie 3.31 and older, how sure CookDex is about a line can differ a little from Mealie's own parser, and so can a few food names: in the same test, 44 lines, mostly page text like "Seattle, WA - Oct 5", differed from 3.31.
+
 ## [2026.12.1] - 2026-12-01
 
 The stable release of everything in the 2026.12.1 betas: published as `latest` and `v2026.12.1`. It adds no new features. Coming from 2026.11.4, it brings the fixes from a review of the whole app:

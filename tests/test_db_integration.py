@@ -2,8 +2,8 @@
 
 Every test runs on a fresh database with Mealie's own schema
 (tests/fixtures), once each for v3.28, v3.29, which added structured
-recipe times, v3.30, which added step durations, and v3.31, which dropped
-the recipe cook_time column. SQLite always runs. PostgreSQL runs when
+recipe times, v3.30, which added step durations, v3.31, which dropped
+the recipe cook_time column, and v3.32, which added meal plan positions. SQLite always runs. PostgreSQL runs when
 COOKDEX_TEST_PG_URL names a server the tests may create databases on, e.g.
 postgresql://mealie:test@127.0.0.1:55432/mealie; CI starts one. Data is
 synthetic.
@@ -30,7 +30,7 @@ from cookdex.db_client import MealieDBClient, db_config
 FIXTURES = Path(__file__).parent / "fixtures"
 PG_URL = os.environ.get("COOKDEX_TEST_PG_URL", "").strip()
 
-SCHEMAS = ("3_28", "3_29", "3_30", "3_31")
+SCHEMAS = ("3_28", "3_29", "3_30", "3_31", "3_32")
 ENGINES = [
     *(pytest.param(("sqlite", v), id=f"sqlite-v{v.replace('_', '.')}") for v in SCHEMAS),
     *(
@@ -112,6 +112,20 @@ class MealieDB:
             "INSERT INTO recipe_instructions (id, recipe_id, position, text) VALUES (%s, %s, 0, %s)",
             (self.native(uuid.uuid4()), self.native(recipe_id), text),
         )
+
+    def has_column(self, table: str, column: str) -> bool:
+        if self.kind == "sqlite":
+            return any(row[1] == column for row in self.sql(f"PRAGMA table_info({table})"))
+        return bool(self.sql("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+                             "AND table_name = %s AND column_name = %s", (table, column)))
+
+    def meal_plan(self, group_id: str, recipe_id: str) -> None:
+        cols = {"date": "2026-12-02", "entry_type": "dinner", "title": "", "text": "", "group_id": group_id,
+                "recipe_id": self.native(recipe_id)}
+        if self.has_column("group_meal_plans", "position"):
+            cols["position"] = 0  # 3.32 orders entries within a day; NOT NULL, no default
+        marks = ", ".join(["%s"] * len(cols))
+        self.sql(f"INSERT INTO group_meal_plans ({', '.join(cols)}) VALUES ({marks})", tuple(cols.values()))
 
     def fail_on(self, event: str, when: str) -> None:
         """Make every *event* (DELETE or UPDATE) on recipes matching *when* fail."""
@@ -214,6 +228,20 @@ def test_delete_removes_children_and_leaves_other_groups_alone(mealie_db, monkey
     # The stew keeps its line, readable, without the link to the deleted recipe.
     ref, note = mealie_db.sql("SELECT referenced_recipe_id, note FROM recipes_ingredients WHERE id = %s", (sub_line,))[0]
     assert ref is None and note == "Soup"
+
+
+def test_delete_clears_the_recipe_from_meal_plans(mealie_db, monkeypatch):
+    home = mealie_db.group("Home")
+    soup = mealie_db.recipe(home, "soup")
+    stew = mealie_db.recipe(home, "stew")
+    mealie_db.meal_plan(home, soup)
+    mealie_db.meal_plan(home, stew)
+
+    with mealie_db.client(home, monkeypatch) as db:
+        assert db.delete_recipe("soup") is True
+
+    assert mealie_db.count("group_meal_plans", "recipe_id", soup) == 0
+    assert mealie_db.count("group_meal_plans", "recipe_id", stew) == 1
 
 
 def test_failed_delete_rolls_back_every_step_and_the_connection_recovers(mealie_db, monkeypatch):
@@ -406,7 +434,7 @@ def test_recipe_rows_read_cook_time_where_the_column_is_gone(mealie_db, monkeypa
     # perform_time). The scan must still read every recipe, before and after (#196).
     home = mealie_db.group("Home")
     mealie_db.recipe(home, "cooked", perform_time="PT40M")
-    has_cook_time = mealie_db.version != "3_31"
+    has_cook_time = mealie_db.has_column("recipes", "cook_time")
     if has_cook_time:
         mealie_db.recipe(home, "legacy", cook_time="PT20M")
 

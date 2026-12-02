@@ -28,7 +28,7 @@ h11==0.16.0
 html-text==0.7.1
 html5lib==1.1
 idna==3.20
-ingredient-parser-nlp==2.9.2
+ingredient-parser-nlp==2.10.0
 isodate==0.7.2
 joblib==1.6.0
 json-repair==0.64.10

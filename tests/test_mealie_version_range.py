@@ -23,12 +23,12 @@ def test_readme_shows_the_tested_range_the_code_uses() -> None:
     assert f"Mealie-{low_major}.{low_minor}%E2%80%93{high_major}.{high_minor}" in text
 
 
-@pytest.mark.parametrize("version", ["3.21.0", "v3.25.1", "3.31", "3.31.4", "nightly", ""])
+@pytest.mark.parametrize("version", ["3.21.0", "v3.25.1", "3.31", "3.32.0", "v3.32.1", "nightly", ""])
 def test_tested_or_unknown_versions_get_no_note(version: str) -> None:
     assert mealie_provider.untested_version_note(version) == ""
 
 
-@pytest.mark.parametrize("version", ["3.20.2", "v3.32.0", "4.0.0", "2.8"])
+@pytest.mark.parametrize("version", ["3.20.2", "v3.33.0", "4.0.0", "2.8"])
 def test_versions_outside_the_range_get_a_note(version: str) -> None:
     note = mealie_provider.untested_version_note(version)
     assert f"tested with Mealie {mealie_provider.tested_range_text()}" in note
@@ -47,7 +47,7 @@ def test_the_connection_test_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     ok, detail, capabilities = settings_api._test_mealie_connection("http://mealie.lan:9000", "token")
     assert ok and capabilities["version"] == "v3.40.0"
     assert "Connected to Mealie v3.40.0 as cook." in detail
-    assert "tested with Mealie 3.21 to 3.31" in detail
+    assert "tested with Mealie 3.21 to 3.32" in detail
 
 
 def test_the_status_check_carries_the_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -70,7 +70,7 @@ def test_the_status_check_carries_the_note(tmp_path: Path, monkeypatch: pytest.M
         login(client, *OWNER)
         status = client.get(f"{BASE}/provider/status").json()
     assert status["ok"] is True
-    assert "tested with Mealie 3.21 to 3.31" in status["version_note"]
+    assert "tested with Mealie 3.21 to 3.32" in status["version_note"]
 
 
 def test_health_reports_the_note() -> None:
@@ -83,4 +83,4 @@ def test_health_reports_the_note() -> None:
 
     info = mealie_provider.MealieProvider(_Client()).health()
     assert info.version == "v3.40.0"
-    assert "tested with Mealie 3.21 to 3.31" in info.version_note
+    assert "tested with Mealie 3.21 to 3.32" in info.version_note

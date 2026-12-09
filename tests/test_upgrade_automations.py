@@ -230,6 +230,15 @@ def test_new_saves_under_five_minutes_are_still_refused(tmp_path: Path, monkeypa
             refused = client.post(f"{API}/{path}", json=payload, headers=CSRF)
             assert refused.status_code == 422
             assert "every 5 minutes" in refused.text
+        # Switched off it couldn't run, but its card would still read "Every minute" (#241).
+        off = {**body, "enabled": False}
+        refused = client.post(f"{API}/automations", json=off, headers=CSRF)
+        assert refused.status_code == 422 and "every 5 minutes" in refused.text
+        made = client.post(f"{API}/automations", json={**off, "trigger": {**off["trigger"], "seconds": 300}}, headers=CSRF)
+        assert made.status_code == 201
+        made_id = next(i["id"] for i in made.json()["items"] if i["name"] == "Too fast")
+        refused = client.put(f"{API}/automations/{made_id}", json=off, headers=CSRF)
+        assert refused.status_code == 422 and "every 5 minutes" in refused.text
 
 
 # ── Schedules with no start time ───────────────────────────────────────────

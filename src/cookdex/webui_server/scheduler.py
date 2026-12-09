@@ -32,6 +32,12 @@ _MISSED_ONCE_GRACE_SECONDS = 30 * 24 * 60 * 60
 MIN_INTERVAL_SECONDS = 300
 
 
+def check_interval(seconds: int | None) -> None:
+    """Refuse a repeat shorter than MIN_INTERVAL_SECONDS."""
+    if int(seconds or 0) < MIN_INTERVAL_SECONDS:
+        raise ValueError("Run at most every 5 minutes.")
+
+
 def _dispatcher_id_for_path(sqlite_path: str) -> str:
     digest = hashlib.sha256(sqlite_path.encode("utf-8")).hexdigest()
     return f"scheduler:{digest}"
@@ -300,11 +306,15 @@ class SchedulerService:
                 self._sync_schedule_job(item)
                 self._catch_up_if_missed(item, self._anchored(item, schedule_data))
             except Exception as exc:
-                detail = str(exc)
+                # A validation reason is written for people; anything else
+                # stays in the log, not on the Automations page.
+                detail = str(exc) if isinstance(exc, ValueError) else (
+                    "This schedule couldn't be restored when CookDex started. The server log has the details."
+                )
                 self.state.set_schedule_validation_error(str(item["schedule_id"]), detail)
                 logger.warning(
                     "Skipping schedule %s (%s) on restore: %s",
-                    item.get("schedule_id"), item.get("name"), detail,
+                    item.get("schedule_id"), item.get("name"), exc,
                 )
 
     def _catch_up_if_missed(self, record: dict[str, Any], schedule_data: dict[str, Any]) -> None:

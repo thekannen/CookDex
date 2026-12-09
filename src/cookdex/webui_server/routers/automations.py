@@ -144,6 +144,16 @@ def _check_steps(services: Services, record: dict[str, Any]) -> bool:
         raise HTTPException(status_code=422, detail=_problem_text(exc)) from exc
 
 
+def _check_trigger(record: dict[str, Any]) -> None:
+    """Refuse an interval switching on would refuse, even while the automation is off."""
+    trigger = record.get("trigger") or {}
+    if trigger.get("type") == "interval":
+        try:
+            store.check_interval(trigger.get("seconds"))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _approve_or_refuse(services: Services, session: dict[str, Any], record: dict[str, Any], allow_changes: bool) -> None:
     """An automation that changes Mealie on its own needs an owner's say-so."""
     if store.is_approved(services.state, record):
@@ -185,6 +195,7 @@ def create_automation(
         doc = store.load(services.state)
         body = payload.model_dump(exclude={"allow_changes"})
         record = store.new_record(body, enabled=payload.enabled, trigger=body["trigger"])
+        _check_trigger(record)
         changes = _check_steps(services, record)
         if record["enabled"] and changes:
             _approve_or_refuse(services, session, record, payload.allow_changes)
@@ -204,6 +215,7 @@ def update_automation(
         current = _get(doc, automation_id)
         body = payload.model_dump(exclude={"allow_changes"})
         record = {**current, **body}
+        _check_trigger(record)
         changes = _check_steps(services, record)
         if record["enabled"] and changes:
             _approve_or_refuse(services, session, record, payload.allow_changes)

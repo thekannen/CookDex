@@ -4,6 +4,13 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Live runs saved nothing on some Mealie 3.32 libraries** — Mealie 3.32 can write the same "last changed" time two ways (`+00:00` in the recipe list, `Z` for a single recipe). CookDex compared them as text, so a live Tag & Categorize, AI categorize or Link ingredients run skipped every recipe as "changed in Mealie during the run". CookDex now compares the times themselves. Recipes you chose to leave as is stay that way, and cached recipe text is still reused. Thanks to @jgkelly for the report and diagnosis (#253).
+- **Automations refuse a gap under 5 minutes when saved** — an automation that was switched off could be saved to run every few minutes. It couldn't be switched on, but its card still read "Every 4 minutes". Saving now asks for 5 minutes or more, on or off.
+- **A schedule that can't be restored says so plainly** — when CookDex starts and can't set up a schedule for an unexpected reason, the Automations page now says it couldn't be restored and points to the server log, instead of showing the raw error.
+- **Clearer wording** — the automation builder no longer says an owner approves "once": approval is needed again after an editor changes the steps or settings. The direct-database error for a changed SSH host key names the "Find and save over SSH" button, not the old Detect button. The "every N hours" field has an accessible name for screen readers.
+
 ## [2026.12.2] - 2026-12-02
 
 Works with Mealie 3.32: published as `latest` and `v2026.12.2`. Upgrading needs nothing from you.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -27,10 +28,28 @@ def default_cache_path() -> Path:
     return resolve_repo_path(str(base)) / CACHE_NAME
 
 
+def normalize_stamp(raw: Any) -> str:
+    """One instant, one string. Mealie 3.32 writes the same UTC time as
+    ``+00:00`` in the recipe list and as ``Z`` in a single recipe, so stamps are
+    compared as instants. A time without a zone is UTC, as Mealie stores it;
+    anything that isn't a date is kept as written."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc).isoformat()
+
+
 def stamp(recipe: Mapping[str, Any]) -> str:
-    """When Mealie last changed a recipe, as it reports it. The kept list stores
-    this value, so changing what it returns un-keeps recipes."""
-    return str(recipe.get("updatedAt") or recipe.get("dateUpdated") or "")
+    """When Mealie last changed a recipe, normalized by :func:`normalize_stamp`.
+    Stored copies (the kept list, the caches) are normalized when read,
+    since older versions stored them as Mealie wrote them."""
+    return normalize_stamp(recipe.get("updatedAt") or recipe.get("dateUpdated"))
 
 
 def recipe_text(full: dict[str, Any]) -> dict[str, Any]:
@@ -55,7 +74,8 @@ def recipe_text(full: dict[str, Any]) -> dict[str, Any]:
 
 def read_versioned_cache(path: Path, version: int) -> dict[str, dict[str, Any]]:
     """The ``recipes`` map of a ``{"version", "recipes"}`` cache file, or ``{}``
-    when it is missing, unreadable or from another version."""
+    when it is missing, unreadable or from another version. Each entry's
+    ``updated`` stamp is normalized, as older versions didn't."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -63,7 +83,12 @@ def read_versioned_cache(path: Path, version: int) -> dict[str, dict[str, Any]]:
     if not isinstance(data, dict) or data.get("version") != version:
         return {}
     recipes = data.get("recipes")
-    return recipes if isinstance(recipes, dict) else {}
+    if not isinstance(recipes, dict):
+        return {}
+    return {
+        slug: {**entry, "updated": normalize_stamp(entry.get("updated"))} if isinstance(entry, dict) else entry
+        for slug, entry in recipes.items()
+    }
 
 
 def write_versioned_cache(
@@ -99,7 +124,8 @@ def load_recipe_texts(
     for recipe in recipes:
         slug = str(recipe.get("slug") or "")
         cached = cache.get(slug)
-        if cached and stamp(recipe) and cached.get("updated") == stamp(recipe):
+        updated = stamp(recipe)
+        if cached and updated and cached.get("updated") == updated:
             texts[slug] = cached
         elif slug:
             todo.append(recipe)

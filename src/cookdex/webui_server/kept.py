@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from ..recipe_text_cache import normalize_stamp
 from .state import StateStore, utc_now_iso
 
 _DOC_KEY = "library_kept"
@@ -16,7 +17,10 @@ KINDS = {"junk", "review", "rename", "name_clash"}
 
 def all_kept(state: StateStore) -> dict[str, dict[str, Any]]:
     data = state.get_document(_DOC_KEY)
-    return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    # Older versions stored updated_at as Mealie wrote it.
+    return {str(k): {**v, "updated_at": normalize_stamp(v.get("updated_at"))} for k, v in data.items() if isinstance(v, dict)}
 
 
 def keep(state: StateStore, items: Iterable[dict[str, Any]], username: str) -> int:
@@ -29,7 +33,7 @@ def keep(state: StateStore, items: Iterable[dict[str, Any]], username: str) -> i
         kept[slug] = {
             "name": str(item.get("name") or slug),
             "kind": str(item.get("kind") or "") if item.get("kind") in KINDS else "",
-            "updated_at": str(item.get("updated_at") or ""),
+            "updated_at": normalize_stamp(item.get("updated_at")),
             "at": utc_now_iso(),
             "by": username,
         }

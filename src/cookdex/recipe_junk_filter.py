@@ -631,10 +631,11 @@ class RecipeJunkFilter:
         cache = read_versioned_cache(self.cache_path, CACHE_VERSION) if self.cache_path else {}
         facts: dict[str, dict[str, Any]] = {}
         todo: list[str] = []
+        stamps = {str(r.get("slug") or ""): recipe_stamp(r) for r in recipes}
         for recipe in recipes:
             slug = str(recipe.get("slug") or "")
             cached = cache.get(slug)
-            if cached and recipe_stamp(recipe) and cached.get("updated") == recipe_stamp(recipe):
+            if cached and stamps[slug] and cached.get("updated") == stamps[slug]:
                 facts[slug] = cached
             else:
                 todo.append(slug)
@@ -644,7 +645,6 @@ class RecipeJunkFilter:
         progress = Progress("Checking recipes for pages that aren't recipes", len(recipes))
         progress.advance(len(facts))
         failed = 0
-        stamps = {str(r.get("slug") or ""): recipe_stamp(r) for r in recipes}
 
         def fetch(slug: str) -> tuple[str, dict[str, Any] | None, str]:
             try:

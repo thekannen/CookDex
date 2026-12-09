@@ -353,7 +353,7 @@ def describe_connection_error(exc: BaseException, *, ssh: str = "", database: st
     if names & {"HostKeyChangedError", "BadHostKeyException"}:
         return (
             f"The SSH host's key changed since CookDex first trusted it{via}. If the host was rebuilt, "
-            f"remove its line from {_known_hosts_path()} and run Detect again; otherwise don't connect."
+            f"remove its line from {_known_hosts_path()} and use \"Find and save over SSH\" again; otherwise don't connect."
         )
     if "PermissionError" in names:
         return f"CookDex can't read the SSH key file{via}. Check it is mounted and readable by the app user."

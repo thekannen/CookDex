@@ -5,15 +5,17 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..deps import Services, enforce_safety, refuse_workflow, require_editor_session, require_services, require_task_available
-from ..scheduler import MIN_INTERVAL_SECONDS, SchedulePayload
+from ..scheduler import SchedulePayload, check_interval
 from ..schemas import ScheduleCreateRequest, ScheduleUpdateRequest
 
 router = APIRouter(tags=["schedules"])
 
 
 def _check_seconds(seconds: int) -> None:
-    if seconds < MIN_INTERVAL_SECONDS:
-        raise HTTPException(status_code=422, detail="Run at most every 5 minutes.")
+    try:
+        check_interval(seconds)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _schedule_payload_from_create(request: ScheduleCreateRequest) -> SchedulePayload:

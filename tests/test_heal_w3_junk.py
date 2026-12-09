@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from cookdex.recipe_junk_filter import RecipeJunkFilter, _classify_name
+from cookdex.recipe_text_cache import normalize_stamp
 from tests.fixtures.junk_corpus import page
 from tests.test_junk_strength import verdict
 
@@ -100,7 +101,7 @@ def test_a_page_edited_since_the_scan_isnt_deleted(tmp_path, copy_stamp, deleted
 
     class Archive:
         def save(self, slug, **_):
-            return {"id": slug, "updated_at": copy_stamp}  # as it was read just now
+            return {"id": slug, "updated_at": normalize_stamp(copy_stamp)}  # as it was read just now, via stamp()
 
         def forget(self, copy_id):
             forgotten.append(copy_id)

@@ -23,7 +23,7 @@ from typing import Any
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .scheduler import MIN_INTERVAL_SECONDS, SchedulePayload, parse_calendar, server_timezone
+from .scheduler import MIN_INTERVAL_SECONDS, SchedulePayload, check_interval, parse_calendar, server_timezone
 from .state import StateStore, utc_now_iso
 from .tasks import WORKFLOW_TASK, TaskRegistry, policy_key
 from ..workflow_runner import step_options
@@ -195,8 +195,7 @@ def schedule_definition(trigger: dict[str, Any]) -> tuple[str, dict[str, Any]] |
     if kind == "interval":
         seconds = int(trigger.get("seconds") or 0)
         start_at = str(trigger.get("start_at") or "").strip()
-        if seconds < MIN_INTERVAL_SECONDS:
-            raise ValueError("Run at most every 5 minutes.")
+        check_interval(seconds)
         if not start_at:
             raise ValueError("Choose when this automation should run.")
         return "interval", {"seconds": seconds, "start_at": start_at, "run_if_missed": True}

@@ -17,7 +17,10 @@ KINDS = {"junk", "review", "rename", "name_clash"}
 
 def all_kept(state: StateStore) -> dict[str, dict[str, Any]]:
     data = state.get_document(_DOC_KEY)
-    return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    # Older versions stored updated_at as Mealie wrote it.
+    return {str(k): {**v, "updated_at": normalize_stamp(v.get("updated_at"))} for k, v in data.items() if isinstance(v, dict)}
 
 
 def keep(state: StateStore, items: Iterable[dict[str, Any]], username: str) -> int:
@@ -30,7 +33,7 @@ def keep(state: StateStore, items: Iterable[dict[str, Any]], username: str) -> i
         kept[slug] = {
             "name": str(item.get("name") or slug),
             "kind": str(item.get("kind") or "") if item.get("kind") in KINDS else "",
-            "updated_at": str(item.get("updated_at") or ""),
+            "updated_at": normalize_stamp(item.get("updated_at")),
             "at": utc_now_iso(),
             "by": username,
         }
@@ -56,5 +59,5 @@ def covers(item: dict[str, Any], kept: dict[str, dict[str, Any]]) -> bool:
     entry = kept.get(str(item.get("slug") or ""))
     if entry is None:
         return False
-    marked, seen = normalize_stamp(entry.get("updated_at")), normalize_stamp(item.get("updated_at"))
+    marked, seen = str(entry.get("updated_at") or ""), str(item.get("updated_at") or "")
     return not marked or not seen or marked == seen

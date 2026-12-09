@@ -147,8 +147,11 @@ def _check_steps(services: Services, record: dict[str, Any]) -> bool:
 def _check_trigger(record: dict[str, Any]) -> None:
     """Refuse an interval switching on would refuse, even while the automation is off."""
     trigger = record.get("trigger") or {}
-    if trigger.get("type") == "interval" and int(trigger.get("seconds") or 0) < store.MIN_INTERVAL_SECONDS:
-        raise HTTPException(status_code=422, detail="Run at most every 5 minutes.")
+    if trigger.get("type") == "interval":
+        try:
+            store.check_interval(trigger.get("seconds"))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _approve_or_refuse(services: Services, session: dict[str, Any], record: dict[str, Any], allow_changes: bool) -> None:

@@ -44,7 +44,6 @@ from .config import env_or_config, resolve_repo_path, to_bool
 from .deleted_recipes import CopyError, RecipeArchive
 from .mealie_placeholders import without_placeholders
 from .recipe_text_cache import read_versioned_cache, write_versioned_cache
-from .recipe_text_cache import normalize_stamp
 from .recipe_text_cache import stamp as recipe_stamp
 from .reporting import Progress, emit_items, emit_summary, load_apply_plan
 
@@ -632,10 +631,11 @@ class RecipeJunkFilter:
         cache = read_versioned_cache(self.cache_path, CACHE_VERSION) if self.cache_path else {}
         facts: dict[str, dict[str, Any]] = {}
         todo: list[str] = []
+        stamps = {str(r.get("slug") or ""): recipe_stamp(r) for r in recipes}
         for recipe in recipes:
             slug = str(recipe.get("slug") or "")
             cached = cache.get(slug)
-            if cached and recipe_stamp(recipe) and normalize_stamp(cached.get("updated")) == recipe_stamp(recipe):
+            if cached and stamps[slug] and cached.get("updated") == stamps[slug]:
                 facts[slug] = cached
             else:
                 todo.append(slug)
@@ -645,7 +645,6 @@ class RecipeJunkFilter:
         progress = Progress("Checking recipes for pages that aren't recipes", len(recipes))
         progress.advance(len(facts))
         failed = 0
-        stamps = {str(r.get("slug") or ""): recipe_stamp(r) for r in recipes}
 
         def fetch(slug: str) -> tuple[str, dict[str, Any] | None, str]:
             try:
@@ -774,7 +773,7 @@ class RecipeJunkFilter:
                     print(f"[error] {action.slug}: not deleted, because {exc}", flush=True)
                     action_log.append(entry)
                     continue
-                if action.updated_at and copy.get("updated_at") and normalize_stamp(copy["updated_at"]) != normalize_stamp(action.updated_at):
+                if action.updated_at and copy.get("updated_at") and copy["updated_at"] != action.updated_at:
                     # The verdict is from the start of the run; someone has
                     # worked on the recipe since, so it isn't deleted on it.
                     self.archive.forget(copy["id"])

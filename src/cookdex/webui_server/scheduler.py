@@ -32,6 +32,12 @@ _MISSED_ONCE_GRACE_SECONDS = 30 * 24 * 60 * 60
 MIN_INTERVAL_SECONDS = 300
 
 
+def check_interval(seconds: int | None) -> None:
+    """Refuse a repeat shorter than MIN_INTERVAL_SECONDS."""
+    if int(seconds or 0) < MIN_INTERVAL_SECONDS:
+        raise ValueError("Run at most every 5 minutes.")
+
+
 def _dispatcher_id_for_path(sqlite_path: str) -> str:
     digest = hashlib.sha256(sqlite_path.encode("utf-8")).hexdigest()
     return f"scheduler:{digest}"

@@ -300,11 +300,15 @@ class SchedulerService:
                 self._sync_schedule_job(item)
                 self._catch_up_if_missed(item, self._anchored(item, schedule_data))
             except Exception as exc:
-                detail = str(exc)
+                # A validation reason is written for people; anything else
+                # stays in the log, not on the Automations page.
+                detail = str(exc) if isinstance(exc, ValueError) else (
+                    "This schedule couldn't be restored when CookDex started. The server log has the details."
+                )
                 self.state.set_schedule_validation_error(str(item["schedule_id"]), detail)
                 logger.warning(
                     "Skipping schedule %s (%s) on restore: %s",
-                    item.get("schedule_id"), item.get("name"), detail,
+                    item.get("schedule_id"), item.get("name"), exc,
                 )
 
     def _catch_up_if_missed(self, record: dict[str, Any], schedule_data: dict[str, Any]) -> None:

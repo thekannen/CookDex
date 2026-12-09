@@ -122,7 +122,7 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
           {choice.every === "hours" ? (
             <label className="inline-number">
               every
-              <input type="number" min="1" max="23" value={choice.hours} onChange={(e) => setChoice((c) => ({ ...c, hours: Number(e.target.value) }))} />
+              <input type="number" min="1" max="23" aria-label="Hours between runs" value={choice.hours} onChange={(e) => setChoice((c) => ({ ...c, hours: Number(e.target.value) }))} />
               hours
             </label>
           ) : null}
@@ -150,7 +150,7 @@ export default function WorkflowBuilder({ workflow, tasks, jobTitle, open, onOpe
           </label>
           <label className={mode === "apply" ? "is-picked" : ""}>
             <input type="radio" name="builder-mode" checked={mode === "apply"} onChange={() => setMode("apply")} />
-            <span><strong>Apply changes</strong><span className="muted tiny">Makes the changes on its own. An owner approves this once.</span></span>
+            <span><strong>Apply changes</strong><span className="muted tiny">Makes the changes on its own. An owner approves it first, and again after an editor changes its steps or settings.</span></span>
           </label>
         </div>
         <div className="builder-toggles">

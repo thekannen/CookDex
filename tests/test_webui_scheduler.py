@@ -118,6 +118,19 @@ class TestRestoreFromDb:
             "Once schedules require non-empty 'run_at'.",
         )
 
+    def test_an_unexpected_restore_error_points_to_the_log(self, tmp_path, monkeypatch):
+        """#241: only validation reasons reach the Automations page; anything else is logged."""
+        svc = _make_service(tmp_path)
+        svc.state.list_schedules.return_value = [
+            {"schedule_id": "odd-id", "name": "Odd", "task_id": "tag-categorize", "schedule_kind": "interval",
+             "schedule_data": {"seconds": 3600, "start_at": "2030-01-01T00:00:00Z"}, "options": {}, "enabled": True}
+        ]
+        monkeypatch.setattr(svc, "_sync_schedule_job", lambda item: (_ for _ in ()).throw(RuntimeError("/secret/path boom")))
+        svc._restore_from_db()
+        (schedule_id, detail), _ = svc.state.set_schedule_validation_error.call_args
+        assert schedule_id == "odd-id"
+        assert "server log" in detail and "boom" not in detail
+
     def test_restore_clears_legacy_validation_error_for_valid_schedule(self, tmp_path):
         svc = _make_service(tmp_path)
         future_run_at = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")

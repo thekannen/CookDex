@@ -20,6 +20,21 @@ def test_a_kept_recipe_stays_kept_until_it_changes():
     assert not kept_recipes.is_kept({"slug": "toast"}, kept)
 
 
+def test_stamps_compare_as_instants():
+    """#253: Mealie writes one UTC time as ``+00:00`` or ``Z`` depending on the endpoint."""
+    from cookdex.recipe_text_cache import normalize_stamp
+    from cookdex.webui_server.kept import covers
+
+    same = ["2026-11-01T19:42:52.757448+00:00", "2026-11-01T19:42:52.757448Z", "2026-11-01T19:42:52.757448"]
+    assert len({normalize_stamp(s) for s in same}) == 1
+    assert normalize_stamp("2026-11-01T21:42:52.757448+02:00") == normalize_stamp(same[0])
+    assert normalize_stamp("t1") == "t1" and normalize_stamp(None) == ""
+    # A stamp stored by an earlier version, as Mealie wrote it, still matches.
+    assert kept_recipes.is_kept({"slug": "pancakes", "updatedAt": same[1]}, {"pancakes": same[0]})
+    assert covers({"slug": "pancakes", "updated_at": same[1]}, {"pancakes": {"updated_at": same[0]}})
+    assert not covers({"slug": "pancakes", "updated_at": "2026-11-02T00:00:00Z"}, {"pancakes": {"updated_at": same[0]}})
+
+
 def test_load_reads_the_job_environment(tmp_path):
     env = {kept_recipes.ENV_KEY: json.dumps({"a": "x"})}
     assert kept_recipes.load(env) == {"a": "x"}

@@ -96,6 +96,17 @@ def test_api_save_skips_a_recipe_edited_in_mealie_during_the_run(monkeypatch, tm
     assert '"Changed During Run": 1' in out
 
 
+def test_api_save_reads_the_same_instant_written_two_ways_as_unchanged(monkeypatch, tmp_path, capsys) -> None:
+    """#253: Mealie 3.32 lists ``+00:00`` but returns ``Z`` for one recipe; that isn't an edit."""
+    summary = {"slug": "r1", "name": "Breakfast Hash", "description": "", "tags": [],
+               "updatedAt": "2026-11-01T19:42:52.757448+00:00"}
+    client = _FakeMealie([summary], terms={"tags": [BREAKFAST]},
+                         full={"r1": {"tags": [], "updatedAt": "2026-11-01T19:42:52.757448Z"}})
+    _tagger, stats = _api_run(monkeypatch, tmp_path, client, {"text_tags": [{"tag": "Breakfast", "pattern": "breakfast"}]})
+    assert set(client.patched) == {"r1"}
+    assert "changed in Mealie during the run" not in capsys.readouterr().out
+
+
 def test_api_save_builds_the_tag_list_from_the_fresh_copy(monkeypatch, tmp_path) -> None:
     quick = {"id": "t9", "name": "Quick", "slug": "quick"}
     summary = {"slug": "r1", "name": "Breakfast Hash", "description": "", "tags": [], "updatedAt": "t0"}

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from ..recipe_text_cache import normalize_stamp
 from .state import StateStore, utc_now_iso
 
 _DOC_KEY = "library_kept"
@@ -55,5 +56,5 @@ def covers(item: dict[str, Any], kept: dict[str, dict[str, Any]]) -> bool:
     entry = kept.get(str(item.get("slug") or ""))
     if entry is None:
         return False
-    marked, seen = str(entry.get("updated_at") or ""), str(item.get("updated_at") or "")
+    marked, seen = normalize_stamp(entry.get("updated_at")), normalize_stamp(item.get("updated_at"))
     return not marked or not seen or marked == seen

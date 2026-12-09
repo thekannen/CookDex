@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping
 
-from .recipe_text_cache import stamp
+from .recipe_text_cache import normalize_stamp, stamp
 
 ENV_KEY = "COOKDEX_KEPT_RECIPES"
 PATH_ENV_KEY = "COOKDEX_KEPT_RECIPES_PATH"
@@ -47,4 +47,4 @@ def is_kept(recipe: Mapping[str, Any], kept: Mapping[str, str]) -> bool:
     if slug not in kept:
         return False
     marked = kept[slug]
-    return not marked or not stamp(recipe) or marked == stamp(recipe)
+    return not marked or not stamp(recipe) or normalize_stamp(marked) == stamp(recipe)

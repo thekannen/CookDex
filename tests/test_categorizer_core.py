@@ -857,7 +857,11 @@ def _apply_categorizer(tmp_path):
     )
 
 
-@pytest.mark.parametrize(("fresh_stamp", "patched"), [("2026-11-29T10:00:00", True), ("2026-11-29T10:05:00", False)])
+@pytest.mark.parametrize(("fresh_stamp", "patched"), [
+    ("2026-11-29T10:00:00", True),
+    ("2026-11-29T10:00:00Z", True),  # #253: same instant, written another way
+    ("2026-11-29T10:05:00", False),
+])
 def test_update_recipe_metadata_leaves_a_recipe_edited_during_the_run(monkeypatch, tmp_path, fresh_stamp, patched):
     """R5: the tag lists come from the copy read at the start; a recipe edited since is skipped."""
     sent = []

@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Live runs saved nothing on some Mealie 3.32 libraries** — Mealie 3.32 can write the same "last changed" time two ways (`+00:00` in the recipe list, `Z` for a single recipe). CookDex compared them as text, so a live Tag & Categorize, AI categorize or Link ingredients run skipped every recipe as "changed in Mealie during the run". CookDex now compares the times themselves. Recipes you chose to leave as is stay that way, and cached recipe text is still reused. Thanks to @jgkelly for the report and diagnosis (#253).
+
 ## [2026.12.2] - 2026-12-02
 
 Works with Mealie 3.32: published as `latest` and `v2026.12.2`. Upgrading needs nothing from you.

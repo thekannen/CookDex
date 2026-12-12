@@ -3,7 +3,8 @@
 Every test runs on a fresh database with Mealie's own schema
 (tests/fixtures), once each for v3.28, v3.29, which added structured
 recipe times, v3.30, which added step durations, v3.31, which dropped
-the recipe cook_time column, and v3.32, which added meal plan positions. SQLite always runs. PostgreSQL runs when
+the recipe cook_time column, and v3.32, which added meal plan positions. Mealie v3.33 changed nothing
+in the database, so the v3.32 schema stands for it too. SQLite always runs. PostgreSQL runs when
 COOKDEX_TEST_PG_URL names a server the tests may create databases on, e.g.
 postgresql://mealie:test@127.0.0.1:55432/mealie; CI starts one. Data is
 synthetic.

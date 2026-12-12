@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **Works with Mealie 3.33** — Certified against Mealie v3.33.0: reviewed the release and the changes to Mealie's API and database, then ran all 21 non-AI job scenarios, as previews and as live runs, on API and direct-database (PostgreSQL) connections, on a library upgraded from 3.32 as an existing install would be. Mealie 3.33 removes nothing CookDex uses and changes nothing in its database. A recipe's "last made" date can now be cleared in Mealie; duplicate cleanup handles recipes without one. A step's duration and its ingredient links survive a live ingredient parse, a recipe deleted through a database connection still takes its meal plan entries with it, and a restored recipe keeps its owner. Link ingredients needs no change: Mealie 3.33 parses the same way as 3.32, and all 529 test lines matched Mealie 3.33's own parser. The note shown for an untested Mealie version now starts after 3.33.
+
 ## [2026.12.3] - 2026-12-09
 
 Fixes live runs on Mealie 3.32 libraries where nothing was saved: published as `latest` and `v2026.12.3`. Upgrading needs nothing from you.

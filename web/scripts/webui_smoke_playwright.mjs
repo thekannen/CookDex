@@ -65,6 +65,9 @@ function parseArgs(argv) {
     password: "qa-password-123",
     artifactsDir: "reports/qa/latest",
     expectedMealieUrl: "",
+    // Only for a test Mealie: with these, the sign-in forms are used, which make API keys in it.
+    mealieUsername: "",
+    mealiePassword: "",
     headless: true,
     slowMoMs: 0,
   };
@@ -94,6 +97,16 @@ function parseArgs(argv) {
     }
     if (item === "--expected-mealie-url" && next) {
       args.expectedMealieUrl = next;
+      index += 1;
+      continue;
+    }
+    if (item === "--mealie-username" && next) {
+      args.mealieUsername = next;
+      index += 1;
+      continue;
+    }
+    if (item === "--mealie-password" && next) {
+      args.mealiePassword = next;
       index += 1;
       continue;
     }
@@ -670,6 +683,40 @@ async function main() {
     }
     await screenshot("post-login");
   });
+
+  // With a test Mealie's sign-in, the server starts without a connection, so the wizard shows.
+  const testSignIn = Boolean(args.mealieUsername && args.mealiePassword);
+  const wrongPassword = `not-${args.mealiePassword}`;
+
+  async function signInToMealie(form, idPrefix, button, password) {
+    await form.locator(`#${idPrefix}-username`).fill(args.mealieUsername);
+    await form.locator(`#${idPrefix}-password`).fill(password);
+    await form.getByRole("button", { name: button }).click();
+    rememberButtonClick(idPrefix, button);
+  }
+
+  if (testSignIn) {
+    await check("welcome-mealie-sign-in", async () => {
+      const wizard = page.locator("section.welcome");
+      await expectVisible(wizard, "The first-run wizard didn't appear without a Mealie connection.");
+      const scanStep = wizard.getByRole("heading", { name: "Scan your library" });
+      await wizard.getByLabel("Mealie address").fill(args.expectedMealieUrl);
+      await signInToMealie(wizard, "welcome-mealie", "Connect", wrongPassword);
+      await expectVisible(wizard.getByRole("alert").filter({ hasText: /password/i }), "A wrong Mealie password wasn't reported in the wizard.");
+      if (await scanStep.isVisible()) {
+        throw new Error("The wizard moved on without connecting to Mealie.");
+      }
+      await signInToMealie(wizard, "welcome-mealie", "Connect", args.mealiePassword);
+      await expectVisible(scanStep, "The wizard didn't move on after signing in to Mealie.");
+      await screenshot("welcome-mealie-sign-in");
+      await clickButtonByRole("welcome-mealie", "Not now");
+      await wizard.waitFor({ state: "detached" });
+      const saved = (await apiRequest("GET", "/settings", null, [200])).payload;
+      if (!saved.settings.MEALIE_URL || !saved.secrets.MEALIE_API_KEY) {
+        throw new Error("The wizard finished without saving the Mealie address and key.");
+      }
+    });
+  }
 
   let discoveredTasks = [];
   await check("discover-api-baseline", async () => {
@@ -1783,6 +1830,44 @@ async function main() {
     cleanupState.usernames.delete(apiUsername);
     markControl("api", "api:user-create-reset-delete");
   });
+
+  // Every run queued above is a preview that Mealie can answer, so it has to succeed.
+  await check("queued-runs-succeeded", async () => {
+    let runs = [];
+    for (let waited = 0; waited < 300; waited += 2) {
+      runs = (await apiRequest("GET", "/runs?limit=500", null, [200])).payload?.items || [];
+      if (runs.length > 0 && !runs.some((run) => ["queued", "running"].includes(run.status))) break;
+      await page.waitForTimeout(2000);
+    }
+    // Discover has no source switched on here, so it says that and fails.
+    const expected = (run) => run.status === "succeeded"
+      || (run.task_id === "recipe-dredger" && run.status === "failed" && /No recipe sources|exited with code 1/.test(run.error || ""));
+    const canceled = runs.filter((run) => run.status === "canceled");
+    const wrong = runs.filter((run) => run.status !== "canceled" && !expected(run));
+    const queued = report.coverage.tasksQueuedViaUi + report.coverage.tasksQueuedViaApi;
+    // Only the cancel checks stop runs.
+    if (wrong.length > 0 || canceled.length > 2 || runs.length < queued) {
+      const list = wrong.map((run) => `${run.task_id} (${run.status}: ${run.error || ""})`).join("; ");
+      throw new Error(`${runs.length} of ${queued} queued runs found, ${canceled.length} canceled. Didn't succeed: ${list || "none"}`);
+    }
+    markControl("api", "api:queued-runs-succeeded");
+  });
+
+  if (testSignIn) {
+    await check("settings-mealie-sign-in", async () => {
+      await clickNav("Settings");
+      const section = page.locator("details.mealie-sign-in");
+      await section.locator("summary").click();
+      await signInToMealie(section, "settings-mealie", "Sign in and save", wrongPassword);
+      await expectVisible(section.getByRole("alert").filter({ hasText: /password/i }), "A wrong Mealie password wasn't reported in Settings.");
+      await signInToMealie(section, "settings-mealie", "Sign in and save", args.mealiePassword);
+      await expectVisible(section.getByRole("status").filter({ hasText: "The new API key is saved." }), "Signing in to Mealie from Settings didn't save a key.");
+      if (await section.locator("#settings-mealie-password").inputValue()) {
+        throw new Error("Settings kept the Mealie password in the form after signing in.");
+      }
+      await screenshot("settings-mealie-sign-in");
+    });
+  }
 
   await check("auth-logout-login", async () => {
     await clickSidebarAction("Log Out", "global:sidebar-logout");

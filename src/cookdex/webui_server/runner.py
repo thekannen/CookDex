@@ -240,6 +240,11 @@ class RunQueueManager:
         self.state.update_run_status(run_id, status="canceled", finished_at=utc_now_iso(), error_text=reason)
         return self.state.get_run(run_id) or {"run_id": run_id}
 
+    def is_running(self) -> bool:
+        """Whether any run is under way now."""
+        with self._cond:
+            return bool(self._running)
+
     def cancel(self, run_id: str) -> bool:
         record = self.state.get_run(run_id)
         if record is None:
@@ -293,26 +298,38 @@ class RunQueueManager:
     def _kept_path(self, run_id: str) -> Path:
         return (self.logs_dir / f"{run_id}.kept.json").resolve()
 
-    def _grade_finished_run(self, run_id: str, results: list[dict[str, Any]]) -> None:
-        """A run that exited cleanly is a complete success only if nothing needs attention.
+    def _finish_clean_exit(self, run_id: str, log_path: Path) -> str:
+        """Store the results of a run that exited cleanly, grade it, and set its status.
+
+        A clean exit is a complete success only if nothing needs attention.
 
         Errors it logged make it failed; warnings it logged, items it skipped or
         couldn't change, or a warning its summary declares leave it succeeded
-        with a warning, so it isn't shown as all done.
+        with a warning, so it isn't shown as all done. Graded before the status
+        is set, so a run never shows as succeeded and then turns failed.
+        Returns the status.
         """
-        run = self.state.get_run(run_id)
-        if not run or run.get("status") != "succeeded":
-            return
-        outcome = grade_run(Path(str(run.get("log_path") or "")), results)
-        if outcome["errors"]:
+        try:
+            results = self.ingest_results(run_id)
+        except Exception:
+            logger.exception("run %s failed while storing its results", run_id)
+            results = None
+        outcome = grade_run(log_path, results)
+        status = "failed" if outcome["errors"] else "succeeded"
+        # Under the lock cancel() holds, so a Stop pressed while grading isn't overwritten.
+        with self._active_lock:
+            if self._was_canceled(run_id):
+                return "canceled"
+            if not outcome["errors"] and outcome["warning_text"]:
+                self.state.set_run_warning(run_id, outcome["warning_text"])
             self.state.update_run_status(
                 run_id,
-                status="failed",
-                exit_code=run.get("exit_code"),
-                error_text=outcome["error_text"],
+                status=status,
+                finished_at=utc_now_iso(),
+                exit_code=0,
+                error_text=outcome["error_text"] or None,
             )
-        elif outcome["warning_text"]:
-            self.state.set_run_warning(run_id, outcome["warning_text"])
+        return status
 
     def ingest_results(self, run_id: str) -> list[dict[str, Any]] | None:
         """Move a finished run's result file into state.db and return the results.
@@ -332,11 +349,6 @@ class RunQueueManager:
             except OSError:
                 pass
             return results
-
-    def finish_results(self, run_id: str) -> None:
-        """Store a finished run's results and grade it, results file or not."""
-        results = self.ingest_results(run_id)
-        self._grade_finished_run(run_id, results or [])
 
     def read_log(self, run_id: str, max_bytes: int = 200_000) -> str:
         record = self.state.get_run(run_id)
@@ -402,7 +414,7 @@ class RunQueueManager:
                     pass
         finally:
             try:
-                self.finish_results(run_id)
+                self.ingest_results(run_id)
             except Exception:
                 logger.exception("run %s failed while storing its results", run_id)
             try:
@@ -659,19 +671,13 @@ class RunQueueManager:
                 )
                 logger.error("run %s timed out: task=%s max_duration=%ss", run_id, task_id, max_duration)
             elif exit_code == 0:
-                self.state.update_run_status(
-                    run_id,
-                    status="succeeded",
-                    finished_at=utc_now_iso(),
-                    exit_code=0,
-                    error_text=None,
-                )
+                status = self._finish_clean_exit(run_id, log_path)
                 # Invalidate cached metrics so the next dashboard load is fresh.
                 try:
                     self.state.cache_invalidate_all()
                 except Exception:
                     pass
-                logger.info("run %s succeeded: task=%s", run_id, task_id)
+                logger.info("run %s %s: task=%s", run_id, status, task_id)
             else:
                 self.state.update_run_status(
                     run_id,

@@ -17,6 +17,23 @@ from .config import (
 )
 from .merge_checkpoint import MergeCheckpointMixin
 from .reporting import emit_summary
+from .taxonomy_duplicates import normalize_name as duplicate_key
+
+
+def short_unit_name(name: object) -> str:
+    """The one letter a unit is written with (``T``, ``T.``, ``(T)``), whose case matters; "" for a longer name.
+
+    ``T`` is a tablespoon and ``t`` a teaspoon, ``C`` a cup and ``c`` maybe not.
+    """
+    text = unicodedata.normalize("NFKC", str(name or "")).strip(" .()")
+    return text if len(text) == 1 else ""
+
+
+def unit_key(name: object) -> str:
+    """``taxonomy_duplicates.normalize_name``, except that ``T`` and ``t`` stay two units."""
+    key = duplicate_key(str(name or ""))
+    # A key of one letter that isn't the whole name lost a symbol: "°C" isn't "c".
+    return short_unit_name(name) or (key if len(key) > 1 else str(name or "").strip())
 
 
 @dataclass
@@ -51,11 +68,9 @@ class UnitsCleanupManager(MergeCheckpointMixin):
 
     @staticmethod
     def normalize_name(name: str) -> str:
-        """Fold case, except in spellings of one or two characters.
+        """Fold case, except in spellings of one or two characters. ``Cup`` and ``cup`` fold together.
 
-        ``T`` is a tablespoon and ``t`` a teaspoon, ``C`` a cup and ``c`` maybe
-        not, so short names and abbreviations must match exactly. ``Cup`` and
-        ``cup`` still fold together.
+        Stricter than ``unit_key``: this job merges what matches without anyone reviewing it.
         """
         text = " ".join(unicodedata.normalize("NFKC", str(name or "")).split())
         return text if len(text) <= 2 else MergeCheckpointMixin.normalize_name(text)

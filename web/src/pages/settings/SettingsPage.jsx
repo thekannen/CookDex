@@ -4,6 +4,7 @@ import { api, normalizeErrorMessage } from "../../utils.jsx";
 import { SECTIONS, choiceLabel, isLanguageKey, sectionOf, sectionStatus, sourceNote } from "./sections.mjs";
 import { AI_SERVICES, serviceFor } from "./aiServices.mjs";
 import { plural } from "../../plural.mjs";
+import SettingsSignIn from "../../features/connect/SettingsSignIn.jsx";
 
 const RUN_DURATION_KEY = "MAX_RUN_DURATION_SECONDS";
 const DEFAULT_RUN_DURATION_SECONDS = 4 * 60 * 60;
@@ -242,6 +243,15 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     }
   }
 
+  // Signing in saved the address and a new key on the server; other unsaved edits stay.
+  function takeSignIn(result) {
+    const env = result.settings?.env || {};
+    setEnvSpecs(env);
+    setEnvDraft((prev) => ({ ...prev, MEALIE_URL: String(env.MEALIE_URL?.value ?? ""), MEALIE_API_KEY: "" }));
+    setEnvClear((prev) => ({ ...prev, MEALIE_API_KEY: false }));
+    onSettingsSaved?.();
+  }
+
   async function runDbDetect() {
     setCheck("dbDetect", { loading: true, ok: null, detail: "Looking for Mealie's database settings…" });
     try {
@@ -361,7 +371,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       {
         id: "dbDetect",
         label: "Find and save over SSH",
-        hint: "Reads Mealie's database settings from its container and saves them, replacing a connection string saved before.",
+        hint: "Reads Mealie's database settings from its container and saves them, replacing a connection string saved before. The SSH user needs access to Docker or Mealie's settings file; a tunnel-only user doesn't have it, so type the connection string instead.",
         requiresSsh: true,
       },
     ],
@@ -408,6 +418,9 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
             </div>
           );
         })}
+        {sectionId === "mealie" ? (
+          <SettingsSignIn address={String(envDraft.MEALIE_URL ?? "")} onConnected={takeSignIn} />
+        ) : null}
       </div>
     );
   }
@@ -673,7 +686,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
                     })}
                     {advancedCount > 0 ? (
                       <button type="button" className="ghost small settings-advanced-toggle" aria-expanded={advancedOpen} onClick={() => toggleAdvanced(section.id)}>
-                        {advancedOpen ? "Show less" : ADVANCED_LABELS[section.id] || `${advancedCount} more setting${advancedCount === 1 ? "" : "s"}`}
+                        {advancedOpen ? "Show less" : ADVANCED_LABELS[section.id] || plural(advancedCount, "more setting")}
                       </button>
                     ) : null}
                     {renderTests(section.id)}
@@ -687,7 +700,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
         <div className="settings-save-bar">
           <button className="primary" onClick={saveSettings} disabled={changeCount === 0}>
             <Icon name="save" />
-            {changeCount === 0 ? "Saved" : `Save ${changeCount} change${changeCount === 1 ? "" : "s"}`}
+            {changeCount === 0 ? "Saved" : `Save ${plural(changeCount, "change")}`}
           </button>
           {changeCount > 0 ? (
             <button type="button" className="ghost" onClick={loadSettings}>Discard</button>

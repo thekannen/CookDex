@@ -13,7 +13,7 @@ the person reviews and applies like any other batch. Nothing is deleted.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from ..organize_apply import _clean_aliases, _same_name
 from ..cookbook_filters import (
@@ -25,6 +25,7 @@ from ..cookbook_filters import (
 from ..providers import Capability, RecipeProvider
 from ..tag_rules_generation import name_key, normalize_name
 from ..taxonomy_duplicates import normalize_name as duplicate_key
+from ..units_manager import unit_key
 
 # Reading taxonomy files: the shapes match docs/archive/taxonomy/*.json.
 
@@ -42,7 +43,7 @@ def _bool_value(value: Any, default: bool = False) -> bool:
     return default
 
 
-def _string_list(value: Any) -> list[str]:
+def _string_list(value: Any, key_of: Callable[[Any], str] = name_key) -> list[str]:
     if isinstance(value, list):
         raw = value
     elif isinstance(value, str):
@@ -53,7 +54,7 @@ def _string_list(value: Any) -> list[str]:
     seen: set[str] = set()
     for item in raw:
         name = normalize_name(item)
-        key = name_key(name)
+        key = key_of(name)
         if not name or key in seen:
             continue
         seen.add(key)
@@ -180,6 +181,10 @@ def _normalize_cookbook_entries(
     return out
 
 
+def _entry_key(kind: str, name: str) -> str:
+    return unit_key(name) if kind == "units" else duplicate_key(name)
+
+
 def _normalize_unit_entries(items: Any) -> list[dict[str, Any]]:
     if not isinstance(items, list):
         return []
@@ -189,7 +194,7 @@ def _normalize_unit_entries(items: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             continue
         name = normalize_name(item.get("name") or item.get("canonical"))
-        key = name_key(name)
+        key = unit_key(name)
         if not name or key in seen:
             continue
         seen.add(key)
@@ -198,7 +203,7 @@ def _normalize_unit_entries(items: Any) -> list[dict[str, Any]]:
             "name": name,
             "fraction": _bool_value(item.get("fraction"), default=True),
             "useAbbreviation": _bool_value(item.get("useAbbreviation"), default=False),
-            "aliases": _string_list(item.get("aliases")),
+            "aliases": _string_list(item.get("aliases"), unit_key),
         }
 
         for field in ("pluralName", "abbreviation", "pluralAbbreviation", "description"):
@@ -208,8 +213,8 @@ def _normalize_unit_entries(items: Any) -> list[dict[str, Any]]:
 
         for field in ("abbreviation", "pluralAbbreviation"):
             value = normalize_name(item.get(field))
-            if value and name_key(value) != key:
-                entry["aliases"] = _string_list([*entry["aliases"], value])
+            if value and unit_key(value) != key:
+                entry["aliases"] = _string_list([*entry["aliases"], value], unit_key)
 
         out.append(entry)
     return out
@@ -320,7 +325,7 @@ def read_document(document: Any, filename: str = "") -> dict[str, list[dict[str,
 
 
 def _slug(kind: str, name: str) -> str:
-    return f"new-{kind}-{duplicate_key(name).replace(' ', '-')}"
+    return f"new-{kind}-{_entry_key(kind, name).replace(' ', '-')}"
 
 
 def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
@@ -341,7 +346,7 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
 
     def repeated(kind: str, name: str) -> bool:
         """True (and noted) when an earlier entry in this file has the same key."""
-        kept = first_names.setdefault((kind, duplicate_key(name)), name)
+        kept = first_names.setdefault((kind, _entry_key(kind, name)), name)
         if kept != name:
             collided(kind, name, kept)
         return kept != name
@@ -386,14 +391,25 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
                 tally("labels", "unchanged")
 
     if "units_aliases" in sections and "units_aliases" in supported:
-        units = {duplicate_key(unit.name): unit for unit in provider.list_units()}
+        units = {unit_key(unit.name): unit for unit in provider.list_units()}
+        by_folded = {key.casefold(): key for key in units}
+        in_file = {unit_key(entry["name"]) for entry in sections["units_aliases"]}
         for entry in sections["units_aliases"]:
             if repeated("units", entry["name"]):
                 continue
-            unit = units.get(duplicate_key(entry["name"]))
+            key = unit_key(entry["name"])
+            unit = units.get(key)
             abbreviation = str(entry.get("abbreviation") or "")
             plural = str(entry.get("pluralName") or "")
             if unit is None:
+                other = by_folded.get(key.casefold())
+                if other and other not in in_file:
+                    # "g" when Mealie has "G": the same unit, or two like T and t? The file doesn't say.
+                    notes.append(
+                        f"units: \"{entry['name']}\" was left out because Mealie already has \"{units[other].name}\". "
+                        "If they're different units, add it in Mealie."
+                    )
+                    continue
                 aliases = _clean_aliases(entry.get("aliases"), entry["name"], abbreviation, plural)
                 changes.append({"op": "create", "kind": "units", "id": _slug("units", entry["name"]), "name": entry["name"],
                                 "to": {"name": entry["name"], "abbreviation": abbreviation, "plural_name": plural, "aliases": aliases}})

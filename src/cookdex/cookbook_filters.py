@@ -244,7 +244,7 @@ def cookbooks_using(kind: str, items: list[tuple[str, str]], cookbooks: list[tup
     item a cookbook filter still names, so these aren't really unused. A filter
     that can't be read is skipped here; deleting still checks it.
     """
-    by_id = {item_id: item_id for item_id, _ in items}
+    by_id = {item_id.casefold(): item_id for item_id, _ in items}
     by_name = {name.casefold(): item_id for item_id, name in items}
     using: dict[str, list[str]] = {}
     for cookbook_name, rule in cookbooks:
@@ -259,7 +259,7 @@ def cookbooks_using(kind: str, items: list[tuple[str, str]], cookbooks: list[tup
                 continue
             lookup = by_id if clause.identifier == "id" else by_name
             for value in clause.values:
-                item_id = lookup.get(value if clause.identifier == "id" else value.casefold())
+                item_id = lookup.get(value.casefold())
                 if item_id and cookbook_name not in using.setdefault(item_id, []):
                     using[item_id].append(cookbook_name)
     return using

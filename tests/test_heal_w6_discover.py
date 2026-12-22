@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from cookdex.providers import ImportOutcome
 from cookdex.recipe_dredger import __main__ as dredger_main
 from cookdex.recipe_dredger import verifier as verifier_module
@@ -15,6 +17,7 @@ from tests.test_dredger import (
     _FakeResponse,
     _FakeSession,
     _NoopRateLimiter,
+    _OneUrlCrawler,
     _patch_dredger_runtime,
     _RecipeVerifier,
     store,  # noqa: F401 - fixture
@@ -189,3 +192,41 @@ def test_an_unknown_charset_still_reads_the_page(monkeypatch):
         "https://example.com/soup"
     )
     assert not str(error or "").startswith("Exception:")
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_a_preview_finds_recipes_but_imports_and_records_nothing(store, monkeypatch, capsys, live):  # noqa: F811
+    """The whole command, as the web UI runs it: found, rejected and failing pages, new and queued for retry."""
+    site = "https://example.com"
+    answers = {"soup": (True, None, False), "about": (False, "Not a recipe", False), "slow": (False, "Timeout", True)}
+
+    class Crawler(_OneUrlCrawler):
+        def get_urls_for_site(self, _site, force_refresh=False):
+            return [RecipeCandidate(url=f"{site}/{page}") for page in answers]
+
+    class Verifier(_RecipeVerifier):
+        def verify_recipe(self, url):
+            return answers[url.rsplit("/", 1)[1].removeprefix("queued-")]
+
+    def recorded():
+        return store.known_urls(), store.get_retry_queue(), store.imported_count(), store.rejected_count()
+
+    store.add_site(site)
+    for page in answers:
+        store.add_retry(f"{site}/queued-{page}", "Timeout")
+    before = recorded()
+    _patch_dredger_runtime(monkeypatch, store, Verifier)
+    provider = _Provider([])
+    monkeypatch.setattr(dredger_main, "SitemapCrawler", Crawler)
+    monkeypatch.setattr(dredger_main, "ImportManager", ImportManager)
+    monkeypatch.setattr(dredger_main, "build_import_provider", lambda _env: provider)
+    monkeypatch.setenv("DRY_RUN", "false" if live else "true")
+    monkeypatch.setattr("sys.argv", ["recipe_dredger", "--workers", "1"])
+
+    with pytest.raises(SystemExit) as done:
+        dredger_main.main()
+
+    assert done.value.code == 0
+    assert f"Dredge complete — 2 {'imported' if live else 'found'}, 1 rejected" in capsys.readouterr().out
+    assert sorted(provider.imported) == ([f"{site}/queued-soup", f"{site}/soup"] if live else [])
+    assert (recorded() == before) is not live

@@ -9,6 +9,7 @@ import StopRunButton from "../activity/StopRunButton";
 import ResponsibleUse from "./ResponsibleUse";
 import SuggestionsUpdate from "./SuggestionsUpdate";
 import { api } from "../../utils.jsx";
+import { plural } from "../../plural.mjs";
 
 const FINISHED = new Set(["succeeded", "failed", "canceled"]);
 const AMOUNTS = [10, 25, 50, 100];
@@ -160,7 +161,7 @@ export default function DiscoverPage({ canImport, onConfirm, onNotice, onError }
       <section className="discover-run" aria-labelledby="discover-run-title">
         <div className="discover-run-copy">
           <h3 id="discover-run-title">
-            {enabledCount ? `${enabledCount} source${enabledCount === 1 ? "" : "s"} switched on` : "No sources switched on yet"}
+            {enabledCount ? `${plural(enabledCount, "source")} switched on` : "No sources switched on yet"}
           </h3>
           <p className="muted">
             {data?.imported_total ? `${data.imported_total} recipes imported from them so far. ` : ""}
@@ -223,8 +224,8 @@ export default function DiscoverPage({ canImport, onConfirm, onNotice, onError }
             <>
               <p>
                 {lastRun.preview
-                  ? `Found ${lastRun.count} recipe${lastRun.count === 1 ? "" : "s"} to import.`
-                  : `Imported ${lastRun.count} recipe${lastRun.count === 1 ? "" : "s"}. They're in your Library.`}
+                  ? `Found ${plural(lastRun.count, "recipe")} to import.`
+                  : `Imported ${plural(lastRun.count, "recipe")}. They're in your Library.`}
               </p>
               <ul className="discover-found">
                 {lastRun.items.map((item) => (
@@ -372,7 +373,7 @@ export default function DiscoverPage({ canImport, onConfirm, onNotice, onError }
         title={`Import up to ${amount} new recipes${tagWords.length ? ` tagged ${orList(tagWords)}` : ""}?`}
         description={
           <>
-            From {enabledCount} source{enabledCount === 1 ? "" : "s"}. Only pages that are real recipes are imported, and
+            From {plural(enabledCount, "source")}. Only pages that are real recipes are imported, and
             recipes you already have are skipped. You can review and clean them up from the Library afterwards.
           </>
         }

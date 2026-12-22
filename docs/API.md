@@ -51,6 +51,7 @@ All API routes are prefixed with `/cookdex/api/v1` by default. If `WEB_BASE_PATH
 - `POST /settings/models/openai`
 - `POST /settings/models/anthropic`
 - `POST /settings/models/ollama`
+- `POST /settings/connect/mealie`
 - `POST /settings/test/mealie`
 - `POST /settings/test/openai`
 - `POST /settings/test/anthropic`

@@ -6,6 +6,7 @@ from .api_client import MealieApiClient
 from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_mealie_api_key, resolve_mealie_url, resolve_repo_path
 from .reporting import emit_summary
+from .taxonomy_duplicates import normalize_name
 
 
 
@@ -19,10 +20,6 @@ def parse_args():
     parser.add_argument("--long-tag-threshold", type=int, default=24)
     parser.add_argument("--min-useful-usage", type=int, default=2)
     return parser.parse_args()
-
-
-def normalize_for_similarity(name):
-    return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
 
 
 def detect_problematic_tags(tag_usage, long_threshold, min_useful_usage):
@@ -53,7 +50,7 @@ def find_similar_tags(tags):
         name = (tag.get("name") or "").strip()
         if not name:
             continue
-        key = normalize_for_similarity(name)
+        key = normalize_name(name) or name  # a name of only symbols matches itself
         normalized.setdefault(key, []).append(name)
 
     groups = []

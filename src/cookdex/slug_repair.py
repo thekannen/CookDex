@@ -85,8 +85,11 @@ def apply_db_fixes(mismatches: list[dict[str, Any]]) -> tuple[int, int, int]:
 
     applied = 0
     skipped = 0
-    failed = 0
     total = len(mismatches)
+    # Printed once the changes are saved: if the connection drops instead, the
+    # caller fixes every recipe through the API, and an [error] line from here
+    # would mark that successful run as failed.
+    errors: list[str] = []
 
     with MealieDBClient() as db:
         p = db._db.placeholder
@@ -106,8 +109,7 @@ def apply_db_fixes(mismatches: list[dict[str, Any]]) -> tuple[int, int, int]:
             rid = native(m["id"])  # the API gives dashed ids; SQLite stores hex
             gid = group_of.get(rid)
             if gid is None:
-                failed += 1
-                safe_print(f"[error] {m['db_slug']}: not found in the database")
+                errors.append(f"[error] {m['db_slug']}: not found in the database")
                 continue
             # Skip if the target slug already belongs to a different recipe.
             if (gid, expected) in taken and expected != m["db_slug"]:
@@ -134,10 +136,11 @@ def apply_db_fixes(mismatches: list[dict[str, Any]]) -> tuple[int, int, int]:
                     f"was={m['db_slug']} duration={elapsed:.2f}s"
                 )
             except Exception as exc:
-                failed += 1
-                safe_print(f"[error] {m['db_slug']}: {exc}")
+                errors.append(f"[error] {m['db_slug']}: {exc}")
 
-    return applied, skipped, failed
+    for line in errors:
+        safe_print(line)
+    return applied, skipped, len(errors)
 
 
 def split_collisions(

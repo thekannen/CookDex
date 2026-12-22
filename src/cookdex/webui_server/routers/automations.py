@@ -64,6 +64,12 @@ class RunIn(BaseModel):
     confirmed: bool = False
 
 
+def _body(payload: AutomationIn) -> dict[str, Any]:
+    body = payload.model_dump(exclude={"allow_changes"})
+    body["trigger"] = payload.trigger.model_dump(exclude_none=True)
+    return body
+
+
 def _is_owner(session: dict[str, Any]) -> bool:
     return str(session.get("role") or "").lower() == ROLE_OWNER
 
@@ -193,7 +199,7 @@ def create_automation(
 ) -> dict[str, Any]:
     with store.LOCK:
         doc = store.load(services.state)
-        body = payload.model_dump(exclude={"allow_changes"})
+        body = _body(payload)
         record = store.new_record(body, enabled=payload.enabled, trigger=body["trigger"])
         _check_trigger(record)
         changes = _check_steps(services, record)
@@ -213,7 +219,7 @@ def update_automation(
     with store.LOCK:
         doc = store.load(services.state)
         current = _get(doc, automation_id)
-        body = payload.model_dump(exclude={"allow_changes"})
+        body = _body(payload)
         record = {**current, **body}
         _check_trigger(record)
         changes = _check_steps(services, record)

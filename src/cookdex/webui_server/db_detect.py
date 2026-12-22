@@ -663,6 +663,14 @@ def _detect_db_credentials(
     if ok:
         return True, detail, detected
 
+    if ssh_user != "root":
+        # The login worked, so say what it may lack: the setup script's
+        # tunnel-only user reaches the database but can't read Mealie's config.
+        detail = (
+            f"{detail} '{ssh_user}' logged in, but may not be allowed to use Docker or read Mealie's settings, "
+            "like the tunnel-only user the setup script makes. It doesn't need to be: "
+            "type the connection string in yourself, then use Test connection."
+        )
     if docker_hint:
         return False, f"{docker_hint} {detail}", {}
     return False, detail, {}

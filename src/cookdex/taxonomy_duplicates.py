@@ -17,12 +17,12 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import requests
 
 from .api_client import MealieApiClient
-from .atomic_write import atomic_write_text
+from .atomic_write import atomic_write_text, file_lock
 from .cookbook_filters import CookbookFilterParseError, normalize_query_filter_string, parse_cookbook_filter
 from .config import (
     env_or_config,
@@ -90,7 +90,9 @@ def singular_candidates(key: str) -> list[str]:
     return [prefix + stem for stem in stems if len(stem) >= 3]
 
 
-def build_duplicate_groups(items: list[dict[str, Any]]) -> dict[tuple[str, str], list[dict[str, Any]]]:
+def build_duplicate_groups(
+    items: list[dict[str, Any]], key_of: Callable[[str], str] = normalize_name
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
     """Group organizers that are clearly the same thing.
 
     A plural key is folded into its singular only when the singular already
@@ -100,7 +102,7 @@ def build_duplicate_groups(items: list[dict[str, Any]]) -> dict[tuple[str, str],
     by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for item in items:
         item_id = str(item.get("id") or "").strip()
-        key = normalize_name(str(item.get("name") or ""))
+        key = key_of(str(item.get("name") or ""))
         if not item_id or not key:
             continue
         group_id = str(item.get("groupId") or "").strip()
@@ -179,25 +181,40 @@ class CookbookRepointer:
 
     @property
     def pending(self) -> dict[str, dict[str, str]]:
-        """The notes on disk, read once per run."""
+        """This run's notes: those on disk when it started, and its own."""
         if self._pending is None:
-            try:
-                data = json.loads(self.pending_file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = {}
-            self._pending = {
-                str(source): {"kind": str(entry["kind"]), "target_id": str(entry["target_id"])}
-                for source, entry in (data.items() if isinstance(data, dict) else [])
-                if isinstance(entry, dict) and entry.get("kind") and entry.get("target_id")
-            }
+            self._pending = self._read_pending()
         return self._pending
 
-    def _save_pending(self) -> None:
-        if not self.pending:
-            self.pending_file.unlink(missing_ok=True)
-            return
-        self.pending_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(self.pending_file, json.dumps(self.pending, indent=2, sort_keys=True))
+    def _read_pending(self) -> dict[str, dict[str, str]]:
+        try:
+            data = json.loads(self.pending_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        return {
+            str(source): {"kind": str(entry["kind"]), "target_id": str(entry["target_id"])}
+            for source, entry in (data.items() if isinstance(data, dict) else [])
+            if isinstance(entry, dict) and entry.get("kind") and entry.get("target_id")
+        }
+
+    def _note(self, source_id: str, entry: dict[str, str]) -> None:
+        self.pending[source_id] = entry
+        self._change_file(add={source_id: entry})
+
+    def _drop_notes(self, source_ids: Iterable[str]) -> None:
+        gone = [source_id for source_id in source_ids if self.pending.pop(source_id, None) is not None]
+        if gone:
+            self._change_file(drop=gone)
+
+    def _change_file(self, *, add: dict[str, dict[str, str]] | None = None, drop: Iterable[str] = ()) -> None:
+        """Change only this run's notes: another run may have added its own since."""
+        with file_lock(self.pending_file):
+            dropped = set(drop)
+            notes = {key: note for key, note in {**self._read_pending(), **(add or {})}.items() if key not in dropped}
+            if notes:
+                atomic_write_text(self.pending_file, json.dumps(notes, indent=2, sort_keys=True))
+            else:
+                self.pending_file.unlink(missing_ok=True)
 
     def merge_and_repoint(
         self,
@@ -214,8 +231,7 @@ class CookbookRepointer:
         filters are repointed anyway. A real failure re-raises the merge's
         error; when the check itself fails, the note stays for the next run.
         """
-        self.pending[source_id] = {"kind": kind, "target_id": target_id}
-        self._save_pending()
+        self._note(source_id, {"kind": kind, "target_id": target_id})
         try:
             merge()
         except Exception as exc:
@@ -224,8 +240,7 @@ class CookbookRepointer:
             except Exception:
                 raise exc  # can't tell; the note stays for the next run
             if source_id in ids or target_id not in ids:
-                self.pending.pop(source_id, None)
-                self._save_pending()
+                self._drop_notes([source_id])
                 raise
             print(f"[info] The merge into '{target_id}' reported an error ({exc}), but Mealie did merge it.", flush=True)
         self._repoint({source_id: target_id})
@@ -241,6 +256,7 @@ class CookbookRepointer:
         if not self.pending:
             return
         merged: dict[str, str] = {}
+        never_merged: list[str] = []
         for kind in sorted({entry["kind"] for entry in self.pending.values()}):
             try:
                 ids = current_ids(kind)
@@ -249,18 +265,17 @@ class CookbookRepointer:
                 continue
             if ids is None:
                 continue
-            for source_id, entry in list(self.pending.items()):
+            for source_id, entry in self.pending.items():
                 if entry["kind"] != kind:
                     continue
                 if source_id in ids:
-                    self.pending.pop(source_id)
+                    never_merged.append(source_id)
                 else:
                     merged[source_id] = entry["target_id"]
+        self._drop_notes(never_merged)
         if merged:
             print(f"[start] Finishing cookbook repoints for {len(merged)} earlier merge(s) ...", flush=True)
             self._repoint(merged)
-        else:
-            self._save_pending()
 
     def _repoint(self, merged_ids: dict[str, str]) -> None:
         """Repoint ``merged_ids`` and drop their notes once no filter can still name them."""
@@ -268,9 +283,7 @@ class CookbookRepointer:
         for key, value in result.items():
             self.stats[key] += value
         if not (result["failed"] or result["unchecked"]):
-            for source_id in merged_ids:
-                self.pending.pop(source_id, None)
-        self._save_pending()
+            self._drop_notes(merged_ids)
 
     def _load_cookbooks(self) -> list[dict[str, Any]]:
         """The cookbooks, read once per run; after a failed read the error is re-raised without asking again."""

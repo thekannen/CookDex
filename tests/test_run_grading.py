@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Lock
 
 from cookdex.webui_server.run_grading import grade_run
 
@@ -53,20 +54,20 @@ def _runner(tmp_path):
     runner = RunQueueManager.__new__(RunQueueManager)
     runner.state = state
     runner.logs_dir = tmp_path
+    runner._active_lock = Lock()
     return runner
 
 
-def _finished(runner, tmp_path, run_id, log_text, status="succeeded", results=None):
+def _finished(runner, tmp_path, run_id, log_text, status="running", results=None):
     import json
 
     log = tmp_path / f"{run_id}.log"
     log.write_text(log_text, encoding="utf-8")
     runner.state.create_run(run_id, "tag-categorize", {}, "admin", None, str(log))
-    runner.state.update_run_status(run_id, status=status, finished_at="2026-11-26T10:00:00Z", exit_code=0,
-                                   error_text="boom" if status == "failed" else None)
+    runner.state.update_run_status(run_id, status=status)
     if results is not None:
         (tmp_path / f"{run_id}.result.jsonl").write_text("\n".join(json.dumps(r) for r in results), encoding="utf-8")
-    runner.finish_results(run_id)
+    runner._finish_clean_exit(run_id, log)
     return runner.state.get_run(run_id)
 
 
@@ -84,15 +85,56 @@ def test_a_run_without_a_results_file_is_still_graded(tmp_path):
     runner = _runner(tmp_path)
     run = _finished(runner, tmp_path, "err", "[error] boom\n", results=None)
     assert run["status"] == "failed" and run["error"].startswith("Finished, but reported 1 error.")
-    assert run["finished_at"] == "2026-11-26T10:00:00Z" and run["warning"] is None
+    assert run["finished_at"] and run["warning"] is None
 
 
-def test_a_failed_run_keeps_its_own_error(tmp_path):
+def test_a_run_never_shows_as_succeeded_before_it_is_graded(tmp_path, monkeypatch):
     runner = _runner(tmp_path)
-    run = _finished(runner, tmp_path, "f", "[warn] something\n", status="failed", results=[])
-    assert run["status"] == "failed" and run["error"] == "boom" and run["warning"] is None
+    seen = []
+    save = runner.state.update_run_status
+    monkeypatch.setattr(runner.state, "update_run_status", lambda run_id, **kw: (seen.append(kw["status"]), save(run_id, **kw)))
+    _finished(runner, tmp_path, "err", "[error] boom\n")
+    assert seen == ["running", "failed"]
+
+
+def test_a_run_stopped_while_it_is_graded_stays_canceled(tmp_path):
+    runner = _runner(tmp_path)
+    run = _finished(runner, tmp_path, "stop", "[warn] something\n", status="canceled", results=[])
+    assert run["status"] == "canceled" and run["warning"] is None
 
 
 def test_long_problem_text_is_clipped(tmp_path):
     outcome = grade_run(_log(tmp_path, "[error] " + "x" * 2000 + "\n"), [])
     assert len(outcome["error_text"]) <= 300 and outcome["error_text"].endswith("...")
+
+
+def test_a_real_run_that_logs_an_error_is_never_shown_as_succeeded(tmp_path, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+
+    from cookdex.webui_server.runner import RunQueueManager
+    from cookdex.webui_server.state import StateStore
+    from cookdex.webui_server.tasks import TaskExecution
+
+    state = StateStore(tmp_path / "state.db")
+    state.initialize([])
+    registry = Mock()
+    registry.build_execution.return_value = TaskExecution([sys.executable, "-c", "print('[error] boom')"], {}, False)
+    runner = RunQueueManager(state, registry, lambda: {}, tmp_path)
+    state.create_run("r1", "tag-categorize", {}, "admin", None, str(tmp_path / "r1.log"))
+    seen = []
+    save = state.update_run_status
+    monkeypatch.setattr(state, "update_run_status", lambda run_id, **kw: (seen.append(kw["status"]), save(run_id, **kw)))
+    runner._execute_run("r1", state.get_run("r1"))
+    assert seen == ["running", "failed"] and state.get_run("r1")["error"].endswith("First: boom")
+
+
+def test_a_run_whose_results_cant_be_stored_is_still_graded(tmp_path, monkeypatch):
+    runner = _runner(tmp_path)
+
+    def full_disk(_run_id):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runner, "ingest_results", full_disk)
+    run = _finished(runner, tmp_path, "err", "[error] boom\n", results=[])
+    assert run["status"] == "failed" and run["finished_at"]

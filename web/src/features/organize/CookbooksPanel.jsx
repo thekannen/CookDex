@@ -6,6 +6,7 @@ import { api } from "../../utils.jsx";
 import { useOrganizeList } from "./useOrganizeList";
 import { RULE_FIELDS, RULE_OPERATORS, buildRule, describeRows, parseRule, rowsToIds } from "./cookbooks.mjs";
 import { describeChange } from "./model.mjs";
+import { plural } from "../../plural.mjs";
 
 // Cookbooks, edited in the recipe manager itself. Edits are staged with the
 // rest of Organize and applied together.
@@ -66,7 +67,7 @@ export default function CookbooksPanel({ label, staged, onStage, onUnstage }) {
                 <RuleSummary rule={change?.to?.rule ?? cookbook.rule} lookups={lookups} />
               </div>
               <span className={`cookbook-matches${cookbook.matches === 0 ? " is-empty" : ""}`}>
-                {cookbook.error ? "Filter error" : cookbook.matches === null ? "" : `${cookbook.matches} recipe${cookbook.matches === 1 ? "" : "s"}`}
+                {cookbook.error ? "Filter error" : cookbook.matches === null ? "" : plural(cookbook.matches, "recipe")}
               </span>
               <div className="organize-actions">
                 {change ? (
@@ -275,7 +276,7 @@ function CookbookEditor({ cookbook, label, lookups, nextPosition, onCancel, onSa
             ? "Counting…"
             : preview.error
               ? preview.error
-              : `${preview.matches} recipe${preview.matches === 1 ? "" : "s"} match${preview.matches === 1 ? "es" : ""}${preview.sample?.length ? `, like ${preview.sample.slice(0, 3).join(", ")}` : ""}.`}
+              : `${plural(preview.matches, "recipe")} match${preview.matches === 1 ? "es" : ""}${preview.sample?.length ? `, like ${preview.sample.slice(0, 3).join(", ")}` : ""}.`}
         </p>
       </section>
     </Sheet>

@@ -123,7 +123,7 @@ export function applyOutcome(run, result) {
   if (!items.length) {
     return { applied, tone: "warning", text: "No changes were confirmed applied. Your changes are still staged. Check Recent activity in Tools before retrying." };
   }
-  return { applied, tone: "success", text: `Applied ${count} change${count === 1 ? "" : "s"} to Mealie.` };
+  return { applied, tone: "success", text: `Applied ${plural(count, "change")} to Mealie.` };
 }
 
 // "Delete all unused": only the rows on screen (search and filter applied),

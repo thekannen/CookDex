@@ -119,12 +119,28 @@ def main(argv: list[str] | None = None) -> int:
         default=0,
         help="Optional Playwright per-action delay in milliseconds (use with --headed).",
     )
+    parser.add_argument(
+        "--fake-mealie",
+        action="store_true",
+        help="Use the test suite's fake Mealie (tests/mealie_server.py) instead of the address in the .env file.",
+    )
     args = parser.parse_args(argv)
 
     env_file = Path(args.env_file).resolve()
     dotenv_values = load_env_file(env_file)
     if not dotenv_values:
         raise RuntimeError(f"No environment values loaded from {env_file}")
+    if args.fake_mealie:
+        sys.path.insert(0, str(REPO_ROOT))
+        from tests.mealie_server import MealieServer
+
+        with MealieServer() as mealie:
+            print(f"[qa-loop] Fake Mealie at {mealie.url}")
+            return run_loop(args, env_file, {**dotenv_values, "MEALIE_URL": mealie.url, "MEALIE_API_KEY": "qa"})
+    return run_loop(args, env_file, dotenv_values)
+
+
+def run_loop(args: argparse.Namespace, env_file: Path, dotenv_values: dict[str, str]) -> int:
 
     for required in ("MEALIE_URL", "MEALIE_API_KEY"):
         if not dotenv_values.get(required):
@@ -163,6 +179,11 @@ def main(argv: list[str] | None = None) -> int:
             state_db_path=state_db_path,
         )
 
+        if args.fake_mealie:
+            # The smoke test connects in the first-run wizard. Blank, not removed: a missing
+            # one would be read from a .env file, which may name a real Mealie.
+            server_env.update(MEALIE_URL="", MEALIE_API_KEY="")
+
         run_command(["npm", "--prefix", "web", "run", "build:docker"], env=server_env)
 
         server_log = (iteration_dir / "server.log").open("w", encoding="utf-8")
@@ -196,6 +217,10 @@ def main(argv: list[str] | None = None) -> int:
                 "--expected-mealie-url",
                 expected_mealie_url,
             ]
+            if args.fake_mealie:
+                from tests.mealie_server import SIGN_IN
+
+                smoke_command += ["--mealie-username", SIGN_IN["username"], "--mealie-password", SIGN_IN["password"]]
             if args.headed:
                 smoke_command.append("--headed")
             if args.slow_mo_ms > 0:

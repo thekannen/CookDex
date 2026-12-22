@@ -215,3 +215,54 @@ def test_a_repoint_starts_from_the_cookbook_as_it_is_now(tmp_path):
     [saved] = client.cookbooks
     assert saved["name"] == "Bakes and pies" and saved["public"] is True
     assert saved["queryFilterString"] == 'tags.id IN ["t1","s2"]'
+
+
+@pytest.mark.parametrize("locks", [True, False], ids=["locks", "no locks, as on Windows"])
+def test_two_runs_keep_each_others_pending_notes(tmp_path, monkeypatch, locks):
+    """#241: each run saved its own copy of the notes, dropping what the other had added."""
+    from cookdex.taxonomy_duplicates import CookbookRepointer
+
+    if not locks:
+        monkeypatch.setattr("cookdex.atomic_write.fcntl", None)
+    path = tmp_path / "checkpoints" / "pending.json"  # a new install has no such folder yet
+    first, second = (CookbookRepointer(LiveMealie(TAGS, COOKBOOKS), pending_file=path) for _ in range(2))
+    assert first.pending == second.pending == {}  # both runs have started
+
+    first._note("t2", {"kind": "tags", "target_id": "t1"})
+    second._note("f2", {"kind": "foods", "target_id": "f1"})
+    assert set(json.loads(path.read_text(encoding="utf-8"))) == {"t2", "f2"}
+    second._drop_notes(["f2"])
+    assert set(json.loads(path.read_text(encoding="utf-8"))) == {"t2"}
+    first._drop_notes(["t2"])
+    assert not path.exists()
+
+
+def test_two_runs_saving_a_note_at_once_both_keep_theirs(tmp_path, monkeypatch):
+    from threading import Barrier, BrokenBarrierError, Thread
+
+    from cookdex import atomic_write
+    from cookdex.taxonomy_duplicates import CookbookRepointer
+
+    if atomic_write.fcntl is None:
+        pytest.skip("Windows has no lock")
+    path = tmp_path / "pending.json"
+    both_read = Barrier(2)
+    read = CookbookRepointer._read_pending
+
+    def slow_read(self):
+        notes = read(self)
+        try:
+            both_read.wait(timeout=0.3)  # unlocked, both runs get here with the same notes
+        except BrokenBarrierError:
+            pass
+        return notes
+
+    runs = [CookbookRepointer(LiveMealie(TAGS, COOKBOOKS), pending_file=path) for _ in range(2)]
+    assert [run.pending for run in runs] == [{}, {}]
+    monkeypatch.setattr(CookbookRepointer, "_read_pending", slow_read)
+    threads = [Thread(target=run._note, args=(name, {"kind": "tags", "target_id": "t1"})) for run, name in zip(runs, ("a", "b"))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert set(json.loads(path.read_text(encoding="utf-8"))) == {"a", "b"}

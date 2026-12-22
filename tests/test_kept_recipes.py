@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cookdex import kept_recipes
@@ -150,3 +151,46 @@ def test_duplicates_leave_a_kept_recipe_alone(tmp_path, monkeypatch):
     report = RecipeDeduplicator(mealie, dry_run=False, apply=True, report_file=tmp_path / "d.json", archive=archive).run()
     assert sorted(mealie.recipes) == slugs
     assert report["summary"]["deleted"] == 0
+
+
+@pytest.mark.parametrize("action", ["keep", "forget"])
+def test_two_clicks_at_once_both_count(tmp_path, monkeypatch, action):
+    """#225: both read the same list, so the second save undid the first."""
+    from threading import Barrier, BrokenBarrierError, Thread
+
+    from cookdex.webui_server import kept
+    from cookdex.webui_server.state import StateStore
+
+    state = StateStore(tmp_path / "state.db")
+    state.initialize([])
+    slugs = ("pancakes", "waffles")
+    if action == "keep":
+        expected = set(slugs)
+
+        def click(slug):
+            kept.keep(state, [{"slug": slug}], "admin")
+    else:
+        expected = set()
+        kept.keep(state, [{"slug": slug} for slug in slugs], "admin")
+
+        def click(slug):
+            kept.forget(state, [slug])
+
+    both_read = Barrier(2)
+    read = kept.all_kept
+
+    def slow_read(store):
+        current = read(store)
+        try:
+            both_read.wait(timeout=0.3)  # unlocked, both threads get here with the same list
+        except BrokenBarrierError:
+            pass
+        return current
+
+    monkeypatch.setattr(kept, "all_kept", slow_read)
+    threads = [Thread(target=click, args=(slug,)) for slug in slugs]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert set(read(state)) == expected

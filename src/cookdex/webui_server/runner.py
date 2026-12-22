@@ -240,6 +240,11 @@ class RunQueueManager:
         self.state.update_run_status(run_id, status="canceled", finished_at=utc_now_iso(), error_text=reason)
         return self.state.get_run(run_id) or {"run_id": run_id}
 
+    def is_running(self) -> bool:
+        """Whether any run is under way now."""
+        with self._cond:
+            return bool(self._running)
+
     def cancel(self, run_id: str) -> bool:
         record = self.state.get_run(run_id)
         if record is None:

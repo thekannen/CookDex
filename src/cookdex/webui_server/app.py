@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
@@ -418,6 +419,12 @@ def create_app() -> FastAPI:
             if resolved is not None:
                 return _asset_file_response(resolved, rest)
         return HTMLResponse(_render_index(services.ui_root, settings.base_path))
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI's own answer repeats what was sent, which can be a password.
+        detail = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.exception_handler(Exception)
     async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:

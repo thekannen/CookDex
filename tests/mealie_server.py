@@ -102,7 +102,10 @@ class MealieServer:
         self.about = {"version": "v3.33.0", "production": True, "allowPasswordLogin": True, "enableOidc": False}
         self.user: dict[str, Any] = {"admin": True, "canManage": True, "canOrganize": True}
         self.sign_in_status = 200  # what Mealie answers the right password with
-        self.api_keys: dict[int, str] = {}
+        self.api_keys: dict[int, str] = {}  # like SQLite, a deleted last id goes to the next key
+        self.redirects: dict[str, str] = {}  # path: where it sends the caller instead
+        self._keys_made = 0
+        self._key_dates: dict[int, str] = {}
         self._lock = Lock()
         fake = self
 
@@ -116,9 +119,15 @@ class MealieServer:
                 except ValueError:
                     body = dict(parse_qsl(raw.decode()))  # a form, as Mealie's sign-in takes
                 with fake._lock:
-                    status, reply = fake.handle(self.command, self.path, body)
+                    status, reply = fake.handle(
+                        self.command, self.path, body,
+                        bearer=self.headers.get("Authorization", "").removeprefix("Bearer "),
+                        form=self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"),
+                    )
                 data = json.dumps(reply).encode()
                 self.send_response(status)
+                if status == 307:
+                    self.send_header("Location", fake.redirects[urlsplit(self.path).path])
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -151,11 +160,20 @@ class MealieServer:
 
     # Answers ---------------------------------------------------------------
 
-    def handle(self, method: str, target: str, body: Any) -> tuple[int, Any]:
+    def _knows(self, bearer: str) -> bool:
+        return bearer in {"session-token", "qa", "test"} | {f"made-key-{number}" for number in self.api_keys}
+
+    def handle(self, method: str, target: str, body: Any, *, bearer: str = "session-token", form: bool = False) -> tuple[int, Any]:
         parts = urlsplit(target)
         self.requests.append((method, parts.path))
         path = parts.path.removeprefix("/api")
         query = {key: values[0] for key, values in parse_qs(parts.query).items()}
+        if parts.path in self.redirects:
+            return 307, {}
+        if parts.path.startswith("/api/") and path not in {"/app/about", "/auth/token"} and not self._knows(bearer):
+            return 401, {"detail": "Could not validate credentials"}
+        if path == "/auth/token" and not form:
+            return 422, {"detail": "Field required"}
         if path == "/auth/token":
             wrong = body != {"username": "qa", "password": "right-password"}
             status = 401 if wrong else self.sign_in_status
@@ -163,6 +181,8 @@ class MealieServer:
         if path == "/users/api-tokens":
             number = max(self.api_keys, default=0) + 1
             self.api_keys[number] = body["name"]
+            self._keys_made += 1
+            self._key_dates[number] = f"2026-12-01T10:00:{self._keys_made:02}+00:00"
             return 201, {"id": number, "name": body["name"], "token": f"made-key-{number}"}
         if path.startswith("/users/api-tokens/"):
             return 200, {"name": self.api_keys.pop(int(path.rsplit("/", 1)[1]), "")}
@@ -179,7 +199,8 @@ class MealieServer:
             return self.about
         if path in {"/users/self", "/groups/self", "/households/self"}:
             return {"id": GROUP_ID if path == "/groups/self" else USER_ID, "groupId": GROUP_ID, "householdId": _id(3),
-                    "username": "qa", "fullName": "QA", "name": "Home", "slug": "home", "group": "Home", **self.user}
+                    "username": "qa", "fullName": "QA", "name": "Home", "slug": "home", "group": "Home",
+                    "tokens": [{"id": i, "name": n, "createdAt": self._key_dates.get(i)} for i, n in self.api_keys.items()], **self.user}
         if path == "/recipes/exports":
             return {"json": ["raw"], "zip": [], "jinja2": []}
         if path == "/admin/backups":

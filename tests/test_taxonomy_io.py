@@ -6,6 +6,7 @@ from cookdex.organize_apply import _check_ingredient, _rule_names_to_ids
 from cookdex.providers import Capability, Collection, Label, ProviderError, ProviderInfo, Term, Unit
 from cookdex.units_manager import unit_key
 from cookdex.webui_server import taxonomy_io
+from cookdex.webui_server.routers import organize
 from cookdex.webui_server.routers.organize import _suggest_merges
 
 
@@ -134,3 +135,36 @@ def test_applying_a_new_unit_keeps_t_and_capital_t_apart(name: str, refused: boo
 def test_t_and_capital_t_are_not_suggested_as_a_merge():
     entries = [{"id": "U1", "name": "T"}, {"id": "U2", "name": "t"}, {"id": "U3", "name": "Cup"}, {"id": "U4", "name": "cup"}]
     assert set(_suggest_merges(entries, {"U3": 2, "U4": 1}, unit_key)) == {"U4"}
+
+
+@pytest.mark.parametrize(("one", "other", "same"), [
+    ("g.", "g", True), ("(T)", "T", True), ("(T)", "t", False), ("Oz", "oz", True), ("°C", "c", False), ('"', "#", False),
+])
+def test_only_the_case_of_a_one_letter_unit_matters(one: str, other: str, same: bool):
+    assert (unit_key(one) == unit_key(other)) is same
+
+
+def test_a_one_letter_unit_mealie_has_in_the_other_case_is_left_out_and_said():
+    provider = MemoryProvider()
+    provider.units = [Unit(id="U1", name="G", abbreviation="", aliases=[]), Unit(id="U2", name="oz", abbreviation="", aliases=[])]
+    document = {"format": "cookdex-taxonomy", "units_aliases": [{"name": "g"}, {"name": "OZ"}]}
+    plan = taxonomy_io.plan_import(provider, taxonomy_io.read_document(document))
+    assert plan["changes"] == []
+    assert any('"g" was left out because Mealie already has "G"' in note for note in plan["notes"])
+
+
+def test_the_units_page_and_an_import_use_the_unit_rule(monkeypatch):
+    provider = MemoryProvider()
+    provider.display_name = "Mealie"
+    provider.units = [Unit(id="U1", name="T", abbreviation="", aliases=[]), Unit(id="U2", name="t", abbreviation="", aliases=[]),
+                      Unit(id="U3", name="tablespoon", abbreviation="T", aliases=[])]
+    monkeypatch.setattr(provider, "list_unused", lambda kind: None, raising=False)
+    monkeypatch.setattr(organize, "_provider", lambda _services: provider)
+    monkeypatch.setattr(organize, "_ingredient_counts", lambda _provider, _kind, ids: dict.fromkeys(ids, 0))
+    merges = {item["id"]: (item["merge_into"] or {}).get("id") for item in organize.list_units({}, None)["items"]}
+    assert merges == {"U1": "U3", "U2": None, "U3": None}
+
+    document = {"format": "cookdex-taxonomy", "units_aliases": [{"name": "spoon", "aliases": ["T", "t"]}, {"name": "X"}, {"name": "x"}]}
+    sections = taxonomy_io.read_document(document)
+    assert sections["units_aliases"][0]["aliases"] == ["T", "t"]
+    assert [c["id"] for c in taxonomy_io.plan_import(provider, sections)["changes"]] == ["new-units-spoon", "new-units-X", "new-units-x"]

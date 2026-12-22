@@ -295,7 +295,11 @@ def _server_host_key(
         raise
     try:
         if key_types:  # ask for the key type CookDex has, as the tunnel does
-            transport.get_security_options().key_types = list(key_types)
+            # An RSA key is stored as "ssh-rsa", but paramiko 5 only knows its signature types.
+            signature_types = {"ssh-rsa": ("rsa-sha2-512", "rsa-sha2-256")}
+            transport.get_security_options().key_types = [
+                name for kind in key_types for name in signature_types.get(kind, (kind,))
+            ]
         transport.start_client(timeout=timeout)
         return transport.get_remote_server_key()
     finally:

@@ -235,3 +235,34 @@ def test_two_runs_keep_each_others_pending_notes(tmp_path, monkeypatch, locks):
     assert set(json.loads(path.read_text(encoding="utf-8"))) == {"t2"}
     first._drop_notes(["t2"])
     assert not path.exists()
+
+
+def test_two_runs_saving_a_note_at_once_both_keep_theirs(tmp_path, monkeypatch):
+    from threading import Barrier, BrokenBarrierError, Thread
+
+    from cookdex import atomic_write
+    from cookdex.taxonomy_duplicates import CookbookRepointer
+
+    if atomic_write.fcntl is None:
+        pytest.skip("Windows has no lock")
+    path = tmp_path / "pending.json"
+    both_read = Barrier(2)
+    read = CookbookRepointer._read_pending
+
+    def slow_read(self):
+        notes = read(self)
+        try:
+            both_read.wait(timeout=0.3)  # unlocked, both runs get here with the same notes
+        except BrokenBarrierError:
+            pass
+        return notes
+
+    runs = [CookbookRepointer(LiveMealie(TAGS, COOKBOOKS), pending_file=path) for _ in range(2)]
+    assert [run.pending for run in runs] == [{}, {}]
+    monkeypatch.setattr(CookbookRepointer, "_read_pending", slow_read)
+    threads = [Thread(target=run._note, args=(name, {"kind": "tags", "target_id": "t1"})) for run, name in zip(runs, ("a", "b"))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert set(json.loads(path.read_text(encoding="utf-8"))) == {"a", "b"}

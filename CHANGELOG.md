@@ -18,10 +18,12 @@ All notable changes to CookDex are documented here.
 ### Fixed
 
 - **A run no longer shows "succeeded" for a moment before it turns out to have failed.**
-- **Units `T` and `t` stay apart** — importing units treated them as one, and Organize suggested merging them. Longer names still ignore case.
+- **Units `T` and `t` stay apart** — importing units treated them as one, and Organize suggested merging them. Longer names still ignore case. When a file has `g` and Mealie has `G`, the import leaves it out and says so.
 - **The taxonomy audit reads accents and other alphabets** — it dropped every letter outside a–z, so all Cyrillic tags looked alike, and "Crème" and "Creme" didn't.
 - **"Leave as is" clicks at the same moment both count**, and two Organize runs at once keep each other's notes about cookbook filters.
 - **Discover's "Added N" counts only sources it really added.**
+- **Rejected requests no longer repeat what was sent**, which could include a password.
+- **Settings are saved all together or not at all**, so a save that fails can't leave a key with the wrong address.
 - **The settings API can put a setting back to its default** by sending an empty value.
 - **A slug repair that succeeds another way isn't marked as failed.**
 

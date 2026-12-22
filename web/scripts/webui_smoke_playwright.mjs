@@ -1678,22 +1678,6 @@ async function main() {
     await screenshot("about");
   });
 
-  // Every run queued from the page is a preview that Mealie can answer, so it has to succeed.
-  await check("queued-runs-succeeded", async () => {
-    let runs = [];
-    for (let waited = 0; waited < 180; waited += 2) {
-      runs = (await apiRequest("GET", "/runs?limit=500", null, [200])).payload?.items || [];
-      if (runs.length > 0 && !runs.some((run) => ["queued", "running"].includes(run.status))) break;
-      await page.waitForTimeout(2000);
-    }
-    // Discover has no source switched on here, and a run stopped by the cancel check isn't a failure.
-    const wrong = runs.filter((run) => run.status !== "succeeded" && run.status !== "canceled" && run.task_id !== "recipe-dredger");
-    if (runs.length === 0 || wrong.length > 0) {
-      throw new Error(`Runs that didn't succeed: ${wrong.map((run) => `${run.task_id} (${run.status}: ${run.error || ""})`).join("; ") || "none were queued"}`);
-    }
-    markControl("api", "api:queued-runs-succeeded");
-  });
-
   await check("api-comprehensive-operations", async () => {
     if (discoveredTasks.length === 0) {
       throw new Error("No tasks were discovered from API; cannot run comprehensive API coverage.");
@@ -1798,6 +1782,28 @@ async function main() {
     await apiRequest("DELETE", `/users/${encodeURIComponent(apiUsername)}`, null, [200]);
     cleanupState.usernames.delete(apiUsername);
     markControl("api", "api:user-create-reset-delete");
+  });
+
+  // Every run queued above is a preview that Mealie can answer, so it has to succeed.
+  await check("queued-runs-succeeded", async () => {
+    let runs = [];
+    for (let waited = 0; waited < 300; waited += 2) {
+      runs = (await apiRequest("GET", "/runs?limit=500", null, [200])).payload?.items || [];
+      if (runs.length > 0 && !runs.some((run) => ["queued", "running"].includes(run.status))) break;
+      await page.waitForTimeout(2000);
+    }
+    // Discover has no source switched on here, so it says that and fails.
+    const expected = (run) => run.status === "succeeded"
+      || (run.task_id === "recipe-dredger" && run.status === "failed" && /No recipe sources|exited with code 1/.test(run.error || ""));
+    const canceled = runs.filter((run) => run.status === "canceled");
+    const wrong = runs.filter((run) => run.status !== "canceled" && !expected(run));
+    const queued = report.coverage.tasksQueuedViaUi + report.coverage.tasksQueuedViaApi;
+    // Only the cancel checks stop runs.
+    if (wrong.length > 0 || canceled.length > 2 || runs.length < queued) {
+      const list = wrong.map((run) => `${run.task_id} (${run.status}: ${run.error || ""})`).join("; ");
+      throw new Error(`${runs.length} of ${queued} queued runs found, ${canceled.length} canceled. Didn't succeed: ${list || "none"}`);
+    }
+    markControl("api", "api:queued-runs-succeeded");
   });
 
   await check("auth-logout-login", async () => {

@@ -9,7 +9,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock, local
+from threading import RLock, local
 from typing import Any, Iterator
 
 from ..deleted_recipes import RUN_ID_ENV
@@ -96,7 +96,7 @@ def normalize_user_role(role: str | None) -> str:
 class StateStore:
     def __init__(self, db_path: Path):
         self.db_path = db_path
-        self._write_lock = Lock()
+        self._write_lock = RLock()  # taken again by writes inside transaction()
         self._local = local()
 
     def _thread_connection(self) -> sqlite3.Connection:
@@ -150,6 +150,12 @@ class StateStore:
             self._local.depth = depth
             if depth == 0:
                 self._local.pending_write = False
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Save every write made inside together, or none of them."""
+        with self._write_lock, self._connect():
+            yield
 
     def initialize(self, task_ids: list[str]) -> None:
         from .migrations import migrate

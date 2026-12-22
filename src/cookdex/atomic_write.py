@@ -21,10 +21,10 @@ except ImportError:  # Windows: no lock, as in mealie_slots
 @contextmanager
 def file_lock(path: Path) -> Iterator[None]:
     """Hold *path*'s lock, across processes, while the file is read, changed and written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     if fcntl is None:
         yield
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(f".{path.name}.lock"), "w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)  # released when the file closes
         yield

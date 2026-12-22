@@ -217,11 +217,14 @@ def test_a_repoint_starts_from_the_cookbook_as_it_is_now(tmp_path):
     assert saved["queryFilterString"] == 'tags.id IN ["t1","s2"]'
 
 
-def test_two_runs_keep_each_others_pending_notes(tmp_path):
+@pytest.mark.parametrize("locks", [True, False], ids=["locks", "no locks, as on Windows"])
+def test_two_runs_keep_each_others_pending_notes(tmp_path, monkeypatch, locks):
     """#241: each run saved its own copy of the notes, dropping what the other had added."""
     from cookdex.taxonomy_duplicates import CookbookRepointer
 
-    path = tmp_path / "pending.json"
+    if not locks:
+        monkeypatch.setattr("cookdex.atomic_write.fcntl", None)
+    path = tmp_path / "checkpoints" / "pending.json"  # a new install has no such folder yet
     first, second = (CookbookRepointer(LiveMealie(TAGS, COOKBOOKS), pending_file=path) for _ in range(2))
     assert first.pending == second.pending == {}  # both runs have started
 

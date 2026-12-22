@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import socket
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from threading import Thread
 
@@ -57,7 +57,8 @@ class SshHost:
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         self.transports: list = []
-        Thread(target=self._serve, daemon=True).start()
+        self.serving = Thread(target=self._serve, daemon=True)
+        self.serving.start()
 
     def _serve(self) -> None:
         while True:
@@ -92,7 +93,11 @@ class SshHost:
             sink.close()
 
     def close(self) -> None:
+        # Closing alone leaves a waiting accept() to take one more connection on Linux.
+        with suppress(OSError):
+            self.listener.shutdown(socket.SHUT_RDWR)
         self.listener.close()
+        self.serving.join(5)
         for transport in self.transports:
             transport.close()
 

@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Internal
+
+- Minor and patch updates to the Python and web packages, including FastAPI, Starlette, uvicorn, urllib3 (GHSA-rhw4-jf8v-p749), Radix and Vite.
+
 ## [2026.12.5] - 2026-12-22
 
 Connect Mealie by signing in: published as `latest` and `v2026.12.5`. Upgrading needs nothing from you.

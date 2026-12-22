@@ -170,6 +170,36 @@ def sqlite_template(tmp_path_factory):
     return build
 
 
+def _pg_url(name: str) -> str:
+    return urlunsplit(urlsplit(PG_URL)._replace(path=f"/{name}"))
+
+
+@pytest.fixture(scope="session")
+def postgres_template():
+    """An empty PostgreSQL database with Mealie's schema, built once per version. Tests only ever copy it."""
+    import psycopg2
+
+    admin = psycopg2.connect(PG_URL)
+    admin.autocommit = True
+    built: list[str] = []
+
+    @functools.cache
+    def build(version: str) -> str:
+        name = f"cookdex_tpl_{version}_{uuid.uuid4().hex[:8]}"
+        admin.cursor().execute(f"CREATE DATABASE {name}")
+        built.append(name)
+        loader = psycopg2.connect(_pg_url(name))
+        loader.autocommit = True
+        loader.cursor().execute((FIXTURES / f"mealie_v{version}_postgres_schema.sql").read_text(encoding="utf-8"))
+        loader.close()  # a database in use can't be copied
+        return name
+
+    yield build
+    for name in built:
+        admin.cursor().execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+    admin.close()
+
+
 @pytest.fixture(params=ENGINES)
 def mealie_db(request, tmp_path):
     engine, version = request.param
@@ -184,16 +214,12 @@ def mealie_db(request, tmp_path):
 
     import psycopg2
 
+    template = request.getfixturevalue("postgres_template")(version)
     name = f"cookdex_it_{uuid.uuid4().hex[:12]}"
     admin = psycopg2.connect(PG_URL)
     admin.autocommit = True
-    admin.cursor().execute(f"CREATE DATABASE {name}")
-    parts = urlsplit(PG_URL)
-    url = urlunsplit(parts._replace(path=f"/{name}"))
-    loader = psycopg2.connect(url)
-    loader.autocommit = True
-    loader.cursor().execute((FIXTURES / f"mealie_v{version}_postgres_schema.sql").read_text(encoding="utf-8"))
-    loader.close()
+    admin.cursor().execute(f"CREATE DATABASE {name} TEMPLATE {template}")
+    url = _pg_url(name)
     raw = psycopg2.connect(url)
     try:
         yield MealieDB("postgres", url, raw, version)

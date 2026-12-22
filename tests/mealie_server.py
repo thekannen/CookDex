@@ -19,7 +19,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, Thread
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 from slugify import slugify
 
@@ -100,6 +100,10 @@ class MealieServer:
         self.items = _library()
         self.requests: list[tuple[str, str]] = []
         self.unknown: list[tuple[str, str]] = []
+        self.about = {"version": "v3.33.0", "production": True, "allowPasswordLogin": True, "enableOidc": False}
+        self.user: dict[str, Any] = {"admin": True, "canManage": True, "canOrganize": True}
+        self.sign_in_status = 200  # what Mealie answers the right password with
+        self.api_keys: dict[int, str] = {}
         self._lock = Lock()
         fake = self
 
@@ -111,7 +115,7 @@ class MealieServer:
                 try:
                     body = json.loads(raw) if raw else None
                 except ValueError:
-                    body = None
+                    body = dict(parse_qsl(raw.decode()))  # a form, as Mealie's sign-in takes
                 with fake._lock:
                     status, reply = fake.handle(self.command, self.path, body)
                 data = json.dumps(reply).encode()
@@ -153,6 +157,16 @@ class MealieServer:
         self.requests.append((method, parts.path))
         path = parts.path.removeprefix("/api")
         query = {key: values[0] for key, values in parse_qs(parts.query).items()}
+        if path == "/auth/token":
+            wrong = body != {"username": "qa", "password": "right-password"}
+            status = 401 if wrong else self.sign_in_status
+            return status, {"access_token": "session-token", "token_type": "bearer"} if status == 200 else {"detail": "Unauthorized"}
+        if path == "/users/api-tokens":
+            number = max(self.api_keys, default=0) + 1
+            self.api_keys[number] = body["name"]
+            return 201, {"id": number, "name": body["name"], "token": f"made-key-{number}"}
+        if path.startswith("/users/api-tokens/"):
+            return 200, {"name": self.api_keys.pop(int(path.rsplit("/", 1)[1]), "")}
         special = self._special(method, path, body)
         if special is not None:
             return 200, special
@@ -167,11 +181,10 @@ class MealieServer:
 
     def _special(self, method: str, path: str, body: Any) -> Any:
         if path in {"/app/about", "/admin/about", "/about"}:
-            return {"version": "v3.33.0", "production": True, "demoStatus": False, "allowSignup": False, "enableOpenai": False}
+            return self.about
         if path in {"/users/self", "/groups/self", "/households/self"}:
             return {"id": GROUP_ID if path == "/groups/self" else USER_ID, "groupId": GROUP_ID, "householdId": _id(3),
-                    "username": "qa", "fullName": "QA", "admin": True, "name": "Home", "slug": "home", "group": "Home",
-                    "canManage": True, "canOrganize": True, "canManageHousehold": True}
+                    "username": "qa", "fullName": "QA", "name": "Home", "slug": "home", "group": "Home", **self.user}
         if path == "/recipes/exports":
             return {"json": ["raw"], "zip": [], "jinja2": []}
         if path == "/admin/backups":

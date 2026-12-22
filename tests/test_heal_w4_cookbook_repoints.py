@@ -215,3 +215,20 @@ def test_a_repoint_starts_from_the_cookbook_as_it_is_now(tmp_path):
     [saved] = client.cookbooks
     assert saved["name"] == "Bakes and pies" and saved["public"] is True
     assert saved["queryFilterString"] == 'tags.id IN ["t1","s2"]'
+
+
+def test_two_runs_keep_each_others_pending_notes(tmp_path):
+    """#241: each run saved its own copy of the notes, dropping what the other had added."""
+    from cookdex.taxonomy_duplicates import CookbookRepointer
+
+    path = tmp_path / "pending.json"
+    first, second = (CookbookRepointer(LiveMealie(TAGS, COOKBOOKS), pending_file=path) for _ in range(2))
+    assert first.pending == second.pending == {}  # both runs have started
+
+    first._note("t2", {"kind": "tags", "target_id": "t1"})
+    second._note("f2", {"kind": "foods", "target_id": "f1"})
+    assert set(json.loads(path.read_text(encoding="utf-8"))) == {"t2", "f2"}
+    second._drop_notes(["f2"])
+    assert set(json.loads(path.read_text(encoding="utf-8"))) == {"t2"}
+    first._drop_notes(["t2"])
+    assert not path.exists()

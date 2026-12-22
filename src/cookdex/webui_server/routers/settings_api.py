@@ -484,7 +484,9 @@ def put_settings(
                 status_code=422,
                 detail=f"{key_name} is a secret; send it under 'env' or 'secrets' so it is encrypted at rest.",
             )
-        changes.append((False, key_name, _validate_env_value(key_name, str(value))))
+        # Nothing, as under 'env' below, goes back to the default.
+        text = "" if value is None else str(value).strip()
+        changes.append((False, key_name, _validate_env_value(key_name, text) if text else None))
 
     for key, value in payload.secrets.items():
         key_name = key.strip().upper()

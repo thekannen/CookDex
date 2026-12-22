@@ -21,6 +21,7 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
   const { main, more } = useMemo(() => splitOptions(task), [task]);
   const approved = Boolean(task.policy?.allow_dangerous);
   const canApply = isOwner || approved;
+  const unavailable = task.available === false;
   const hasBackup = (task.options || []).some((o) => o.key === "backup_first");
   const changes = info.kind === "changes";
   // A backup that also deletes older backups asks first, like any live change.
@@ -28,7 +29,10 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
   // A backup writes to Mealie's server, so an editor needs an owner's approval
   // for it too; without one the server answers 403.
   const needsApproval = needsOwnerApproval(info.kind, canApply);
-  const approvalTitle = needsApproval ? "An owner has to approve changes from this job." : "";
+  // Said in the sheet, not in a tooltip: phones and keyboards can't reach one
+  // on a disabled button.
+  const approvalNote = unavailable || (changes ? canApply : !needsApproval) ? "" : "An owner has to approve changes from this job.";
+  const approvalNoteId = approvalNote ? "job-approval-note" : undefined;
 
   // The footer's buttons replace each other between steps; keep focus on the
   // new step's main button instead of losing it to the page.
@@ -66,8 +70,6 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
     });
   }
 
-  const unavailable = task.available === false;
-
   return (
     <Sheet
       open={open}
@@ -103,7 +105,7 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
                       className="ghost"
                       onClick={() => setStep("confirm-apply")}
                       disabled={unavailable || !canApply || busy}
-                      title={canApply ? "" : "An owner has to approve changes from this job."}
+                      aria-describedby={approvalNoteId}
                     >
                       Apply now…
                     </button>
@@ -118,7 +120,7 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
                     className="primary"
                     onClick={() => (prunes ? setStep("confirm-apply") : start(true))}
                     disabled={unavailable || busy || needsApproval}
-                    title={approvalTitle}
+                    aria-describedby={approvalNoteId}
                   >
                     <Icon name={info.kind === "check" ? "shield" : "play"} /> {info.kind === "check" ? "Run check" : prunes ? "Run now…" : "Run now"}
                   </button>
@@ -143,7 +145,7 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
                 className="primary"
                 onClick={schedule}
                 disabled={busy || (changes && when.apply && !isOwner) || needsApproval}
-                title={approvalTitle}
+                aria-describedby={needsApproval ? approvalNoteId : undefined}
               >
                 <Icon name="calendar" /> Save automation
               </button>
@@ -152,9 +154,16 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
         </>
       }
       after={
-        changes && step === "choose" ? (
-          <p className="job-footnote muted tiny">A preview shows what would change and changes nothing. You can apply it from there.</p>
-        ) : null
+        <>
+          {approvalNote && (step === "choose" || needsApproval) ? (
+            <p id={approvalNoteId} className="job-footnote muted tiny">{approvalNote}</p>
+          ) : null}
+          {changes && step === "choose" ? (
+            <p className="job-footnote muted tiny">
+              A preview shows what would change and changes nothing.{canApply ? " You can apply it from there." : ""}
+            </p>
+          ) : null}
+        </>
       }
     >
       {unavailable ? <p className="danger-text">{task.unavailable_reason || "This job isn't available right now."}</p> : null}

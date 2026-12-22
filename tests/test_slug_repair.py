@@ -82,3 +82,33 @@ def test_final_response_is_verified():
             if len(self.calls) == 2: result['slug'] = 'unexpected'
             return result
     assert slug_repair._fix_one_via_api(Client(), _m('old-soup', 'soup', 'Soup'))[0] is False
+
+
+def test_errors_before_a_lost_connection_are_not_reported(monkeypatch, capsys):
+    """#225: the API then fixes every recipe, but the [error] line graded the run as failed."""
+    from cookdex import db_client
+
+    class Db:
+        placeholder, rowcount = "?", 1
+        lost = True
+        def native_id(self, value): return value
+        def execute(self, *_args): pass
+        def fetchall(self): return []
+
+    class Client:
+        _db = Db()
+        def __enter__(self): return self
+        def __exit__(self, *exc):
+            if self._db.lost:
+                raise ConnectionError("server closed the connection")
+
+    monkeypatch.setattr(db_client, "MealieDBClient", Client)
+    try:
+        slug_repair.apply_db_fixes([_m("old", "new")])
+    except ConnectionError:
+        pass
+    assert "[error]" not in capsys.readouterr().out
+
+    Db.lost = False
+    assert slug_repair.apply_db_fixes([_m("old", "new")]) == (0, 0, 1)
+    assert "[error] old: not found in the database" in capsys.readouterr().out

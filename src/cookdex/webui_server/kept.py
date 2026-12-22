@@ -6,6 +6,7 @@ and leaves those recipes alone until they change in Mealie.
 """
 from __future__ import annotations
 
+from threading import Lock
 from typing import Any, Iterable
 
 from ..recipe_text_cache import normalize_stamp
@@ -13,6 +14,8 @@ from .state import StateStore, utc_now_iso
 
 _DOC_KEY = "library_kept"
 KINDS = {"junk", "review", "rename", "name_clash"}
+# Held while the list is read, changed and written, so two clicks at once both count.
+_LOCK = Lock()
 
 
 def all_kept(state: StateStore) -> dict[str, dict[str, Any]]:
@@ -24,13 +27,13 @@ def all_kept(state: StateStore) -> dict[str, dict[str, Any]]:
 
 
 def keep(state: StateStore, items: Iterable[dict[str, Any]], username: str) -> int:
-    kept = all_kept(state)
+    entries: dict[str, dict[str, Any]] = {}
     added = 0
     for item in items:
         slug = str(item.get("slug") or "").strip()
         if not slug:
             continue
-        kept[slug] = {
+        entries[slug] = {
             "name": str(item.get("name") or slug),
             "kind": str(item.get("kind") or "") if item.get("kind") in KINDS else "",
             "updated_at": normalize_stamp(item.get("updated_at")),
@@ -38,14 +41,16 @@ def keep(state: StateStore, items: Iterable[dict[str, Any]], username: str) -> i
             "by": username,
         }
         added += 1
-    state.set_document(_DOC_KEY, kept)
+    with _LOCK:
+        state.set_document(_DOC_KEY, {**all_kept(state), **entries})
     return added
 
 
 def forget(state: StateStore, slugs: Iterable[str]) -> int:
-    kept = all_kept(state)
-    removed = sum(1 for slug in set(slugs) if kept.pop(str(slug), None) is not None)
-    state.set_document(_DOC_KEY, kept)
+    with _LOCK:
+        kept = all_kept(state)
+        removed = sum(1 for slug in set(slugs) if kept.pop(str(slug), None) is not None)
+        state.set_document(_DOC_KEY, kept)
     return removed
 
 

@@ -624,3 +624,15 @@ def test_backup_only_automations_keep_running_after_the_upgrade(tmp_path: Path):
     store.set_approved(state, items[ids["backup"]], False)
     store.migrate(state, FakeScheduler(state), registry)
     assert not store.is_approved(state, store.load(state)["items"][ids["backup"]])
+
+
+def test_a_trigger_is_saved_with_only_the_keys_it_uses(tmp_path: Path, monkeypatch):
+    app = _make_app(tmp_path, monkeypatch)[0]
+    trigger = {"type": "interval", "seconds": 3600, "start_at": "2026-12-01T08:00:00Z"}
+    body = {"name": "Hourly check", "trigger": trigger, "steps": [{"task_id": "health-check", "options": {}}]}
+    with TestClient(app) as client:
+        _login(client)
+        created = client.post("/cookdex/api/v1/automations", json=body, headers=_CSRF)
+        assert created.status_code in (200, 201), created.text
+    [saved] = [a for a in store.load(app.state.services.state)["items"].values() if a["name"] == "Hourly check"]
+    assert saved["trigger"] == trigger

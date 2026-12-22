@@ -1467,3 +1467,14 @@ def test_oversized_robots_txt_is_ignored(store, monkeypatch):
         ("GET", "https://example.com/robots.txt"): _FakeResponse(200, robots, url="https://example.com/robots.txt"),
     })
     assert SitemapCrawler(session, store)._sitemaps_from_robots("https://example.com") == []
+
+
+def test_seeding_counts_only_the_sites_it_added(tmp_path):
+    """#225: sites already there were counted, so Discover's "Added N" was too high."""
+    from cookdex.recipe_dredger.storage import DredgerStore
+
+    store = DredgerStore(tmp_path / "dredger.db")
+    sites = [{"url": "https://a.example"}, {"url": "https://b.example"}]
+    assert store.seed_defaults(sites[:1], merge=True) == 1
+    assert store.seed_defaults(sites, merge=True) == 1
+    assert store.seed_defaults(sites, merge=True) == 0

@@ -376,12 +376,9 @@ class DredgerStore:
                 url = entry.get("url", "").rstrip("/")
                 if not url:
                     continue
-                try:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO dredger_sites (url, label, site_group, enabled, added_at) VALUES (?, ?, ?, ?, ?)",
-                        (url, entry.get("label", ""), entry.get("group", ""), 1 if enabled else 0, now),
-                    )
-                    inserted += 1
-                except sqlite3.IntegrityError:
-                    pass
+                # rowcount is 0 for a site that was already there.
+                inserted += conn.execute(
+                    "INSERT OR IGNORE INTO dredger_sites (url, label, site_group, enabled, added_at) VALUES (?, ?, ?, ?, ?)",
+                    (url, entry.get("label", ""), entry.get("group", ""), 1 if enabled else 0, now),
+                ).rowcount
             return inserted

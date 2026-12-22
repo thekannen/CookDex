@@ -4,6 +4,7 @@ import { api, normalizeErrorMessage } from "../../utils.jsx";
 import { SECTIONS, choiceLabel, isLanguageKey, sectionOf, sectionStatus, sourceNote } from "./sections.mjs";
 import { AI_SERVICES, serviceFor } from "./aiServices.mjs";
 import { plural } from "../../plural.mjs";
+import SettingsSignIn from "../../features/connect/SettingsSignIn.jsx";
 
 const RUN_DURATION_KEY = "MAX_RUN_DURATION_SECONDS";
 const DEFAULT_RUN_DURATION_SECONDS = 4 * 60 * 60;
@@ -242,6 +243,15 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
     }
   }
 
+  // Signing in saved the address and a new key on the server; other unsaved edits stay.
+  function takeSignIn(result) {
+    const env = result.settings?.env || {};
+    setEnvSpecs(env);
+    setEnvDraft((prev) => ({ ...prev, MEALIE_URL: String(env.MEALIE_URL?.value ?? ""), MEALIE_API_KEY: "" }));
+    setEnvClear((prev) => ({ ...prev, MEALIE_API_KEY: false }));
+    onSettingsSaved?.();
+  }
+
   async function runDbDetect() {
     setCheck("dbDetect", { loading: true, ok: null, detail: "Looking for Mealie's database settings…" });
     try {
@@ -408,6 +418,9 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
             </div>
           );
         })}
+        {sectionId === "mealie" ? (
+          <SettingsSignIn address={String(envDraft.MEALIE_URL ?? "")} onConnected={takeSignIn} />
+        ) : null}
       </div>
     );
   }

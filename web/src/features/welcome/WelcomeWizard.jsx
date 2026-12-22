@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 
 import Icon from "../../components/Icon";
 import { api, normalizeErrorMessage, readStored, writeStored } from "../../utils.jsx";
+import { SignInFields, signInToMealie } from "../connect/mealieSignIn.jsx";
 import { FORKED_APP_STORE_URL } from "../forked/forked";
 import forkedIcon from "../../assets/forked-icon-112.png";
 
@@ -59,11 +60,15 @@ export default function WelcomeWizard({ username, onConnected, onFinish, onError
 
 function ConnectStep({ onConnected, onError }) {
   const [address, setAddress] = useState("");
+  const [method, setMethod] = useState("sign-in"); // sign-in | key
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
   const [failure, setFailure] = useState("");
 
   const connect = useMutation({
     mutationFn: async () => {
+      if (method === "sign-in") return signInToMealie({ address, username, password });
       const test = await api("/settings/test/mealie", {
         method: "POST",
         body: { mealie_url: address, mealie_api_key: token },
@@ -84,7 +89,11 @@ function ConnectStep({ onConnected, onError }) {
 
   function submit(event) {
     event.preventDefault();
-    if (!address.trim() || !token.trim()) {
+    if (method === "sign-in" && (!address.trim() || !username.trim() || !password)) {
+      setFailure("Enter the Mealie address, and your Mealie username and password.");
+      return;
+    }
+    if (method === "key" && (!address.trim() || !token.trim())) {
       setFailure("Enter both the Mealie address and an API token.");
       return;
     }
@@ -110,17 +119,37 @@ function ConnectStep({ onConnected, onError }) {
         <p className="muted tiny">The address you open Mealie at. If both run in Docker on one network, use the service name, like http://mealie:9000. CookDex adds /api for you.</p>
       </div>
 
-      <div className="welcome-field">
-        <label htmlFor="welcome-mealie-token">API token</label>
-        <input
-          id="welcome-mealie-token"
-          type="password"
-          autoComplete="off"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-        />
-        <p className="muted tiny">In Mealie, open your profile, then API Tokens, and create one named CookDex. Mealie shows it only once.</p>
-      </div>
+      <fieldset className="welcome-method">
+        <legend>How to connect</legend>
+        {[["sign-in", "Sign in to Mealie"], ["key", "Paste an API token"]].map(([value, label]) => (
+          <label key={value}>
+            <input
+              type="radio"
+              name="welcome-method"
+              value={value}
+              checked={method === value}
+              onChange={() => { setMethod(value); setFailure(""); }}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </fieldset>
+
+      {method === "sign-in" ? (
+        <SignInFields idPrefix="welcome-mealie" username={username} password={password} onUsername={setUsername} onPassword={setPassword} />
+      ) : (
+        <div className="welcome-field">
+          <label htmlFor="welcome-mealie-token">API token</label>
+          <input
+            id="welcome-mealie-token"
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+          <p className="muted tiny">In Mealie, open your profile, then API Tokens, and create one named CookDex. Mealie shows it only once.</p>
+        </div>
+      )}
 
       {failure ? (
         <p className="welcome-message error" role="alert"><Icon name="x-circle" /> {failure}</p>

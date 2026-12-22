@@ -50,6 +50,7 @@ from ..schemas import (
     DbTestRequest,
     DredgerSiteCreateRequest,
     DredgerSitesValidateRequest,
+    MealieSignInRequest,
     ProviderConnectionTestRequest,
     SettingsUpdateRequest,
 )
@@ -694,6 +695,103 @@ def test_mealie_settings(
     if capabilities:
         result["capabilities"] = capabilities
     return result
+
+
+# The name of the key CookDex makes, so it's easy to find and revoke in Mealie,
+# and the document that remembers which one it was.
+_CREATED_KEY_NAME = "CookDex"
+_CREATED_KEY_DOC = "mealie_created_key"
+_USE_A_KEY = "Use an API key instead: in Mealie, open your profile, then API Tokens."
+
+
+def _failed(detail: str) -> dict[str, Any]:
+    return {"ok": False, "detail": detail}
+
+
+def _account_note(user: Any) -> str:
+    """What the signed-in account can't do, when some jobs need it."""
+    if not isinstance(user, dict) or user.get("admin"):
+        return ""
+    if user.get("canManage") and user.get("canOrganize"):
+        return " This account isn't a Mealie admin, so CookDex can't make backups with it."
+    return (
+        " This account can't manage its Mealie group, so jobs that merge or edit tags, foods and units, "
+        "and backups, may be refused. Sign in with an admin account to use everything."
+    )
+
+
+@router.post("/settings/connect/mealie")
+def connect_mealie(
+    payload: MealieSignInRequest,
+    session: dict[str, Any] = Depends(require_owner_session),
+    services: Services = Depends(require_services),
+) -> dict[str, Any]:
+    """Sign in to Mealie once, make an API key for CookDex, and save only the key."""
+    if services.settings.weak_master_key:
+        return _failed(f"Cannot store secrets: {_WEAK_KEY_DETAIL}")
+    try:
+        base_url = _validate_service_url(normalize_mealie_url(payload.mealie_url), allow_private=True)
+    except ValueError as exc:
+        return _failed(str(exc))
+    # Redirects aren't followed, so the password only goes to the address entered.
+    visitor = MealieApiClient(base_url=base_url, api_key="", retries=0, follow_redirects=False)
+    try:
+        about = visitor.request("GET", "/app/about", timeout=12)
+        if 300 <= about.status_code < 400:
+            return _failed(f"This address redirects to {_redirect_target(about, base_url)}. Enter that address instead.")
+        try:
+            info = about.json() if about.status_code < 400 else None
+        except ValueError:
+            info = None
+        if not isinstance(info, dict) or "version" not in info:
+            return _failed("No Mealie API at this address. Check the host and port you use to open Mealie.")
+        if info.get("allowPasswordLogin") is False:
+            return _failed(f"This Mealie doesn't allow signing in with a password. {_USE_A_KEY}")
+        answer = visitor.sign_in(payload.username.strip(), payload.password.get_secret_value())
+    except requests.RequestException as exc:
+        cause = exc.__cause__ if isinstance(exc.__cause__, requests.RequestException) else exc
+        return _failed(_unreachable_message(base_url, cause))
+    if answer.status_code == 423:
+        return _failed("Mealie locked this account after too many wrong passwords. Wait, or ask a Mealie admin to unlock it.")
+    if answer.status_code in (400, 401, 403, 422):
+        other = f" If you sign in to Mealie with {info.get('oidcProviderName') or 'single sign-on'}, use an API key instead." if info.get("enableOidc") else ""
+        return _failed(f"Mealie didn't accept that username and password.{other}")
+    try:
+        token = str(answer.json().get("access_token") or "") if answer.status_code == 200 else ""
+    except (ValueError, AttributeError):
+        token = ""
+    if not token:
+        return _failed(f"Mealie didn't sign in (HTTP {answer.status_code}). {_USE_A_KEY}")
+
+    member = MealieApiClient(base_url=base_url, api_key=token, retries=0, follow_redirects=False)
+    try:
+        user = member.request_json("GET", "/users/self", timeout=12)
+        key = member.create_api_key(_CREATED_KEY_NAME)
+    except requests.RequestException:
+        return _failed(f"Signed in, but Mealie didn't make an API key. {_USE_A_KEY}")
+
+    def discard(key_id: Any) -> None:
+        try:
+            member.delete_api_key(key_id)
+        except requests.RequestException:
+            pass  # still listed in Mealie under its name
+
+    try:
+        ok, detail, capabilities = _test_mealie_connection(base_url, str(key["token"]))
+        if not ok:
+            discard(key.get("id"))
+            return _failed(detail)
+        saved = put_settings(
+            SettingsUpdateRequest(env={"MEALIE_URL": payload.mealie_url, "MEALIE_API_KEY": str(key["token"])}), session, services)
+    except Exception:
+        discard(key.get("id"))  # nothing uses it
+        raise
+    # Signing in again replaces the key made before, so they don't pile up.
+    before = services.state.get_document(_CREATED_KEY_DOC)
+    if isinstance(before, dict) and before.get("address") == base_url and before.get("id") not in (None, key.get("id")):
+        discard(before["id"])
+    services.state.set_document(_CREATED_KEY_DOC, {"address": base_url, "id": key.get("id")})
+    return {"ok": True, "detail": detail + _account_note(user), "capabilities": capabilities, "settings": saved}
 
 
 @router.post("/settings/test/openai")

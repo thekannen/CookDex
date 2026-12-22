@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.5-beta.1] - 2026-12-22
+
+The first 2026.12.5 beta: published as `beta` and `v2026.12.5-beta.1` only; `latest` stays on 2026.12.4. Upgrading needs no action.
+
 ### Added
 
 - **Connect Mealie by signing in** — setup and Settings can take your Mealie username and password instead of an API token. CookDex signs in once, makes itself an API key named CookDex, and keeps only the key: the password is never stored or logged. Signing in again replaces the key it made. If the account can't do everything CookDex needs, it says so. Pasting a token still works, and is the way to connect when Mealie only allows single sign-on (#190).

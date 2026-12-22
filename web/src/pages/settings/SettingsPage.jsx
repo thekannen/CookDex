@@ -361,7 +361,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
       {
         id: "dbDetect",
         label: "Find and save over SSH",
-        hint: "Reads Mealie's database settings from its container and saves them, replacing a connection string saved before.",
+        hint: "Reads Mealie's database settings from its container and saves them, replacing a connection string saved before. The SSH user needs access to Docker or Mealie's settings file; a tunnel-only user doesn't have it, so type the connection string instead.",
         requiresSsh: true,
       },
     ],

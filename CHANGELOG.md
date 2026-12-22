@@ -4,9 +4,9 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
-## [2026.12.5-beta.1] - 2026-12-22
+## [2026.12.5] - 2026-12-22
 
-The first 2026.12.5 beta: published as `beta` and `v2026.12.5-beta.1` only; `latest` stays on 2026.12.4. Upgrading needs no action.
+Connect Mealie by signing in: published as `latest` and `v2026.12.5`. Upgrading needs nothing from you.
 
 ### Added
 
@@ -35,6 +35,10 @@ The first 2026.12.5 beta: published as `beta` and `v2026.12.5-beta.1` only; `lat
 
 - Every job's preview is now tested to write nothing to Mealie, and the browser smoke test checks that the previews it starts succeed (#239).
 - The run log and job option code moved out of the classic Tasks page (#237).
+
+## [2026.12.5-beta.1] - 2026-12-22
+
+Published as `beta` and `v2026.12.5-beta.1` only. The same changes as 2026.12.5 above.
 
 ## [2026.12.4] - 2026-12-12
 

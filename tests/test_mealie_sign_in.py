@@ -13,10 +13,10 @@ from fastapi.testclient import TestClient
 
 from cookdex.webui_server.routers import settings_api
 from cookdex.webui_server.security import hash_password
-from tests.mealie_server import MealieServer
+from tests.mealie_server import SIGN_IN, MealieServer
 from tests.webapp import BASE, CSRF, OWNER, login_as, make_app
 
-PASSWORD = "right-password"
+PASSWORD = SIGN_IN["password"]
 
 
 @pytest.fixture()

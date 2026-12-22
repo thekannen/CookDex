@@ -14,6 +14,7 @@ from cookdex.recipe_junk_filter import (
     _measured,
     _protected,
 )
+from tests.fakes import FakeMealie
 from tests.fixtures.junk_corpus import ABOUT_PAGES, CORPUS, STORY_POSTS, TRICKY_RECIPES, TRIP_POSTS, page
 
 from tests.fixtures.junk_corpus_holdout import CORPUS as HOLDOUT
@@ -178,27 +179,6 @@ def test_levels_catch_more_as_they_get_stronger():
 # ── Through the job ───────────────────────────────────────────────────
 
 
-class FakeMealie:
-    def __init__(self, recipes):
-        self.recipes = {r["slug"]: {**r, "id": f"id-{r['slug']}"} for r in recipes}
-        self.deleted = []
-
-    def get_recipes(self):
-        return [{"slug": slug, "name": r["name"]} for slug, r in self.recipes.items()]
-
-    def get_recipe(self, slug):
-        return self.recipes[slug]
-
-    def delete_recipe(self, slug):
-        self.deleted.append(slug)
-
-    def recipe_export_formats(self):
-        return {}
-
-    def get_recipe_image(self, recipe_id):
-        return None
-
-
 @pytest.mark.parametrize("strength,expected", [
     ("cautious", set()),
     ("balanced", {"our-week-in-tuscany", "about"}),
@@ -208,7 +188,7 @@ def test_job_deletes_by_strength_and_keeps_copies(tmp_path, strength, expected):
     from cookdex.deleted_recipes import RecipeArchive
 
     pages = [TRIP_POSTS[0], ABOUT_PAGES[0], TRICKY_RECIPES[0], TRICKY_RECIPES[2]]
-    mealie = FakeMealie(pages)
+    mealie = FakeMealie({**p, "id": f"id-{p['slug']}"} for p in pages)
     archive = RecipeArchive(tmp_path / "copies", mealie)
     report = RecipeJunkFilter(mealie, apply=True, dry_run=False, report_file=tmp_path / "r.json",
                               archive=archive, strength=strength).run()

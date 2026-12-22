@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from cookdex import slug_repair
 
 
@@ -86,14 +88,20 @@ def test_final_response_is_verified():
 
 def test_errors_before_a_lost_connection_are_not_reported(monkeypatch, capsys):
     """#225: the API then fixes every recipe, but the [error] line graded the run as failed."""
+    from contextlib import nullcontext
+
     from cookdex import db_client
 
     class Db:
         placeholder, rowcount = "?", 1
         lost = True
+        recipes: list = []
         def native_id(self, value): return value
-        def execute(self, *_args): pass
-        def fetchall(self): return []
+        def execute(self, sql, *_args):
+            if sql.startswith("UPDATE"):
+                raise RuntimeError("database is locked")
+        def fetchall(self): return self.recipes
+        def savepoint(self, _name): return nullcontext()
 
     class Client:
         _db = Db()
@@ -103,12 +111,19 @@ def test_errors_before_a_lost_connection_are_not_reported(monkeypatch, capsys):
                 raise ConnectionError("server closed the connection")
 
     monkeypatch.setattr(db_client, "MealieDBClient", Client)
-    try:
+    with pytest.raises(ConnectionError):
         slug_repair.apply_db_fixes([_m("old", "new")])
-    except ConnectionError:
-        pass
     assert "[error]" not in capsys.readouterr().out
 
     Db.lost = False
     assert slug_repair.apply_db_fixes([_m("old", "new")]) == (0, 0, 1)
     assert "[error] old: not found in the database" in capsys.readouterr().out
+
+    mismatch = _m("old", "new")
+    Db.recipes = [(mismatch["id"], "g1", "old")]
+    assert slug_repair.apply_db_fixes([mismatch]) == (0, 0, 1)
+    assert "[error] old: database is locked" in capsys.readouterr().out
+    Db.lost = True  # a refused update isn't reported either when the connection then drops
+    with pytest.raises(ConnectionError):
+        slug_repair.apply_db_fixes([mismatch])
+    assert "[error]" not in capsys.readouterr().out

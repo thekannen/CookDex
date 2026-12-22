@@ -127,3 +127,14 @@ def test_a_real_run_that_logs_an_error_is_never_shown_as_succeeded(tmp_path, mon
     monkeypatch.setattr(state, "update_run_status", lambda run_id, **kw: (seen.append(kw["status"]), save(run_id, **kw)))
     runner._execute_run("r1", state.get_run("r1"))
     assert seen == ["running", "failed"] and state.get_run("r1")["error"].endswith("First: boom")
+
+
+def test_a_run_whose_results_cant_be_stored_is_still_graded(tmp_path, monkeypatch):
+    runner = _runner(tmp_path)
+
+    def full_disk(_run_id):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runner, "ingest_results", full_disk)
+    run = _finished(runner, tmp_path, "err", "[error] boom\n", results=[])
+    assert run["status"] == "failed" and run["finished_at"]

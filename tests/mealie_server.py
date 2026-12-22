@@ -26,6 +26,7 @@ from slugify import slugify
 STAMP = "2026-11-01T10:00:00+00:00"
 GROUP_ID = str(uuid.UUID(int=1))
 USER_ID = str(uuid.UUID(int=2))
+SIGN_IN = {"username": "qa", "password": "right-password"}
 # POSTs that only ask a question: Mealie's parser and scraper, and the AI service.
 READ_ONLY_POSTS = {"/api/parser/ingredients", "/api/recipes/test-scrape-url", "/v1/chat/completions"}
 
@@ -175,7 +176,7 @@ class MealieServer:
         if path == "/auth/token" and not form:
             return 422, {"detail": "Field required"}
         if path == "/auth/token":
-            wrong = body != {"username": "qa", "password": "right-password"}
+            wrong = body != SIGN_IN
             status = 401 if wrong else self.sign_in_status
             return status, {"access_token": "session-token", "token_type": "bearer"} if status == 200 else {"detail": "Unauthorized"}
         if path == "/users/api-tokens":

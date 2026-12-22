@@ -148,4 +148,5 @@ def test_a_filters_ids_match_whatever_their_case():
     from cookdex.cookbook_filters import cookbooks_using
 
     tag = "0f8fad5b-d9cb-469f-a165-70867728950e"
-    assert cookbooks_using("tags", [(tag, "Dinner")], [("Weeknights", f'tags.id IN ["{tag.upper()}"]')]) == {tag: ["Weeknights"]}
+    for item_id, named in ((tag, tag.upper()), (tag.upper(), tag)):
+        assert cookbooks_using("tags", [(item_id, "Dinner")], [("Weeknights", f'tags.id IN ["{named}"]')]) == {item_id: ["Weeknights"]}

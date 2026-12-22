@@ -179,6 +179,11 @@ def run_loop(args: argparse.Namespace, env_file: Path, dotenv_values: dict[str, 
             state_db_path=state_db_path,
         )
 
+        if args.fake_mealie:
+            # The smoke test connects in the first-run wizard. Blank, not removed: a missing
+            # one would be read from a .env file, which may name a real Mealie.
+            server_env.update(MEALIE_URL="", MEALIE_API_KEY="")
+
         run_command(["npm", "--prefix", "web", "run", "build:docker"], env=server_env)
 
         server_log = (iteration_dir / "server.log").open("w", encoding="utf-8")
@@ -212,6 +217,10 @@ def run_loop(args: argparse.Namespace, env_file: Path, dotenv_values: dict[str, 
                 "--expected-mealie-url",
                 expected_mealie_url,
             ]
+            if args.fake_mealie:
+                from tests.mealie_server import SIGN_IN
+
+                smoke_command += ["--mealie-username", SIGN_IN["username"], "--mealie-password", SIGN_IN["password"]]
             if args.headed:
                 smoke_command.append("--headed")
             if args.slow_mo_ms > 0:

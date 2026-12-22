@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cookdex import kept_recipes
@@ -152,8 +153,9 @@ def test_duplicates_leave_a_kept_recipe_alone(tmp_path, monkeypatch):
     assert report["summary"]["deleted"] == 0
 
 
-def test_two_leave_as_is_clicks_at_once_are_both_kept(tmp_path, monkeypatch):
-    """#225: both read the same list, so the second save dropped the first one's recipe."""
+@pytest.mark.parametrize("action", ["keep", "forget"])
+def test_two_clicks_at_once_both_count(tmp_path, monkeypatch, action):
+    """#225: both read the same list, so the second save undid the first."""
     from threading import Barrier, BrokenBarrierError, Thread
 
     from cookdex.webui_server import kept
@@ -161,6 +163,19 @@ def test_two_leave_as_is_clicks_at_once_are_both_kept(tmp_path, monkeypatch):
 
     state = StateStore(tmp_path / "state.db")
     state.initialize([])
+    slugs = ("pancakes", "waffles")
+    if action == "keep":
+        expected = set(slugs)
+
+        def click(slug):
+            kept.keep(state, [{"slug": slug}], "admin")
+    else:
+        expected = set()
+        kept.keep(state, [{"slug": slug} for slug in slugs], "admin")
+
+        def click(slug):
+            kept.forget(state, [slug])
+
     both_read = Barrier(2)
     read = kept.all_kept
 
@@ -173,9 +188,9 @@ def test_two_leave_as_is_clicks_at_once_are_both_kept(tmp_path, monkeypatch):
         return current
 
     monkeypatch.setattr(kept, "all_kept", slow_read)
-    threads = [Thread(target=kept.keep, args=(state, [{"slug": slug}], "admin")) for slug in ("pancakes", "waffles")]
+    threads = [Thread(target=click, args=(slug,)) for slug in slugs]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    assert set(read(state)) == {"pancakes", "waffles"}
+    assert set(read(state)) == expected

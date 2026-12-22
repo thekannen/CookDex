@@ -149,7 +149,7 @@ def test_a_preview_reads_mealie_and_writes_nothing(outcomes, name: str) -> None:
     preview = outcomes[name, False, False]
     assert preview.writes == [], preview.log
     assert preview.requests, preview.log
-    if name != "recipe-dredger":  # its only source is refused, so it reports a failure
+    if name != "recipe-dredger":  # its only source is refused; test_heal_w6_discover.py covers what a preview finds
         assert preview.code == 0, preview.log
 
 
@@ -157,6 +157,7 @@ def test_a_preview_reads_mealie_and_writes_nothing(outcomes, name: str) -> None:
 def test_the_same_job_run_live_does_write(outcomes, name: str) -> None:
     live = outcomes[name, True, False]
     assert live.writes, live.log
+    assert live.code == 0, live.log
 
 
 @pytest.mark.parametrize("name", DB_CASES)

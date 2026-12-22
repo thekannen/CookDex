@@ -33,7 +33,7 @@ function check(name, fn) {
 
 try {
   const utils = await server.ssrLoadModule("/src/utils.jsx");
-  const taskLogUtils = await server.ssrLoadModule("/src/pages/tasks/taskLogUtils.jsx");
+  const scheduleFields = await server.ssrLoadModule("/src/pages/tasks/scheduleFields.js");
 
   const originalNow = Date.now;
   Date.now = () => new Date("2026-05-02T12:00:00.000Z").getTime();
@@ -64,9 +64,9 @@ try {
 
   check("task datetime helpers preserve local datetime input behavior", () => {
     const localInput = "2026-05-02T08:30";
-    assert.equal(taskLogUtils.toDateTimeLocalValue(localInput), localInput);
-    assert.equal(taskLogUtils.localDatetimeToUTC(localInput), new Date(localInput).toISOString());
-    assert.equal(taskLogUtils.localDatetimeToUTC("not-a-date"), "not-a-date");
+    assert.equal(scheduleFields.toDateTimeLocalValue(localInput), localInput);
+    assert.equal(scheduleFields.localDatetimeToUTC(localInput), new Date(localInput).toISOString());
+    assert.equal(scheduleFields.localDatetimeToUTC("not-a-date"), "not-a-date");
   });
 } finally {
   await server.close();

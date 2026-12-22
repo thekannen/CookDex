@@ -1,6 +1,6 @@
 # Third-party licenses
 
-CookDex is licensed under the [AGPL-3.0](LICENSE). It bundles the third-party software below, which keeps its own license. Each release's review adds any dependency that is new or changed (see [docs/RELEASE.md](docs/RELEASE.md), R5).
+CookDex is licensed under the [AGPL-3.0](LICENSE). It bundles the third-party software below, which keeps its own license. Tools used only to build or test it (the `dev` extra in `pyproject.toml` and `devDependencies` in `web/package.json`) aren't shipped, so they aren't listed. Each release's review adds any dependency that is new or changed (see [docs/RELEASE.md](docs/RELEASE.md), R5).
 
 ## Fonts
 

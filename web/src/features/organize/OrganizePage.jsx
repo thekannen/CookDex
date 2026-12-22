@@ -16,6 +16,7 @@ import IngredientsPanel from "./IngredientsPanel";
 import LabelsPanel from "./LabelsPanel";
 import StarterPacks, { SPARSE_BELOW } from "./StarterPacks";
 import { applyBackupFirst, applyOutcome, bulkSuggestedMerges, bulkUnusedDeletes, dependencyProblem, describeChange, discardQuestion, groupChanges, isUnused, needsBackup, stagedSummary } from "./model.mjs";
+import { plural } from "../../plural.mjs";
 
 const FINISHED = new Set(["succeeded", "failed", "canceled"]);
 
@@ -342,7 +343,7 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
       <Sheet
         open={reviewOpen}
         onOpenChange={setReviewOpen}
-        title={`Apply ${changes.length} change${changes.length === 1 ? "" : "s"} to Mealie?`}
+        title={`Apply ${plural(changes.length, "change")} to Mealie?`}
         description={
           <>
             {changes.some((c) => c.op === "merge" && ["tags", "categories", "tools"].includes(c.kind)) ? "Merges move recipes to the kept name and update cookbook filters. " : ""}
@@ -375,7 +376,7 @@ export default function OrganizePage({ canApply, onConfirm, onNotice, onError })
               </span>
             )}
             <button type="button" className="primary" disabled={!canApply || apply.isPending || Boolean(planProblem)} onClick={() => apply.mutate()}>
-              {apply.isPending ? "Starting…" : `Apply ${changes.length} change${changes.length === 1 ? "" : "s"}`}
+              {apply.isPending ? "Starting…" : `Apply ${plural(changes.length, "change")}`}
             </button>
           </>
         }

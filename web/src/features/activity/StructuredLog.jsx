@@ -10,7 +10,7 @@ import {
   renderGroupedLogEvents,
   renderSummaryTable,
   stageDisplayName,
-} from "../../pages/tasks/taskLogUtils.jsx";
+} from "./runLog.jsx";
 
 // A job's log as readable events (starts, results, warnings, summary tables),
 // shared by the classic Tasks view and run details.

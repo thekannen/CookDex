@@ -111,3 +111,12 @@ def test_export_warns_about_filters_pointing_at_missing_items():
     provider.collections.append(Collection(id="K2", name="Ghosts", rule='tags.id IN ["gone"]', position=2))
     document = taxonomy_io.export_taxonomy(provider)
     assert "Ghosts" in document["warnings"][0] and "Salads" not in document["warnings"][0]
+
+
+def test_units_t_and_capital_t_stay_two_units():
+    """``T`` is a tablespoon and ``t`` a teaspoon; longer names still ignore case."""
+    provider = MemoryProvider()
+    provider.units = [Unit(id="U1", name="T", abbreviation="", aliases=[]), Unit(id="U2", name="Cup", abbreviation="", aliases=[])]
+    document = {"format": "cookdex-taxonomy", "units_aliases": [{"name": "T"}, {"name": "t"}, {"name": "cup"}]}
+    plan = taxonomy_io.plan_import(provider, taxonomy_io.read_document(document))
+    assert [(c["op"], c["name"], c["id"]) for c in plan["changes"]] == [("create", "t", "new-units-t")]

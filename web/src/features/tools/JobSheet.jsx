@@ -4,7 +4,7 @@ import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import { taskDocsUrl } from "../../constants";
 import { fieldFromOption } from "../../utils.jsx";
-import { buildTaskOptionSeed } from "../../pages/tasks/taskLogUtils.jsx";
+import { buildTaskOptionSeed } from "./taskOptions.js";
 import { WEEKDAYS } from "../automations/schedule.mjs";
 import { triggerFromChoice } from "../automations/workflow.mjs";
 import { jobInfo, needsOwnerApproval, runOptions, splitOptions } from "./catalog.mjs";

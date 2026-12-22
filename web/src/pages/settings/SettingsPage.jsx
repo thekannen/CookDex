@@ -686,7 +686,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
                     })}
                     {advancedCount > 0 ? (
                       <button type="button" className="ghost small settings-advanced-toggle" aria-expanded={advancedOpen} onClick={() => toggleAdvanced(section.id)}>
-                        {advancedOpen ? "Show less" : ADVANCED_LABELS[section.id] || `${advancedCount} more setting${advancedCount === 1 ? "" : "s"}`}
+                        {advancedOpen ? "Show less" : ADVANCED_LABELS[section.id] || plural(advancedCount, "more setting")}
                       </button>
                     ) : null}
                     {renderTests(section.id)}
@@ -700,7 +700,7 @@ export default function SettingsPage({ onNotice, onError, onSettingsSaved }) {
         <div className="settings-save-bar">
           <button className="primary" onClick={saveSettings} disabled={changeCount === 0}>
             <Icon name="save" />
-            {changeCount === 0 ? "Saved" : `Save ${changeCount} change${changeCount === 1 ? "" : "s"}`}
+            {changeCount === 0 ? "Saved" : `Save ${plural(changeCount, "change")}`}
           </button>
           {changeCount > 0 ? (
             <button type="button" className="ghost" onClick={loadSettings}>Discard</button>

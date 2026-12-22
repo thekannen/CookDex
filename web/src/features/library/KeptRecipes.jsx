@@ -5,6 +5,7 @@ import { formatDistanceToNow } from "date-fns";
 import Sheet from "../../components/Sheet";
 import { api } from "../../utils.jsx";
 import { KEPT_QUERY } from "./keptQuery.mjs";
+import { plural } from "../../plural.mjs";
 
 const KIND_LABELS = {
   junk: "Isn't a recipe",
@@ -35,7 +36,7 @@ export default function KeptRecipes({ count, onError }) {
   return (
     <>
       <button type="button" className="link-inline library-kept-link" onClick={() => setOpen(true)}>
-        {count} recipe{count === 1 ? "" : "s"} left as is
+        {plural(count, "recipe")} left as is
       </button>
       <Sheet
         open={open}

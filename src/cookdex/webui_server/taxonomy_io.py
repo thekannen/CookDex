@@ -180,6 +180,12 @@ def _normalize_cookbook_entries(
     return out
 
 
+def unit_key(name: Any) -> str:
+    """Like ``duplicate_key``, but ``T`` (tablespoon) and ``t`` (teaspoon) stay two units."""
+    text = normalize_name(name)
+    return text if len(text) <= 2 else duplicate_key(text)
+
+
 def _normalize_unit_entries(items: Any) -> list[dict[str, Any]]:
     if not isinstance(items, list):
         return []
@@ -189,7 +195,7 @@ def _normalize_unit_entries(items: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             continue
         name = normalize_name(item.get("name") or item.get("canonical"))
-        key = name_key(name)
+        key = unit_key(name)
         if not name or key in seen:
             continue
         seen.add(key)
@@ -208,7 +214,7 @@ def _normalize_unit_entries(items: Any) -> list[dict[str, Any]]:
 
         for field in ("abbreviation", "pluralAbbreviation"):
             value = normalize_name(item.get(field))
-            if value and name_key(value) != key:
+            if value and unit_key(value) != key:
                 entry["aliases"] = _string_list([*entry["aliases"], value])
 
         out.append(entry)
@@ -320,7 +326,8 @@ def read_document(document: Any, filename: str = "") -> dict[str, list[dict[str,
 
 
 def _slug(kind: str, name: str) -> str:
-    return f"new-{kind}-{duplicate_key(name).replace(' ', '-')}"
+    key = unit_key(name) if kind == "units" else duplicate_key(name)
+    return f"new-{kind}-{key.replace(' ', '-')}"
 
 
 def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
@@ -341,7 +348,7 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
 
     def repeated(kind: str, name: str) -> bool:
         """True (and noted) when an earlier entry in this file has the same key."""
-        kept = first_names.setdefault((kind, duplicate_key(name)), name)
+        kept = first_names.setdefault((kind, unit_key(name) if kind == "units" else duplicate_key(name)), name)
         if kept != name:
             collided(kind, name, kept)
         return kept != name
@@ -386,11 +393,11 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
                 tally("labels", "unchanged")
 
     if "units_aliases" in sections and "units_aliases" in supported:
-        units = {duplicate_key(unit.name): unit for unit in provider.list_units()}
+        units = {unit_key(unit.name): unit for unit in provider.list_units()}
         for entry in sections["units_aliases"]:
             if repeated("units", entry["name"]):
                 continue
-            unit = units.get(duplicate_key(entry["name"]))
+            unit = units.get(unit_key(entry["name"]))
             abbreviation = str(entry.get("abbreviation") or "")
             plural = str(entry.get("pluralName") or "")
             if unit is None:

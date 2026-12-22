@@ -31,7 +31,8 @@ export default function JobSheet({ task, initialOptions, open, onOpenChange, isO
   const needsApproval = needsOwnerApproval(info.kind, canApply);
   // Said in the sheet, not in a tooltip: phones and keyboards can't reach one
   // on a disabled button.
-  const approvalNote = unavailable || (changes ? canApply : !needsApproval) ? "" : "An owner has to approve changes from this job.";
+  const waitsForOwner = !unavailable && !canApply && (changes || needsApproval);
+  const approvalNote = waitsForOwner ? "An owner has to approve changes from this job." : "";
   const approvalNoteId = approvalNote ? "job-approval-note" : undefined;
 
   // The footer's buttons replace each other between steps; keep focus on the

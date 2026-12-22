@@ -17,6 +17,21 @@ from .config import (
 )
 from .merge_checkpoint import MergeCheckpointMixin
 from .reporting import emit_summary
+from .taxonomy_duplicates import normalize_name as duplicate_key
+
+
+def short_unit_name(name: object) -> str:
+    """A unit spelling of one or two characters, which must match exactly; "" for a longer one.
+
+    ``T`` is a tablespoon and ``t`` a teaspoon, ``C`` a cup and ``c`` maybe not.
+    """
+    text = " ".join(unicodedata.normalize("NFKC", str(name or "")).split())
+    return text if len(text) <= 2 else ""
+
+
+def unit_key(name: object) -> str:
+    """``taxonomy_duplicates.normalize_name``, except that ``T`` and ``t`` stay two units."""
+    return short_unit_name(name) or duplicate_key(str(name or ""))
 
 
 @dataclass
@@ -51,14 +66,8 @@ class UnitsCleanupManager(MergeCheckpointMixin):
 
     @staticmethod
     def normalize_name(name: str) -> str:
-        """Fold case, except in spellings of one or two characters.
-
-        ``T`` is a tablespoon and ``t`` a teaspoon, ``C`` a cup and ``c`` maybe
-        not, so short names and abbreviations must match exactly. ``Cup`` and
-        ``cup`` still fold together.
-        """
-        text = " ".join(unicodedata.normalize("NFKC", str(name or "")).split())
-        return text if len(text) <= 2 else MergeCheckpointMixin.normalize_name(text)
+        """Fold case, except in spellings of one or two characters. ``Cup`` and ``cup`` fold together."""
+        return short_unit_name(name) or MergeCheckpointMixin.normalize_name(name)
 
     @classmethod
     def live_alias_entries(cls, units: list[dict[str, Any]]) -> list[dict[str, Any]]:

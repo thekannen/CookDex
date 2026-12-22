@@ -18,7 +18,7 @@ All notable changes to CookDex are documented here.
 ### Fixed
 
 - **A run no longer shows "succeeded" for a moment before it turns out to have failed.**
-- **Importing units keeps `T` and `t` apart** — they were treated as one unit. Longer names still ignore case.
+- **Units `T` and `t` stay apart** — importing units treated them as one, and Organize suggested merging them. Longer names still ignore case.
 - **The taxonomy audit reads accents and other alphabets** — it dropped every letter outside a–z, so all Cyrillic tags looked alike, and "Crème" and "Creme" didn't.
 - **"Leave as is" clicks at the same moment both count**, and two Organize runs at once keep each other's notes about cookbook filters.
 - **Discover's "Added N" counts only sources it really added.**

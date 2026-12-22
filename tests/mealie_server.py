@@ -99,7 +99,6 @@ class MealieServer:
     def __init__(self, port: int = 0) -> None:
         self.items = _library()
         self.requests: list[tuple[str, str]] = []
-        self.unknown: list[tuple[str, str]] = []
         self.about = {"version": "v3.33.0", "production": True, "allowPasswordLogin": True, "enableOidc": False}
         self.user: dict[str, Any] = {"admin": True, "canManage": True, "canOrganize": True}
         self.sign_in_status = 200  # what Mealie answers the right password with
@@ -136,7 +135,7 @@ class MealieServer:
         self.url = f"{self.origin}/api"
 
     def __enter__(self) -> "MealieServer":
-        Thread(target=self._server.serve_forever, daemon=True).start()
+        Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         return self
 
     def __exit__(self, *_exc: Any) -> None:
@@ -173,10 +172,6 @@ class MealieServer:
         for prefix in sorted(_COLLECTIONS, key=len, reverse=True):
             if path == prefix or path.startswith(prefix + "/"):
                 return self._collection(method, _COLLECTIONS[prefix], path[len(prefix) + 1:], query, body)
-        return self._missing(method, path)
-
-    def _missing(self, method: str, path: str) -> tuple[int, Any]:
-        self.unknown.append((method, path))
         return 404, {"detail": "Not Found"}
 
     def _special(self, method: str, path: str, body: Any) -> Any:
@@ -223,7 +218,7 @@ class MealieServer:
             return 200, {"message": "merged", "error": False}
         found = next((i for i in items if key in (i["id"], i.get("slug"))), None)
         if found is None:
-            return (404, {"detail": "Not Found"}) if "/" not in key else self._missing(method, f"{kind}/{key}")
+            return 404, {"detail": "Not Found"}
         if method == "DELETE":
             items.remove(found)
         elif method in {"PATCH", "PUT"}:

@@ -82,6 +82,8 @@ def _in_container() -> bool:
 
 def _unreachable_message(base_url: str, exc: requests.RequestException) -> str:
     """Say which address was tried and the likely fix, without internals."""
+    if isinstance(exc.__cause__, requests.RequestException):
+        exc = exc.__cause__  # MealieApiClient wraps the real one
     parts = urlsplit(base_url)
     where = parts.netloc or base_url
     if isinstance(exc, requests.exceptions.SSLError):
@@ -103,27 +105,37 @@ def _redirect_target(response: requests.Response, base_url: str) -> str:
     return f"{location.scheme}://{location.netloc}" if location.netloc else "another address"
 
 
+def _redirect_message(response: requests.Response, base_url: str) -> str:
+    return f"This address redirects to {_redirect_target(response, base_url)}. Enter that address instead."
+
+
+_NOT_MEALIE = "No Mealie API at this address. Check the host and port you use to open Mealie."
+
+
+def _checking_client(base_url: str, api_key: str = "") -> MealieApiClient:
+    """A client for someone waiting on the answer: one attempt, since a retry only delays it.
+
+    Redirects aren't followed, so a token or password only goes to the address
+    checked. Jobs need the real address anyway: a redirected POST turns into a GET.
+    """
+    return MealieApiClient(base_url=base_url, api_key=api_key, retries=0, follow_redirects=False)
+
+
 def _test_mealie_connection(url: str, api_key: str) -> tuple[bool, str, dict[str, Any]]:
     """Test Mealie connection and return (ok, message, capabilities)."""
     base_url = _validate_service_url(normalize_mealie_url(url), allow_private=True)
-    # One attempt: someone is waiting on the answer, and a retry only delays it.
-    # Redirects aren't followed, so the token only goes to the address
-    # checked above. Jobs need the real address anyway: a redirected POST
-    # turns into a GET.
-    client = MealieApiClient(base_url=base_url, api_key=api_key, retries=0, follow_redirects=False)
+    client = _checking_client(base_url, api_key)
     capabilities: dict[str, Any] = {}
     try:
         response = client.request("GET", "/users/self", timeout=12)
     except requests.RequestException as exc:
-        cause = exc.__cause__ if isinstance(exc.__cause__, requests.RequestException) else exc
-        return False, _unreachable_message(base_url, cause), capabilities
+        return False, _unreachable_message(base_url, exc), capabilities
     if 300 <= response.status_code < 400:
-        where = _redirect_target(response, base_url)
-        return False, f"This address redirects to {where}. Enter that address instead.", capabilities
+        return False, _redirect_message(response, base_url), capabilities
     if response.status_code in (401, 403):
         return False, "Mealie rejected the API token. Create a new one in Mealie (your profile, then API Tokens) and paste it here.", capabilities
     if response.status_code == 404:
-        return False, "No Mealie API at this address. Check the host and port you use to open Mealie.", capabilities
+        return False, _NOT_MEALIE, capabilities
     if response.status_code >= 400:
         return False, f"Mealie answered with HTTP {response.status_code}.", capabilities
     # Mealie's web frontend answers unknown paths with 200 and an HTML page, so a
@@ -135,6 +147,7 @@ def _test_mealie_connection(url: str, api_key: str) -> tuple[bool, str, dict[str
     if not isinstance(user, dict) or not (user.get("id") or user.get("username")):
         return False, "That address answered, but it isn't the Mealie API. Check the host and port you use to open Mealie.", capabilities
     capabilities["username"] = str(user.get("username") or user.get("email") or "")
+    capabilities["account_note"] = _account_note(user)
 
     # Probe /about for server capabilities (version, features).
     for about_path in ("/about", "/admin/about"):
@@ -720,6 +733,45 @@ def _account_note(user: Any) -> str:
     )
 
 
+class _Refused(Exception):
+    """Why Mealie couldn't be signed in to, in words for the page."""
+
+
+def _sign_in_to_mealie(base_url: str, username: str, password: str) -> str:
+    """A session token for this account. The password is sent once, and only to the address entered."""
+    client = _checking_client(base_url)
+    try:
+        about = client.request("GET", "/app/about", timeout=12)
+        if 300 <= about.status_code < 400:
+            raise _Refused(_redirect_message(about, base_url))
+        try:
+            info = about.json() if about.status_code < 400 else None
+        except ValueError:
+            info = None
+        if not isinstance(info, dict) or "version" not in info:
+            raise _Refused(_NOT_MEALIE)
+        if info.get("allowPasswordLogin") is False:
+            raise _Refused(f"This Mealie doesn't allow signing in with a password. {_USE_A_KEY}")
+        answer = client.sign_in(username, password)
+    except requests.RequestException as exc:
+        raise _Refused(_unreachable_message(base_url, exc)) from exc
+    if answer.status_code == 423:
+        raise _Refused("Mealie locked this account after too many wrong passwords. Wait, or ask a Mealie admin to unlock it.")
+    if answer.status_code in (400, 401, 403, 422):
+        message = "Mealie didn't accept that username and password."
+        if info.get("enableOidc"):
+            provider = info.get("oidcProviderName") or "single sign-on"
+            message += f" If you sign in to Mealie with {provider}, use an API key instead."
+        raise _Refused(message)
+    try:
+        token = str(answer.json().get("access_token") or "") if answer.status_code == 200 else ""
+    except (ValueError, AttributeError):
+        token = ""
+    if not token:
+        raise _Refused(f"Mealie didn't sign in (HTTP {answer.status_code}). {_USE_A_KEY}")
+    return token
+
+
 @router.post("/settings/connect/mealie")
 def connect_mealie(
     payload: MealieSignInRequest,
@@ -733,39 +785,13 @@ def connect_mealie(
         base_url = _validate_service_url(normalize_mealie_url(payload.mealie_url), allow_private=True)
     except ValueError as exc:
         return _failed(str(exc))
-    # Redirects aren't followed, so the password only goes to the address entered.
-    visitor = MealieApiClient(base_url=base_url, api_key="", retries=0, follow_redirects=False)
     try:
-        about = visitor.request("GET", "/app/about", timeout=12)
-        if 300 <= about.status_code < 400:
-            return _failed(f"This address redirects to {_redirect_target(about, base_url)}. Enter that address instead.")
-        try:
-            info = about.json() if about.status_code < 400 else None
-        except ValueError:
-            info = None
-        if not isinstance(info, dict) or "version" not in info:
-            return _failed("No Mealie API at this address. Check the host and port you use to open Mealie.")
-        if info.get("allowPasswordLogin") is False:
-            return _failed(f"This Mealie doesn't allow signing in with a password. {_USE_A_KEY}")
-        answer = visitor.sign_in(payload.username.strip(), payload.password.get_secret_value())
-    except requests.RequestException as exc:
-        cause = exc.__cause__ if isinstance(exc.__cause__, requests.RequestException) else exc
-        return _failed(_unreachable_message(base_url, cause))
-    if answer.status_code == 423:
-        return _failed("Mealie locked this account after too many wrong passwords. Wait, or ask a Mealie admin to unlock it.")
-    if answer.status_code in (400, 401, 403, 422):
-        other = f" If you sign in to Mealie with {info.get('oidcProviderName') or 'single sign-on'}, use an API key instead." if info.get("enableOidc") else ""
-        return _failed(f"Mealie didn't accept that username and password.{other}")
-    try:
-        token = str(answer.json().get("access_token") or "") if answer.status_code == 200 else ""
-    except (ValueError, AttributeError):
-        token = ""
-    if not token:
-        return _failed(f"Mealie didn't sign in (HTTP {answer.status_code}). {_USE_A_KEY}")
+        token = _sign_in_to_mealie(base_url, payload.username.strip(), payload.password.get_secret_value())
+    except _Refused as exc:
+        return _failed(str(exc))
 
-    member = MealieApiClient(base_url=base_url, api_key=token, retries=0, follow_redirects=False)
+    member = _checking_client(base_url, token)
     try:
-        user = member.request_json("GET", "/users/self", timeout=12)
         key = member.create_api_key(_CREATED_KEY_NAME)
     except requests.RequestException:
         return _failed(f"Signed in, but Mealie didn't make an API key. {_USE_A_KEY}")
@@ -784,14 +810,16 @@ def connect_mealie(
         saved = put_settings(
             SettingsUpdateRequest(env={"MEALIE_URL": payload.mealie_url, "MEALIE_API_KEY": str(key["token"])}), session, services)
     except Exception:
-        discard(key.get("id"))  # nothing uses it
+        stored = services.state.list_encrypted_secrets().get("MEALIE_API_KEY")
+        if not stored or services.cipher.decrypt(stored) != str(key["token"]):
+            discard(key.get("id"))  # it wasn't saved, so nothing uses it
         raise
     # Signing in again replaces the key made before, so they don't pile up.
     before = services.state.get_document(_CREATED_KEY_DOC)
     if isinstance(before, dict) and before.get("address") == base_url and before.get("id") not in (None, key.get("id")):
         discard(before["id"])
     services.state.set_document(_CREATED_KEY_DOC, {"address": base_url, "id": key.get("id")})
-    return {"ok": True, "detail": detail + _account_note(user), "capabilities": capabilities, "settings": saved}
+    return {"ok": True, "detail": detail + capabilities["account_note"], "capabilities": capabilities, "settings": saved}
 
 
 @router.post("/settings/test/openai")

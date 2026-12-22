@@ -43,6 +43,7 @@ from .providers import Collection, Food, MealieProvider, ProviderError, RecipePr
 from .organize_plan import validate_dependencies
 from .reporting import emit_items, emit_summary, load_apply_plan
 from .taxonomy_duplicates import CookbookRepointer, normalize_name, singular_candidates
+from .units_manager import short_unit_name
 
 KINDS = {"tags": "tags", "categories": "categories", "tools": "tools"}
 OPS = {"create", "rename", "merge", "delete"}
@@ -245,7 +246,10 @@ def _check_ingredient(provider: RecipeProvider, change: dict[str, Any], current:
         name = _ingredient_fields(change)["name"]
         if not name:
             return f"The {noun} needs a name."
-        if any(str(o.get("name")).lower() == name.lower() and oid != str(change.get("id")) for oid, o in current.items()):
+        # T (tablespoon) and t (teaspoon) are two units, so a short unit name is taken only by an exact match.
+        exact = change["kind"] == "units" and bool(short_unit_name(name))
+        taken = {str(o.get("name")) if exact else str(o.get("name")).lower() for oid, o in current.items() if oid != str(change.get("id"))}
+        if (name if exact else name.lower()) in taken:
             return f"A {noun} named \"{name}\" already exists. Merge into it instead."
     return ""
 

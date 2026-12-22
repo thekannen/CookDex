@@ -8,7 +8,7 @@ the usual safety checks.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ from ...cookbook_filters import cookbooks_using
 from ...providers import Capability, ProviderError, RecipeProvider, Unit, get_provider
 from ...starter_packs import packs_for
 from ...taxonomy_duplicates import build_duplicate_groups, choose_canonical, normalize_name
+from ...units_manager import unit_key
 from .. import taxonomy_io
 from ..deps import Services, build_runtime_env, require_editor_session, require_services
 
@@ -130,12 +131,14 @@ def _ingredient_counts(provider: RecipeProvider, kind: str, ids: list[str]) -> d
         return dict(zip(ids, pool.map(count, ids)))
 
 
-def _suggest_merges(entries: list[dict[str, Any]], usage: dict[str, int | None]) -> dict[str, dict[str, Any]]:
+def _suggest_merges(
+    entries: list[dict[str, Any]], usage: dict[str, int | None], key_of: Callable[[str], str] = normalize_name
+) -> dict[str, dict[str, Any]]:
     """Near-duplicate names go to the most-used spelling."""
     raw = [{"id": e["id"], "name": e["name"], "groupId": ""} for e in entries]
     counts = {key: value or 0 for key, value in usage.items()}
     suggestions: dict[str, dict[str, Any]] = {}
-    for candidates in build_duplicate_groups(raw).values():
+    for candidates in build_duplicate_groups(raw, key_of).values():
         canonical = choose_canonical(candidates, counts)
         for item in candidates:
             if item["id"] != canonical["id"]:
@@ -202,17 +205,17 @@ def list_units(
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     usage = _ingredient_counts(provider, "units", [u.id for u in units])
-    suggestions = _suggest_merges([{"id": u.id, "name": u.name} for u in units], usage)
+    suggestions = _suggest_merges([{"id": u.id, "name": u.name} for u in units], usage, unit_key)
     # A unit named like another unit's abbreviation, plural or alias
     # ("tbsp" next to "tablespoon") belongs to that unit.
     owners: dict[str, Unit] = {}
     for unit in units:
         for other in (unit.abbreviation, unit.plural_name, *unit.aliases):
-            key = normalize_name(other)
-            if key and key != normalize_name(unit.name):
+            key = unit_key(other)
+            if key and key != unit_key(unit.name):
                 owners.setdefault(key, unit)
     for unit in units:
-        owner = owners.get(normalize_name(unit.name))
+        owner = owners.get(unit_key(unit.name))
         if owner and owner.id != unit.id and unit.id not in suggestions:
             suggestions[unit.id] = {"id": owner.id, "name": owner.name}
     unused = provider.list_unused("units")

@@ -90,7 +90,9 @@ def singular_candidates(key: str) -> list[str]:
     return [prefix + stem for stem in stems if len(stem) >= 3]
 
 
-def build_duplicate_groups(items: list[dict[str, Any]]) -> dict[tuple[str, str], list[dict[str, Any]]]:
+def build_duplicate_groups(
+    items: list[dict[str, Any]], key_of: Callable[[str], str] = normalize_name
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
     """Group organizers that are clearly the same thing.
 
     A plural key is folded into its singular only when the singular already
@@ -100,7 +102,7 @@ def build_duplicate_groups(items: list[dict[str, Any]]) -> dict[tuple[str, str],
     by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for item in items:
         item_id = str(item.get("id") or "").strip()
-        key = normalize_name(str(item.get("name") or ""))
+        key = key_of(str(item.get("name") or ""))
         if not item_id or not key:
             continue
         group_id = str(item.get("groupId") or "").strip()
@@ -197,18 +199,18 @@ class CookbookRepointer:
 
     def _note(self, source_id: str, entry: dict[str, str]) -> None:
         self.pending[source_id] = entry
-        self._change_file(lambda notes: notes.update({source_id: entry}))
+        self._change_file(add={source_id: entry})
 
     def _drop_notes(self, source_ids: Iterable[str]) -> None:
         gone = [source_id for source_id in source_ids if self.pending.pop(source_id, None) is not None]
         if gone:
-            self._change_file(lambda notes: [notes.pop(source_id, None) for source_id in gone])
+            self._change_file(drop=gone)
 
-    def _change_file(self, change: Callable[[dict[str, dict[str, str]]], Any]) -> None:
+    def _change_file(self, *, add: dict[str, dict[str, str]] | None = None, drop: Iterable[str] = ()) -> None:
         """Change only this run's notes: another run may have added its own since."""
         with file_lock(self.pending_file):
-            notes = self._read_pending()
-            change(notes)
+            dropped = set(drop)
+            notes = {key: note for key, note in {**self._read_pending(), **(add or {})}.items() if key not in dropped}
             if notes:
                 atomic_write_text(self.pending_file, json.dumps(notes, indent=2, sort_keys=True))
             else:

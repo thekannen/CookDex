@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from cookdex.organize_apply import _rule_names_to_ids
+from cookdex.organize_apply import _check_ingredient, _rule_names_to_ids
 from cookdex.providers import Capability, Collection, Label, ProviderError, ProviderInfo, Term, Unit
+from cookdex.units_manager import unit_key
 from cookdex.webui_server import taxonomy_io
+from cookdex.webui_server.routers.organize import _suggest_merges
 
 
 class MemoryProvider:
@@ -111,3 +113,24 @@ def test_export_warns_about_filters_pointing_at_missing_items():
     provider.collections.append(Collection(id="K2", name="Ghosts", rule='tags.id IN ["gone"]', position=2))
     document = taxonomy_io.export_taxonomy(provider)
     assert "Ghosts" in document["warnings"][0] and "Salads" not in document["warnings"][0]
+
+
+def test_units_t_and_capital_t_stay_two_units():
+    """``T`` is a tablespoon and ``t`` a teaspoon; longer names still ignore case."""
+    provider = MemoryProvider()
+    provider.units = [Unit(id="U1", name="T", abbreviation="", aliases=[]), Unit(id="U2", name="Cup", abbreviation="", aliases=[])]
+    document = {"format": "cookdex-taxonomy", "units_aliases": [{"name": "T"}, {"name": "t"}, {"name": "cup"}]}
+    plan = taxonomy_io.plan_import(provider, taxonomy_io.read_document(document))
+    assert [(c["op"], c["name"], c["id"]) for c in plan["changes"]] == [("create", "t", "new-units-t")]
+
+
+@pytest.mark.parametrize(("name", "refused"), [("t", False), ("T", True), ("CUP", True)])
+def test_applying_a_new_unit_keeps_t_and_capital_t_apart(name: str, refused: bool):
+    current = {"U1": {"name": "T"}, "U2": {"name": "Cup"}}
+    change = {"op": "create", "kind": "units", "id": "new-1", "name": name, "to": {"name": name}}
+    assert bool(_check_ingredient(MemoryProvider(), change, current)) is refused
+
+
+def test_t_and_capital_t_are_not_suggested_as_a_merge():
+    entries = [{"id": "U1", "name": "T"}, {"id": "U2", "name": "t"}, {"id": "U3", "name": "Cup"}, {"id": "U4", "name": "cup"}]
+    assert set(_suggest_merges(entries, {"U3": 2, "U4": 1}, unit_key)) == {"U4"}

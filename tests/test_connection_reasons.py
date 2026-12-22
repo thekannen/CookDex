@@ -193,3 +193,12 @@ def test_the_ssh_catch_all_names_only_the_error_type() -> None:
     leaky = _named("SomethingOdd")(f"while sending {URL} with AAAAC3NzaC1lZDI1NTE5AAAAIKey")
     reason = describe_connection_error(leaky, ssh="cookdex@mealie.lan")
     assert reason == "The SSH connection failed (cookdex@mealie.lan) (SomethingOdd)."
+
+
+@pytest.mark.parametrize(("user", "explained"), [("cookdex-tunnel", True), ("root", False)])
+def test_detect_says_when_the_user_may_lack_access(monkeypatch: pytest.MonkeyPatch, user: str, explained: bool) -> None:
+    """#240: the setup script's tunnel-only user logs in fine but can't read Mealie's settings."""
+    monkeypatch.setattr(db_detect, "_ssh_exec", lambda *_args, **_kwargs: ("", "permission denied", 1))
+    ok, detail, detected = db_detect._detect_db_credentials("mealie.lan", user, "key")
+    assert not ok and detected == {}
+    assert ("type the connection string in yourself" in detail) is explained

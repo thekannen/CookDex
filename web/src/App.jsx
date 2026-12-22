@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 
@@ -193,12 +193,12 @@ export default function App() {
     }
   }, [activePage, session]);
 
+  function pageHref(pageId) {
+    return ROUTE_REDIRECTS[pageId] || (pageId === HOME_PAGE ? "/" : `/${pageId}`);
+  }
+
   function navigateTo(pageId) {
-    if (ROUTE_REDIRECTS[pageId]) {
-      setLocation(ROUTE_REDIRECTS[pageId]);
-      return;
-    }
-    setLocation(pageId === HOME_PAGE ? "/" : `/${pageId}`);
+    setLocation(pageHref(pageId));
   }
 
   useEffect(() => {
@@ -812,16 +812,17 @@ export default function App() {
       <nav className="sidebar-nav" aria-label="Main">
         <p className="muted tiny">Workspace</p>
         {visibleNavItems.filter((item) => !item.hidden).map((item) => (
-          <button
+          <Link
             key={item.id}
+            href={pageHref(item.id)}
             className={`nav-item ${activePage === item.id ? "active" : ""}`}
             aria-current={activePage === item.id ? "page" : undefined}
-            onClick={() => { navigateTo(item.id); setMobileSidebarOpen(false); }}
+            onClick={() => setMobileSidebarOpen(false)}
             title={item.label}
           >
             <Icon name={item.icon} />
             <span>{item.label}</span>
-          </button>
+          </Link>
         ))}
       </nav>
 

@@ -4,6 +4,32 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Connect Mealie by signing in** — setup and Settings can take your Mealie username and password instead of an API token. CookDex signs in once, makes itself an API key named CookDex, and keeps only the key: the password is never stored or logged. Signing in again replaces the key it made. If the account can't do everything CookDex needs, it says so. Pasting a token still works, and is the way to connect when Mealie only allows single sign-on (#190).
+
+### Changed
+
+- **Database connections over SSH use paramiko 5** — it no longer supports some old, weak SSH methods, so an SSH server that offers only those can't be used. The security advisory that applied to the older version (PYSEC-2026-2858) no longer does (#240).
+- **Clearer reasons when an SSH connection fails** — a changed host key, a refused login and a server that can't be reached now each say so, including on a first connection.
+- **Main pages are links** — the pages in the sidebar can be opened in a new tab, and screen readers announce them as links.
+- **Approval reasons are visible** — on Back Up Mealie, an editor sees why a button is off as text, not only when hovering over it.
+
+### Fixed
+
+- **A run no longer shows "succeeded" for a moment before it turns out to have failed.**
+- **Units `T` and `t` stay apart** — importing units treated them as one, and Organize suggested merging them. Longer names still ignore case.
+- **The taxonomy audit reads accents and other alphabets** — it dropped every letter outside a–z, so all Cyrillic tags looked alike, and "Crème" and "Creme" didn't.
+- **"Leave as is" clicks at the same moment both count**, and two Organize runs at once keep each other's notes about cookbook filters.
+- **Discover's "Added N" counts only sources it really added.**
+- **The settings API can put a setting back to its default** by sending an empty value.
+- **A slug repair that succeeds another way isn't marked as failed.**
+
+### Internal
+
+- Every job's preview is now tested to write nothing to Mealie, and the browser smoke test checks that the previews it starts succeed (#239).
+- The run log and job option code moved out of the classic Tasks page (#237).
+
 ## [2026.12.4] - 2026-12-12
 
 Works with Mealie 3.33: published as `latest` and `v2026.12.4`. Upgrading needs nothing from you.

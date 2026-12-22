@@ -1678,6 +1678,22 @@ async function main() {
     await screenshot("about");
   });
 
+  // Every run queued from the page is a preview that Mealie can answer, so it has to succeed.
+  await check("queued-runs-succeeded", async () => {
+    let runs = [];
+    for (let waited = 0; waited < 180; waited += 2) {
+      runs = (await apiRequest("GET", "/runs?limit=500", null, [200])).payload?.items || [];
+      if (runs.length > 0 && !runs.some((run) => ["queued", "running"].includes(run.status))) break;
+      await page.waitForTimeout(2000);
+    }
+    // Discover has no source switched on here, and a run stopped by the cancel check isn't a failure.
+    const wrong = runs.filter((run) => run.status !== "succeeded" && run.status !== "canceled" && run.task_id !== "recipe-dredger");
+    if (runs.length === 0 || wrong.length > 0) {
+      throw new Error(`Runs that didn't succeed: ${wrong.map((run) => `${run.task_id} (${run.status}: ${run.error || ""})`).join("; ") || "none were queued"}`);
+    }
+    markControl("api", "api:queued-runs-succeeded");
+  });
+
   await check("api-comprehensive-operations", async () => {
     if (discoveredTasks.length === 0) {
       throw new Error("No tasks were discovered from API; cannot run comprehensive API coverage.");

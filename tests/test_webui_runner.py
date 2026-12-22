@@ -123,6 +123,7 @@ def test_execute_run_starts_subprocess_in_new_session(tmp_path: Path) -> None:
         dangerous_requested=False,
     )
     state.get_run.return_value = {"status": "running"}
+    state.get_run_results.return_value = []
 
     proc = Mock()
     proc.stdout = io.StringIO("line-1\nline-2\n")

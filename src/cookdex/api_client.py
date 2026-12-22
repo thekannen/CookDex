@@ -147,13 +147,9 @@ class MealieApiClient:
 
     def _build_session(self) -> requests.Session:
         session = requests.Session()
-        session.headers.update(
-            {
-                "Authorization": f"Bearer {self.api_key.strip()}",
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-            }
-        )
+        session.headers.update({"Accept": "application/json", "Content-Type": "application/json"})
+        if self.api_key.strip():  # none yet while signing in
+            session.headers["Authorization"] = f"Bearer {self.api_key.strip()}"
         pool_size = max(int(self.pool_maxsize), 1)
         adapter = HTTPAdapter(
             max_retries=self._build_retry_policy(),
@@ -266,8 +262,8 @@ class MealieApiClient:
         data: dict[str, Any] | None = None,
     ) -> requests.Response:
         url = self._make_url(path_or_url)
-        # An upload needs requests to set its own multipart Content-Type.
-        headers = {"Content-Type": None} if files else None
+        # An upload or a form needs requests to set its own Content-Type.
+        headers = {"Content-Type": None} if files or data else None
         try:
             # Shared with every other running job, so together they don't swamp Mealie.
             with mealie_slots.request_slot():
@@ -469,6 +465,21 @@ class MealieApiClient:
             data={"extension": extension},
             timeout=120,
         )
+
+    def sign_in(self, username: str, password: str) -> requests.Response:
+        """Ask Mealie for a session token; the response is returned whatever its status."""
+        return self._request_raw(
+            "POST", "/auth/token", data={"username": username, "password": password}, timeout=20, check=False)
+
+    def create_api_key(self, name: str) -> dict[str, Any]:
+        """A new API key for the signed-in user: ``{"id", "name", "token"}``."""
+        data = self.request_json("POST", "/users/api-tokens", json={"name": name}, timeout=20)
+        if not isinstance(data, dict) or not data.get("token"):
+            raise requests.HTTPError("Mealie didn't return the new API key.")
+        return data
+
+    def delete_api_key(self, key_id: int | str) -> None:
+        self._request_raw("DELETE", f"/users/api-tokens/{key_id}", timeout=20)
 
     def get_about(self) -> dict[str, Any]:
         """Fetch Mealie server info from /about. Returns empty dict on failure."""

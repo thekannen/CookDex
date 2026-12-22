@@ -3,7 +3,7 @@ import React, { useMemo, useState } from "react";
 import Sheet from "../../components/Sheet";
 import Icon from "../../components/Icon";
 import { fieldFromOption } from "../../utils.jsx";
-import { buildTaskOptionSeed } from "../../pages/tasks/taskLogUtils.jsx";
+import { buildTaskOptionSeed } from "../tools/taskOptions.js";
 import { groupJobs, jobInfo, splitOptions } from "../tools/catalog.mjs";
 import { WEEKDAYS } from "./schedule.mjs";
 import { choiceFromTrigger, describeWorkflow, everyChoices, savedTrigger, stepNote, stepTitle } from "./workflow.mjs";

@@ -1,6 +1,6 @@
 # Third-party licenses
 
-CookDex is licensed under the [AGPL-3.0](LICENSE). It bundles the third-party software below, which keeps its own license. Each release's review adds any dependency that is new or changed (see [docs/RELEASE.md](docs/RELEASE.md), R5).
+CookDex is licensed under the [AGPL-3.0](LICENSE). It bundles the third-party software below, which keeps its own license. Tools used only to build or test it (the `dev` extra in `pyproject.toml` and `devDependencies` in `web/package.json`) aren't shipped, so they aren't listed. Each release's review adds any dependency that is new or changed (see [docs/RELEASE.md](docs/RELEASE.md), R5).
 
 ## Fonts
 
@@ -27,7 +27,7 @@ The direct runtime dependencies in `pyproject.toml`, including the `db` extra, w
 | `langdetect` | 1.0.9 | Apache-2.0 (its license and notice files; the package metadata also says MIT) |
 | `lark` | 1.3.1 | MIT |
 | `lxml` | 6.2.0 | BSD-3-Clause |
-| `paramiko` (`db` extra) | 3.5.1 | LGPL-2.1-or-later |
+| `paramiko` (`db` extra) | 5.1.0 | LGPL-2.1 |
 | `psycopg2-binary` (`db` extra) | 2.9.13 | LGPL-3.0-or-later, with an OpenSSL linking exception |
 | `pydantic` | 2.14.4 | MIT |
 | `python-dotenv` | 1.2.4 | BSD-3-Clause |

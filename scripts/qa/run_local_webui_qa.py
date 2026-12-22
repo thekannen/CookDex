@@ -119,12 +119,28 @@ def main(argv: list[str] | None = None) -> int:
         default=0,
         help="Optional Playwright per-action delay in milliseconds (use with --headed).",
     )
+    parser.add_argument(
+        "--fake-mealie",
+        action="store_true",
+        help="Use the test suite's fake Mealie (tests/mealie_server.py) instead of the address in the .env file.",
+    )
     args = parser.parse_args(argv)
 
     env_file = Path(args.env_file).resolve()
     dotenv_values = load_env_file(env_file)
     if not dotenv_values:
         raise RuntimeError(f"No environment values loaded from {env_file}")
+    if args.fake_mealie:
+        sys.path.insert(0, str(REPO_ROOT))
+        from tests.mealie_server import MealieServer
+
+        with MealieServer() as mealie:
+            print(f"[qa-loop] Fake Mealie at {mealie.url}")
+            return run_loop(args, env_file, {**dotenv_values, "MEALIE_URL": mealie.url, "MEALIE_API_KEY": "qa"})
+    return run_loop(args, env_file, dotenv_values)
+
+
+def run_loop(args: argparse.Namespace, env_file: Path, dotenv_values: dict[str, str]) -> int:
 
     for required in ("MEALIE_URL", "MEALIE_API_KEY"):
         if not dotenv_values.get(required):

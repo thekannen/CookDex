@@ -150,3 +150,32 @@ def test_duplicates_leave_a_kept_recipe_alone(tmp_path, monkeypatch):
     report = RecipeDeduplicator(mealie, dry_run=False, apply=True, report_file=tmp_path / "d.json", archive=archive).run()
     assert sorted(mealie.recipes) == slugs
     assert report["summary"]["deleted"] == 0
+
+
+def test_two_leave_as_is_clicks_at_once_are_both_kept(tmp_path, monkeypatch):
+    """#225: both read the same list, so the second save dropped the first one's recipe."""
+    from threading import Barrier, BrokenBarrierError, Thread
+
+    from cookdex.webui_server import kept
+    from cookdex.webui_server.state import StateStore
+
+    state = StateStore(tmp_path / "state.db")
+    state.initialize([])
+    both_read = Barrier(2)
+    read = kept.all_kept
+
+    def slow_read(store):
+        current = read(store)
+        try:
+            both_read.wait(timeout=0.3)  # unlocked, both threads get here with the same list
+        except BrokenBarrierError:
+            pass
+        return current
+
+    monkeypatch.setattr(kept, "all_kept", slow_read)
+    threads = [Thread(target=kept.keep, args=(state, [{"slug": slug}], "admin")) for slug in ("pancakes", "waffles")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert set(read(state)) == {"pancakes", "waffles"}

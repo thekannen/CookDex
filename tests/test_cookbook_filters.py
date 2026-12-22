@@ -142,3 +142,10 @@ def test_null_clauses_name_no_values_so_they_never_block_a_delete():
 def test_bad_time_or_unknown_comparisons_are_rejected(rule):
     with pytest.raises(CookbookFilterParseError):
         parse_cookbook_filter(rule)
+
+
+def test_a_filters_ids_match_whatever_their_case():
+    from cookdex.cookbook_filters import cookbooks_using
+
+    tag = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    assert cookbooks_using("tags", [(tag, "Dinner")], [("Weeknights", f'tags.id IN ["{tag.upper()}"]')]) == {tag: ["Weeknights"]}

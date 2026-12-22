@@ -3,6 +3,7 @@
 // tested without a browser.
 
 import { format, isValid } from "date-fns";
+import { plural } from "../../plural.mjs";
 
 const DAY_MS = 86_400_000;
 
@@ -48,8 +49,8 @@ export function contentsText(item) {
   const parts = [];
   const ingredients = Number(item?.ingredients) || 0;
   const steps = Number(item?.steps) || 0;
-  if (ingredients) parts.push(`${ingredients} ${ingredients === 1 ? "ingredient" : "ingredients"}`);
-  if (steps) parts.push(`${steps} ${steps === 1 ? "step" : "steps"}`);
+  if (ingredients) parts.push(plural(ingredients, "ingredient"));
+  if (steps) parts.push(plural(steps, "step"));
   if (!parts.length) parts.push("No ingredients or steps");
   if (item?.has_image) parts.push("photo");
   return parts.join(" · ");

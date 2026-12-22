@@ -21,17 +21,13 @@ import {
 import {
   DATA_MAINTENANCE_STAGE_LABELS,
   SUMMARY_PIPELINE_KEYS,
-  SCHEDULE_UNIT_SECONDS,
-  splitIntervalSeconds,
-  toDateTimeLocalValue,
-  localDatetimeToUTC,
-  buildTaskOptionSeed,
-  isTaskOptionVisible,
   getSummaryEntries,
   formatSummaryValue,
   isDataMaintenancePipelineSummary,
   summarizeExecutionEvents,
-} from "./taskLogUtils.jsx";
+} from "../../features/activity/runLog.jsx";
+import { buildTaskOptionSeed, isTaskOptionVisible } from "../../features/tools/taskOptions.js";
+import { SCHEDULE_UNIT_SECONDS, localDatetimeToUTC, splitIntervalSeconds, toDateTimeLocalValue } from "./scheduleFields.js";
 import StructuredLog from "../../features/activity/StructuredLog";
 import StopRunButton from "../../features/activity/StopRunButton";
 import { classicSchedules, intervalSeconds, logEmptyText, readLogFrom, runModeLabel, scheduleIntervalError } from "./classicRuns.mjs";
@@ -726,7 +722,7 @@ export default function TasksPage({
                       </div>
                       <div className="start-run-task-badges">
                         {selectedTaskGroup ? <span className="status-pill neutral">{selectedTaskGroup}</span> : null}
-                        <span className="status-pill neutral">{selectedTaskOptionCount} option{selectedTaskOptionCount === 1 ? "" : "s"}</span>
+                        <span className="status-pill neutral">{plural(selectedTaskOptionCount, "option")}</span>
                         {selectedTaskAdvancedCount > 0 ? (
                           <span className="status-pill warning">{selectedTaskAdvancedCount} advanced</span>
                         ) : null}

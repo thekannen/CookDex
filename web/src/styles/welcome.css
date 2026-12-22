@@ -106,3 +106,12 @@
   flex: none;
   border-radius: var(--radius-sm);
 }
+
+.welcome-method { display: flex; gap: 0.4rem 1.2rem; flex-wrap: wrap; border: 0; margin: 0; padding: 0; }
+.welcome-method legend { font-weight: 600; font-size: var(--text-md); padding: 0; margin-bottom: 0.3rem; }
+.welcome-method label { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 2rem; cursor: pointer; }
+.welcome-method input { width: auto; margin: 0; }
+
+.mealie-sign-in summary { cursor: pointer; }
+.mealie-sign-in form { display: grid; gap: 0.8rem; max-width: 26rem; margin-top: 0.8rem; justify-items: start; }
+.mealie-sign-in .welcome-field { width: 100%; }

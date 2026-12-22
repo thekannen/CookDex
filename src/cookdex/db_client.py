@@ -215,6 +215,14 @@ class HostKeyChangedError(Exception):
     """A host showed a different SSH key than the one CookDex trusted for it."""
 
 
+class SSHLoginRefusedError(Exception):
+    """The host showed the trusted key but didn't accept the login."""
+
+
+class SSHHostUnreachableError(Exception):
+    """The SSH host didn't answer."""
+
+
 def host_key_fingerprint(key: Any) -> str:
     """The key's SHA256 fingerprint, written as ssh-keygen -l shows it."""
     import base64
@@ -294,8 +302,8 @@ def _server_host_key(
         transport.close()
 
 
-def tunnel_host_key(ssh_host: str) -> tuple[Any, bool]:
-    """(the host key the database tunnel must see, whether it was stored before).
+def tunnel_host_key(ssh_host: str) -> Any:
+    """The host key the database tunnel must see.
 
     A stored key is handed to the tunnel, which refuses any other, with no
     extra connection. With none stored, as on an install set up before
@@ -304,7 +312,7 @@ def tunnel_host_key(ssh_host: str) -> tuple[Any, bool]:
     """
     stored = _stored_host_keys(ssh_host)
     if stored:
-        return next(iter(stored.values())), True
+        return next(iter(stored.values()))
     key = _server_host_key(ssh_host)
     if not check_or_trust_host_key(ssh_host, key):
         message = (
@@ -313,24 +321,32 @@ def tunnel_host_key(ssh_host: str) -> tuple[Any, bool]:
         )
         logger.warning(message)
         print(f"[warn] {message} If that isn't the fingerprint ssh-keygen -l shows on the host, stop and check.", flush=True)
-    return key, False
+    return key
 
 
 def explain_tunnel_failure(ssh_host: str, exc: BaseException) -> None:
-    """After a tunnel with a stored key failed: raise HostKeyChangedError if that's why.
+    """After a tunnel failed: raise the reason, when it can be told.
 
     sshtunnel only says it couldn't connect, so one key exchange tells a
-    changed key from a refused login or a host that's down. Returns quietly
-    when the key still matches or the host can't be reached at all.
+    changed key, a refused login and a host that's down apart. Returns
+    quietly when the failure was something else, such as an unusable key file.
     """
     stored_keys = _stored_host_keys(ssh_host)
+    no_session = type(exc).__name__ == "BaseSSHTunnelForwarderError"
     try:
         shown = _server_host_key(ssh_host, key_types=tuple(stored_keys))
+    except OSError:
+        if no_session:
+            raise SSHHostUnreachableError(f"Couldn't reach '{ssh_host}'.") from exc
+        return
     except Exception:
         return
     stored = stored_keys.get(shown.get_name())
     if stored is not None and stored != shown:
         raise HostKeyChangedError(f"Host key for '{ssh_host}' has changed.") from exc
+    if stored is not None and no_session:
+        # The host answered with the right key, so what's left is the login.
+        raise SSHLoginRefusedError(f"'{ssh_host}' refused the login.") from exc
 
 
 def describe_connection_error(exc: BaseException, *, ssh: str = "", database: str = "") -> str:
@@ -359,8 +375,10 @@ def describe_connection_error(exc: BaseException, *, ssh: str = "", database: st
         return f"CookDex can't read the SSH key file{via}. Check it is mounted and readable by the app user."
     if names & {"PasswordRequiredException"} or "private key" in text or "not a valid" in text:
         return f"The SSH key file can't be used{via}: it isn't a private key CookDex can read, or it has a passphrase."
-    if names & {"AuthenticationException"} or ("authentication failed" in text and "password authentication" not in text):
+    if names & {"AuthenticationException", "SSHLoginRefusedError"} or ("authentication failed" in text and "password authentication" not in text):
         return f"The SSH host refused the login{via}. Check the user, and that the key is in its authorized_keys."
+    if "SSHHostUnreachableError" in names:
+        return f"Couldn't reach the SSH host{via}. Check the address and port, and that it is running."
     if "password authentication failed" in text:
         return f"The database refused the login for {database or 'it'}. Check the user and password."
     if names & {"NoValidConnectionsError", "gaierror", "ConnectionRefusedError", "timeout", "TimeoutError"} or any(
@@ -462,7 +480,7 @@ class DBWrapper:
                     break
             else:
                 raise PermissionError(f"Can't read the SSH key file {key_name}.")
-        host_key, was_stored = tunnel_host_key(ssh_host)
+        host_key = tunnel_host_key(ssh_host)
         print(f"[db] Opening SSH tunnel -> {ssh_user}@{ssh_host} -> {pg_host}:{pg_port}", flush=True)
         print(f"[db] SSH key: {ssh_key} (exists={os.path.isfile(ssh_key)})", flush=True)
 
@@ -481,8 +499,7 @@ class DBWrapper:
         try:
             tunnel.start()
         except Exception as exc:
-            if was_stored:
-                explain_tunnel_failure(ssh_host, exc)
+            explain_tunnel_failure(ssh_host, exc)
             raise
         self._tunnel = tunnel
         print(f"[db] Tunnel up on localhost:{tunnel.local_bind_port}", flush=True)

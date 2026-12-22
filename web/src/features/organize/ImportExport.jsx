@@ -5,6 +5,7 @@ import Icon from "../../components/Icon";
 import { api } from "../../utils.jsx";
 import { bundleFiles, exportFileName, summaryLines } from "./io.mjs";
 import { describeChange, groupChanges } from "./model.mjs";
+import { plural } from "../../plural.mjs";
 
 // Export the live taxonomy as JSON, or import a file as staged changes.
 export default function ImportExport({ backend, onStage, onNotice, onError }) {
@@ -86,7 +87,7 @@ function ImportPreview({ plan, backend, onStage, onClose }) {
   return (
     <Sheet
       onOpenChange={(value) => { if (!value) onClose(); }}
-      title={changes.length ? `Stage ${changes.length} change${changes.length === 1 ? "" : "s"} from this file?` : "Nothing to import"}
+      title={changes.length ? `Stage ${plural(changes.length, "change")} from this file?` : "Nothing to import"}
       description={
         <>
           {changes.length
@@ -108,7 +109,7 @@ function ImportPreview({ plan, backend, onStage, onClose }) {
                 onClose();
               }}
             >
-              Stage {changes.length} change{changes.length === 1 ? "" : "s"}
+              Stage {plural(changes.length, "change")}
             </button>
           ) : (
             <Sheet.Close className="primary">Done</Sheet.Close>

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 _PASSWORD_MIN_LENGTH = 8
 _PASSWORD_PATTERN = re.compile(
@@ -122,6 +122,13 @@ class ProviderConnectionTestRequest(BaseModel):
     ollama_model: str | None = None
     mealie_url: str | None = None
     mealie_api_key: str | None = None
+
+
+class MealieSignInRequest(BaseModel):
+    mealie_url: str = Field(min_length=1, max_length=2000)
+    username: str = Field(min_length=1, max_length=320)
+    # Used once, to make an API key; never stored or logged. SecretStr keeps it out of any repr.
+    password: SecretStr = Field(min_length=1, max_length=1000)
 
 
 class DbTestRequest(BaseModel):

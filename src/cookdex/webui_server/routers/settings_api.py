@@ -3,6 +3,8 @@ from __future__ import annotations
 import math
 import os
 import sqlite3
+from contextlib import suppress
+from threading import Lock
 from typing import Any, NamedTuple
 from urllib.parse import urljoin, urlsplit
 
@@ -473,7 +475,6 @@ def put_settings(
     if services.settings.weak_master_key and _payload_has_secret_values(payload):
         raise HTTPException(status_code=400, detail=f"Cannot store secrets: {_WEAK_KEY_DETAIL}")
 
-    addresses_before = _key_addresses(services)
     supplied_keys = {
         key.strip().upper()
         for source in (payload.env, payload.secrets)
@@ -529,39 +530,42 @@ def put_settings(
         # A new database setting gets its own chance; the old reason no longer applies.
         record_db_problem("")
 
-    plain_settings: dict[str, str] = {}
-    for is_secret, key_name, value_text in changes:
-        if value_text is None:
-            plain_settings.pop(key_name, None)
-            (services.state.delete_secret if is_secret else services.state.delete_setting)(key_name)
-        elif is_secret:
-            services.state.set_secret(key_name, services.cipher.encrypt(value_text))
-        else:
-            plain_settings[key_name] = value_text
-    if plain_settings:  # one write for all plain settings
-        services.state.set_settings(plain_settings)
+    # Together, so a key is never saved without its address, or the other way round.
+    with services.state.transaction():
+        addresses_before = _key_addresses(services)
+        plain_settings: dict[str, str] = {}
+        for is_secret, key_name, value_text in changes:
+            if value_text is None:
+                plain_settings.pop(key_name, None)
+                (services.state.delete_secret if is_secret else services.state.delete_setting)(key_name)
+            elif is_secret:
+                services.state.set_secret(key_name, services.cipher.encrypt(value_text))
+            else:
+                plain_settings[key_name] = value_text
+        if plain_settings:  # one write for all plain settings
+            services.state.set_settings(plain_settings)
 
-    # A saved key stays with the address it was saved for. When the address
-    # changes and no new key came with it, forget the old key rather than
-    # send it to the new address.
-    addresses_after = _key_addresses(services)
-    stored = services.state.list_encrypted_secrets()
-    cleared: list[str] = []
-    for key, address_key in KEY_ADDRESS.items():
-        if key in supplied_keys or key not in stored:
-            continue
-        if not key_follows_address(address_key, addresses_before[address_key], addresses_after[address_key]):
-            services.state.delete_secret(key)
-            cleared.append(key)
-    # The database URL holds its password and belongs to the SSH host it
-    # was saved with, the same way.
-    if (
-        _DB_URL_KEY not in supplied_keys
-        and _DB_URL_KEY in stored
-        and _ssh_endpoint_changed(addresses_before, addresses_after, (_SSH_HOST_KEY,))
-    ):
-        services.state.delete_secret(_DB_URL_KEY)
-        cleared.append(_DB_URL_KEY)
+        # A saved key stays with the address it was saved for. When the address
+        # changes and no new key came with it, forget the old key rather than
+        # send it to the new address.
+        addresses_after = _key_addresses(services)
+        stored = services.state.list_encrypted_secrets()
+        cleared: list[str] = []
+        for key, address_key in KEY_ADDRESS.items():
+            if key in supplied_keys or key not in stored:
+                continue
+            if not key_follows_address(address_key, addresses_before[address_key], addresses_after[address_key]):
+                services.state.delete_secret(key)
+                cleared.append(key)
+        # The database URL holds its password and belongs to the SSH host it
+        # was saved with, the same way.
+        if (
+            _DB_URL_KEY not in supplied_keys
+            and _DB_URL_KEY in stored
+            and _ssh_endpoint_changed(addresses_before, addresses_after, (_SSH_HOST_KEY,))
+        ):
+            services.state.delete_secret(_DB_URL_KEY)
+            cleared.append(_DB_URL_KEY)
 
     result = get_settings(_session, services)
     result["cleared_secrets"] = cleared
@@ -711,9 +715,11 @@ def test_mealie_settings(
 
 
 # The name of the key CookDex makes, so it's easy to find and revoke in Mealie,
-# and the document that remembers which one it was.
+# and the document that remembers which ones it made.
 _CREATED_KEY_NAME = "CookDex"
-_CREATED_KEY_DOC = "mealie_created_key"
+_CREATED_KEYS_DOC = "mealie_created_keys"
+# Held for a whole sign-in, so one can't delete the key another has just saved.
+_SIGN_IN_LOCK = Lock()
 _USE_A_KEY = "Use an API key instead: in Mealie, open your profile, then API Tokens."
 
 
@@ -772,6 +778,20 @@ def _sign_in_to_mealie(base_url: str, username: str, password: str) -> str:
     return token
 
 
+def _listed_keys(client: MealieApiClient) -> list[dict[str, Any]]:
+    """The signed-in account's API keys, as Mealie lists them (without the keys themselves)."""
+    try:
+        user = client.request_json("GET", "/users/self", timeout=12)
+    except requests.RequestException:
+        return []
+    listed = user.get("tokens") if isinstance(user, dict) else None
+    return [
+        {"id": entry["id"], "name": entry.get("name"), "createdAt": entry.get("createdAt")}
+        for entry in (listed if isinstance(listed, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("id"), int)
+    ]
+
+
 @router.post("/settings/connect/mealie")
 def connect_mealie(
     payload: MealieSignInRequest,
@@ -785,6 +805,13 @@ def connect_mealie(
         base_url = _validate_service_url(normalize_mealie_url(payload.mealie_url), allow_private=True)
     except ValueError as exc:
         return _failed(str(exc))
+    with _SIGN_IN_LOCK:
+        return _connect_with_new_key(payload, base_url, session, services)
+
+
+def _connect_with_new_key(
+    payload: MealieSignInRequest, base_url: str, session: dict[str, Any], services: Services
+) -> dict[str, Any]:
     try:
         token = _sign_in_to_mealie(base_url, payload.username.strip(), payload.password.get_secret_value())
     except _Refused as exc:
@@ -797,10 +824,8 @@ def connect_mealie(
         return _failed(f"Signed in, but Mealie didn't make an API key. {_USE_A_KEY}")
 
     def discard(key_id: Any) -> None:
-        try:
+        with suppress(requests.RequestException):  # still listed in Mealie under its name
             member.delete_api_key(key_id)
-        except requests.RequestException:
-            pass  # still listed in Mealie under its name
 
     try:
         ok, detail, capabilities = _test_mealie_connection(base_url, str(key["token"]))
@@ -810,15 +835,23 @@ def connect_mealie(
         saved = put_settings(
             SettingsUpdateRequest(env={"MEALIE_URL": payload.mealie_url, "MEALIE_API_KEY": str(key["token"])}), session, services)
     except Exception:
-        stored = services.state.list_encrypted_secrets().get("MEALIE_API_KEY")
-        if not stored or services.cipher.decrypt(stored) != str(key["token"]):
+        if build_runtime_env(services.state, services.cipher).get("MEALIE_API_KEY") != key["token"]:
             discard(key.get("id"))  # it wasn't saved, so nothing uses it
         raise
-    # Signing in again replaces the key made before, so they don't pile up.
-    before = services.state.get_document(_CREATED_KEY_DOC)
-    if isinstance(before, dict) and before.get("address") == base_url and before.get("id") not in (None, key.get("id")):
-        discard(before["id"])
-    services.state.set_document(_CREATED_KEY_DOC, {"address": base_url, "id": key.get("id")})
+    # Signing in again replaces the keys made before, so they don't pile up.
+    # Mealie can give a deleted key's id to the next one, so only a key it
+    # still lists exactly as CookDex noted it is CookDex's own. A running job
+    # keeps the key it started with, so then they wait for the next sign-in.
+    remembered = services.state.get_document(_CREATED_KEYS_DOC)
+    earlier = remembered.get("keys") if isinstance(remembered, dict) and remembered.get("address") == base_url else None
+    listed = _listed_keys(member)
+    ours = [entry for entry in earlier or [] if entry in listed]
+    if not services.runner.is_running():
+        for entry in ours:
+            discard(entry["id"])
+        ours = []
+    ours += [entry for entry in listed if entry["id"] == key.get("id")]
+    services.state.set_document(_CREATED_KEYS_DOC, {"address": base_url, "keys": ours})
     return {"ok": True, "detail": detail + capabilities["account_note"], "capabilities": capabilities, "settings": saved}
 
 

@@ -392,13 +392,24 @@ def plan_import(provider: RecipeProvider, sections: dict[str, list[dict[str, Any
 
     if "units_aliases" in sections and "units_aliases" in supported:
         units = {unit_key(unit.name): unit for unit in provider.list_units()}
+        by_folded = {key.casefold(): key for key in units}
+        in_file = {unit_key(entry["name"]) for entry in sections["units_aliases"]}
         for entry in sections["units_aliases"]:
             if repeated("units", entry["name"]):
                 continue
-            unit = units.get(unit_key(entry["name"]))
+            key = unit_key(entry["name"])
+            unit = units.get(key)
             abbreviation = str(entry.get("abbreviation") or "")
             plural = str(entry.get("pluralName") or "")
             if unit is None:
+                other = by_folded.get(key.casefold())
+                if other and other not in in_file:
+                    # "g" when Mealie has "G": the same unit, or two like T and t? The file doesn't say.
+                    notes.append(
+                        f"units: \"{entry['name']}\" was left out because Mealie already has \"{units[other].name}\". "
+                        "If they're different units, add it in Mealie."
+                    )
+                    continue
                 aliases = _clean_aliases(entry.get("aliases"), entry["name"], abbreviation, plural)
                 changes.append({"op": "create", "kind": "units", "id": _slug("units", entry["name"]), "name": entry["name"],
                                 "to": {"name": entry["name"], "abbreviation": abbreviation, "plural_name": plural, "aliases": aliases}})

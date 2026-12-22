@@ -197,3 +197,16 @@ def test_a_host_that_is_off_is_not_called_a_refused_login(tunnel_setup) -> None:
         open_tunnel()
     message = describe_connection_error(failure.value, ssh=SSH, database="mealie")
     assert message.startswith(f"Couldn't reach the SSH host ({SSH}).")
+
+
+@pytest.mark.parametrize("rebuilt", [True, False])
+def test_an_rsa_host_is_explained_too(tunnel_setup, tmp_path: Path, rebuilt: bool) -> None:
+    """known_hosts says "ssh-rsa", a name paramiko 5 no longer accepts when asking for a key type."""
+    open_tunnel, host = tunnel_setup
+    host.host_key = paramiko.RSAKey.generate(2048)
+    open_tunnel()[0]._tunnel.stop()
+    _ed25519(tmp_path / "stranger")
+    if rebuilt:
+        host.host_key = paramiko.RSAKey.generate(2048)
+    with pytest.raises(db_client.HostKeyChangedError if rebuilt else db_client.SSHLoginRefusedError):
+        open_tunnel("login" if rebuilt else "stranger")

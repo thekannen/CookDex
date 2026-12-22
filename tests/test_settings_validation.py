@@ -127,3 +127,19 @@ def test_a_saved_number_can_be_cleared_back_to_its_default(tmp_path: Path, monke
             cleared = client.put(f"{BASE}/settings", json={section: {"DELETED_RECIPES_KEEP_DAYS": nothing}}, headers=_CSRF)
             assert cleared.status_code == 200, cleared.text
             assert "DELETED_RECIPES_KEEP_DAYS" not in state.list_settings()
+
+
+def test_a_save_that_fails_partway_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new address without the step that forgets its old key would send that key there."""
+    app = make_app(tmp_path, monkeypatch)[0]
+    with _owner(app) as client:
+        state = app.state.services.state
+        before = state.list_settings(), state.list_encrypted_secrets()
+
+        def full_disk(*_args) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(state, "delete_secret", full_disk)
+        with pytest.raises(OSError):
+            client.put(f"{BASE}/settings", json={"env": {"MEALIE_URL": "http://127.0.0.1:10/api"}}, headers=_CSRF)
+        assert (state.list_settings(), state.list_encrypted_secrets()) == before

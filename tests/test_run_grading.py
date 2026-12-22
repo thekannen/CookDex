@@ -106,3 +106,24 @@ def test_a_run_stopped_while_it_is_graded_stays_canceled(tmp_path):
 def test_long_problem_text_is_clipped(tmp_path):
     outcome = grade_run(_log(tmp_path, "[error] " + "x" * 2000 + "\n"), [])
     assert len(outcome["error_text"]) <= 300 and outcome["error_text"].endswith("...")
+
+
+def test_a_real_run_that_logs_an_error_is_never_shown_as_succeeded(tmp_path, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+
+    from cookdex.webui_server.runner import RunQueueManager
+    from cookdex.webui_server.state import StateStore
+    from cookdex.webui_server.tasks import TaskExecution
+
+    state = StateStore(tmp_path / "state.db")
+    state.initialize([])
+    registry = Mock()
+    registry.build_execution.return_value = TaskExecution([sys.executable, "-c", "print('[error] boom')"], {}, False)
+    runner = RunQueueManager(state, registry, lambda: {}, tmp_path)
+    state.create_run("r1", "tag-categorize", {}, "admin", None, str(tmp_path / "r1.log"))
+    seen = []
+    save = state.update_run_status
+    monkeypatch.setattr(state, "update_run_status", lambda run_id, **kw: (seen.append(kw["status"]), save(run_id, **kw)))
+    runner._execute_run("r1", state.get_run("r1"))
+    assert seen == ["running", "failed"] and state.get_run("r1")["error"].endswith("First: boom")

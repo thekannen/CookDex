@@ -75,6 +75,21 @@ def end_process_group(pgid: int, run_id: str, *, grace_seconds: float = 2.0) -> 
     return True
 
 
+def _may_be_running(pgid: int, run_id: str) -> bool:
+    """Whether a run's job may still be going, though its server isn't tracking it."""
+    if not _orphaned_job(pgid, run_id):
+        return False
+    if _PROC.is_dir() or not hasattr(os, "killpg"):
+        return _PROC.is_dir()
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:  # there, but not ours to signal
+        pass
+    return True
+
+
 VALID_USER_ROLES = frozenset({"owner", "editor"})
 
 # Kept a little above the runner's default log-file retention so a run row
@@ -608,6 +623,12 @@ class StateStore:
             return None
         value = json.loads(row["results_json"])
         return value if isinstance(value, list) else []
+
+    def job_may_be_running(self, run_id: str) -> bool:
+        """Whether the job of a run left by an earlier server may still be writing its results."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute("SELECT process_group FROM runs WHERE run_id = ?;", (run_id,)).fetchone()
+        return bool(row and row["process_group"]) and _may_be_running(int(row["process_group"]), run_id)
 
     def recover_interrupted_runs(self) -> int:
         """Close out runs that a previous process left unfinished.

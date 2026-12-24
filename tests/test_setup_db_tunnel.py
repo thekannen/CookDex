@@ -71,9 +71,14 @@ def test_the_public_key_is_made_when_only_the_private_key_is_there(tmp_path: Pat
     ],
 )
 def test_forwarding_is_checked_before_reporting_success(tmp_path: Path, ssh_says: str, status: int, ok: bool, expected: str) -> None:
-    result = _run(tmp_path, f'ssh() {{ echo "{ssh_says}" >&2; return {status}; }}; check_forwarding tunnel@mealie.lan')
+    result = _run(tmp_path, f'ssh() {{ case "$*" in *"-W localhost:5432 tunnel@mealie.lan"*) ;; *) return 99 ;; esac; '
+                            f'echo "{ssh_says}" >&2; return {status}; }}; check_forwarding tunnel@mealie.lan')
     assert (result.returncode == 0) is ok, result.stderr
     assert expected in result.stdout
+
+
+def test_the_setup_stops_when_forwarding_is_off() -> None:
+    assert '\ncheck_forwarding "$SSH_USER@$MEALIE_HOST" || exit 1\n' in SCRIPT.read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck isn't installed")

@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -139,36 +144,67 @@ def test_jobs_get_the_kept_list(tmp_path):
     assert kept.job_env(state) == {"a": "t1"}
 
 
-def _reported(tmp_path, monkeypatch, kept, recipes):
-    """What a job that read *recipes* reports for this kept list."""
+MEALIE = FakeMealie.base_url
+
+
+def _reported(tmp_path, monkeypatch, kept, recipes, exists=lambda _slug: False):
+    """What a job that read *recipes* reports for this kept list; *exists* answers for the missing ones."""
     from cookdex.reporting import RESULT_PATH_ENV, read_results
 
     path = tmp_path / "tidy.jsonl"
     path.unlink(missing_ok=True)
     monkeypatch.setenv(RESULT_PATH_ENV, str(path))
     monkeypatch.setenv(kept_recipes.ENV_KEY, json.dumps(kept))
-    assert kept_recipes.load_and_tidy(recipes) == kept
+    client = FakeMealie()
+    client.recipe_exists = exists
+    after = kept_recipes.load_and_tidy(client, recipes)
+    listed = {r["slug"]: r["updatedAt"] for r in recipes}
+    assert after == {slug: at or listed.get(slug, "") for slug, at in kept.items() if slug in after}
     return [item for entry in read_results(path) for item in entry["items"]]
 
 
 def test_a_job_reports_kept_recipes_that_are_gone_or_have_no_stamp(tmp_path, monkeypatch):
     recipes = [{"slug": "soup", "updatedAt": "t2"}, {"slug": "stew", "updatedAt": "t2"}, {"slug": "toast", "updatedAt": "t2"}]
     assert _reported(tmp_path, monkeypatch, {"soup": "t1", "stew": "", "cake": "t1"}, recipes) == [
-        {"slug": "stew", "updated_at": "t2"}, {"slug": "cake", "gone": True},
+        {"slug": "stew", "updated_at": "t2"}, {"slug": "cake", "gone": True, "mealie": MEALIE},
     ]
+    # Missing from the list Mealie sent, but Mealie still has it, or isn't saying.
+    for answer in (True, None):
+        assert _reported(tmp_path, monkeypatch, {"soup": "t1", "cake": "t1"}, recipes, lambda _slug: answer) == []
     assert _reported(tmp_path, monkeypatch, {"soup": "t1"}, recipes) == []
     # None of them there: another Mealie, or an empty answer, not a clear-out.
     assert _reported(tmp_path, monkeypatch, {"cake": "t1", "pie": ""}, recipes) == []
     assert _reported(tmp_path, monkeypatch, {"soup": "t1"}, []) == []
 
 
+def test_only_a_choice_made_on_that_mealie_is_dropped(tmp_path):
+    from cookdex.webui_server import kept
+
+    state = _state(tmp_path)
+    for slug, url in {"here": "http://mealie.test/", "elsewhere": "http://other.test", "older-version": ""}.items():
+        kept.keep(state, [{"slug": slug, "updated_at": "t1"}], "admin", url)
+    kept.tidy(state, [{"slug": slug, "gone": True, "mealie": MEALIE} for slug in kept.job_env(state)])
+    kept.tidy(state, [{"slug": slug, "gone": True} for slug in kept.job_env(state)])  # reported by an older version
+    assert set(kept.job_env(state)) == {"elsewhere", "older-version"}
+
+
+def test_a_restored_mealie_backup_doesnt_lift_the_choice(tmp_path):
+    """The recipe's time goes back to before CookDex's own edit: no one edited it since."""
+    from cookdex.webui_server import kept
+
+    for at, still in {"2026-12-01T10:00:00Z": True, "2026-12-02T10:00:00+00:00": True, "2026-12-02T10:00:00.5Z": False}.items():
+        marked = kept_recipes.normalize_stamp("2026-12-02T10:00:00Z")
+        assert kept_recipes.is_kept({"slug": "soup", "updatedAt": at}, {"soup": marked}) is still
+        assert kept.covers({"slug": "soup", "updated_at": kept_recipes.normalize_stamp(at)}, {"soup": {"updated_at": marked}}) is still
+
+
 def test_tidying_changes_only_what_was_reported(tmp_path):
     from cookdex.webui_server import kept
 
     state = _state(tmp_path)
-    kept.keep(state, [{"slug": "soup", "updated_at": "t1"}, {"slug": "stew"}, {"slug": "cake", "updated_at": "t1"}], "admin")
+    kept.keep(state, [{"slug": "soup", "updated_at": "t1"}, {"slug": "stew"}, {"slug": "cake", "updated_at": "t1"}], "admin", MEALIE)
     kept.tidy(state, [
-        {"slug": "stew", "updated_at": "t2"}, {"slug": "cake", "gone": True},
+        {"slug": "stew", "updated_at": "t2"}, {"slug": "cake", "gone": True, "mealie": MEALIE},
         {"slug": "soup", "updated_at": "t9"},  # kept again, with a stamp, while the job ran
         {"slug": "pie", "updated_at": "t2"},  # forgotten while the job ran
     ])
@@ -182,10 +218,10 @@ def test_a_finished_run_tidies_the_list_and_hides_the_report(tmp_path, monkeypat
     from cookdex.webui_server.runner import RunQueueManager
 
     state = _state(tmp_path)
-    kept.keep(state, [{"slug": "soup", "updated_at": "t1"}, {"slug": "cake", "updated_at": "t1"}], "admin")
+    kept.keep(state, [{"slug": "soup", "updated_at": "t1"}, {"slug": "cake", "updated_at": "t1"}], "admin", MEALIE)
     state.create_run("r1", "clean-recipes", {"dry_run": True}, "admin", None, "r1.log")
     entries = [
-        {"source": "x", "kind": kept_recipes.TIDY_KIND, "items": [{"slug": "cake", "gone": True}]},
+        {"source": "x", "kind": kept_recipes.TIDY_KIND, "items": [{"slug": "cake", "gone": True, "mealie": MEALIE}]},
         {"source": "x", "summary": {"Total": 1}},
     ]
     (tmp_path / "r1.result.jsonl").write_text("\n".join(map(json.dumps, entries)), encoding="utf-8")
@@ -194,6 +230,43 @@ def test_a_finished_run_tidies_the_list_and_hides_the_report(tmp_path, monkeypat
     runner = RunQueueManager(state, None, dict, tmp_path)
     assert runner.ingest_results("r1") == state.get_run_results("r1") == [entries[1]]
     assert set(kept.all_kept(state)) == ({"soup", "cake"} if broken else {"soup"})
+    if broken:  # tried again once it can be saved
+        monkeypatch.undo()
+        runner.ingest_results("r1")
+        assert set(kept.all_kept(state)) == {"soup"} and not (tmp_path / "r1.result.jsonl").exists()
+
+
+@pytest.mark.parametrize("when", ["at startup", "before the next run"])
+def test_reports_a_stopped_run_left_behind_still_count(tmp_path, when):
+    """CookDex restarted during a run: the recipes it had tagged are still left as they are."""
+    from cookdex.webui_server import kept, lanes
+    from cookdex.webui_server.runner import RunQueueManager
+    from cookdex.webui_server.tasks import TaskExecution
+    from tests.test_job_lanes import _FakeRegistry, _wait_for
+
+    state = _state(tmp_path)
+    kept.keep(state, [{"slug": "soup", "updated_at": "t1"}], "admin")
+    registry = _FakeRegistry({"job": lanes.RunLane(lanes.HEAVY, frozenset())})
+    show = f"import os; print(open(os.environ['{kept_recipes.PATH_ENV_KEY}']).read())"
+    registry.build_execution = lambda *_a: TaskExecution([sys.executable, "-c", show], {}, dangerous_requested=False)
+    runner = RunQueueManager(state, registry, dict, tmp_path)
+    if when == "before the next run":
+        runner.start()
+    for number, (was, now) in enumerate([("t1", "t2"), ("t2", "t3")]):
+        path = tmp_path / f"r{number}.result.jsonl"
+        entry = {"source": "x", "kind": kept_recipes.TIDY_KIND, "items": [{"slug": "soup", "was": was, "updated_at": now}]}
+        path.write_text(json.dumps(entry), encoding="utf-8")
+        os.utime(path, (number + 1, number + 1))
+    try:
+        if when == "at startup":
+            runner.start()
+        else:
+            run_id = runner.enqueue("job", {}, "admin")["run_id"]
+            assert _wait_for(lambda: state.get_run(run_id)["status"] not in ("queued", "running"))
+            assert '{"soup": "t3"}' in runner.read_log(run_id)  # what the job was given
+    finally:
+        runner.stop()
+    assert kept.job_env(state) == {"soup": "t3"}
 
 
 def test_a_reviewed_rename_skips_a_recipe_left_as_is_since(tmp_path, monkeypatch):
@@ -272,7 +345,7 @@ class _StampingMealie(FakeMealie):
     def patch_recipe(self, slug, payload):
         self.saves += 1
         recipe = self.recipes[slug]
-        recipe.update(payload, updatedAt=f"saved-{self.saves}")
+        recipe.update(payload, updatedAt=f"t9-{self.saves}")
         return dict(recipe)
 
 
@@ -293,7 +366,8 @@ def kept_run(tmp_path, monkeypatch):
         monkeypatch.setattr(kept_recipes, "_live", None)  # a run is its own process
 
     def finish():
-        kept.tidy(state, [item for entry in read_results(results) for item in entry["items"]])
+        kept.tidy(state, [item for entry in read_results(results) if entry.get("kind") == kept_recipes.TIDY_KIND
+                         for item in entry["items"]])
         return kept.job_env(state)
 
     return state, start, finish
@@ -306,7 +380,7 @@ def test_a_jobs_own_edits_dont_put_a_kept_recipe_up_for_review(kept_run):
     start({"soup": "t1", "stew": "t1", "cake": ""})  # someone edited the stew since it was kept
     for slug in ("soup", "stew", "cake", "toast", "soup"):
         assert kept_recipes.patch_recipe(client, slug, {"tags": []})["slug"] == slug
-    now = {"soup": "saved-5", "stew": "t1", "cake": "saved-3"}
+    now = {"soup": "t9-5", "stew": "t1", "cake": "t9-3"}
     assert kept_recipes.load() == now  # what the run's next stage reads
     assert kept_recipes.is_kept(client.recipes["soup"], now) and not kept_recipes.is_kept(client.recipes["stew"], now)
     assert finish() == now
@@ -373,11 +447,189 @@ def _review_tag(client):
     assert manager.ensure_tagged("soup", [])
 
 
-@pytest.mark.parametrize("job", [_yields, _tags, _ai_categories, _review_tag])
+def _review_untag(client):
+    from cookdex.ingredient_parser import ReviewTagManager
+
+    manager = ReviewTagManager(client, "Needs Review", dry_run=False)
+    manager._tag, manager._resolved = {"id": "1", "name": "Needs Review", "slug": "needs-review"}, True
+    assert manager.ensure_untagged("soup", [manager._tag])
+
+
+def _parsed_ingredients(client):
+    from tests.test_local_ingredient_parser import _client, _config, _recipe
+    from cookdex import ingredient_parser
+
+    recipe = {**_recipe("soup", "2 cups flour"), "updatedAt": "t1"}
+    client.recipes["soup"] = recipe
+    mealie = _client(recipe)
+    mealie.get_recipe.side_effect = client.get_recipe
+    mealie.patch_recipe_ingredients.side_effect = lambda slug, lines: client.patch_recipe(slug, {"recipeIngredient": lines})
+    with tempfile.TemporaryDirectory() as folder:
+        assert ingredient_parser.run_parser(mealie, _config(Path(folder))).parsed_successfully == 1
+
+
+def _tool_merge(client):
+    import requests
+
+    from cookdex.api_client import MealieApiClient
+    from tests.fakes import FakeResponse
+
+    pot, pan = {"id": "pot"}, {"id": "pan"}
+    client.recipes["soup"].update(id="soup-id", tools=[pot])
+    real = MealieApiClient(base_url=MEALIE, api_key="token")
+    real.request_json = Mock(side_effect=requests.HTTPError(response=FakeResponse(404)))  # Mealie 3.28 has no such route
+    real.is_missing_route = lambda _exc: True
+    real.list_tools = lambda: [pot, pan]
+    real.get_paginated = lambda *_a, **_kw: client.get_recipes()
+    real.get_recipe = lambda _ref: client.get_recipe("soup")
+    real.patch_recipe = lambda _ref, payload: client.patch_recipe("soup", payload)
+    real.count_paginated = lambda *_a, **_kw: 0
+    real.delete_organizer_item = lambda *_a: None
+    assert real.merge_tool("pot", "pan") == {"merged": 1}
+
+
+@pytest.mark.parametrize("job", [_yields, _tags, _ai_categories, _review_tag, _review_untag, _parsed_ingredients, _tool_merge])
 def test_each_job_that_adds_details_leaves_a_kept_recipe_kept(kept_run, monkeypatch, job):
     _state_, start, finish = kept_run
     monkeypatch.setattr("cookdex.rule_tagger.remember_recipe_texts", lambda _fulls: None)
     client = _StampingMealie([{"slug": "soup", "updatedAt": "t1"}])
     start({"soup": "t1"})
     job(client)
-    assert client.saves == 1 and finish() == {"soup": "saved-1"}
+    assert client.saves == 1 and finish() == {"soup": "t9-1"}
+
+
+@pytest.mark.parametrize("applied", ["at once", "later", "never"])
+def test_a_save_without_an_answer_is_looked_up(kept_run, applied):
+    import requests
+
+    _state_, start, finish = kept_run
+    client = _StampingMealie([{"slug": "soup", "updatedAt": "t1"}])
+    start({"soup": "t1"})
+
+    def save():
+        if applied == "at once":
+            client.patch_recipe("soup", {"tags": []})
+        raise requests.HTTPError("timed out")
+
+    with pytest.raises(requests.HTTPError):
+        kept_recipes.own_edit(client, "soup", save)
+    if applied == "later":
+        client.patch_recipe("soup", {"tags": []})
+        kept_recipes.own_edit_applied(client.get_recipe("soup"))
+    assert finish() == {"soup": "t1" if applied == "never" else "t9-1"}
+
+
+def test_a_save_the_run_was_stopped_in_keeps_the_recipe(kept_run):
+    from cookdex.webui_server import kept
+
+    state, start, finish = kept_run
+    client = _StampingMealie([{"slug": slug, "updatedAt": "t1"} for slug in ("soup", "stew")])
+    start({"soup": "t1", "stew": "t1"})
+    kept_recipes.patch_recipe(client, "soup", {"tags": []})
+
+    def stopped():
+        assert finish() == {"soup": "t9-1", "stew": ""}  # what the server reads once the job is gone
+        kept.keep(state, [{"slug": "stew", "updated_at": "t5"}], "admin")
+        assert finish()["stew"] == "t5"  # a choice made since isn't cleared
+        return client.patch_recipe("stew", {"tags": []})
+
+    kept_recipes.own_edit(client, "stew", stopped)
+
+
+def test_a_job_that_outlived_its_server_keeps_its_result_file(tmp_path, monkeypatch):
+    from cookdex.webui_server.runner import RunQueueManager
+
+    state = _state(tmp_path)
+    state.create_run("r1", "clean-recipes", {}, "admin", None, "r1.log")
+    state.set_run_process_group("r1", 4242)
+    report = tmp_path / "r1.result.jsonl"
+    report.write_text(json.dumps({"source": "x", "summary": {"Total": 1}}), encoding="utf-8")
+    runner = RunQueueManager(state, None, dict, tmp_path)
+    for running in (True, False):
+        monkeypatch.setattr("cookdex.webui_server.state._may_be_running", lambda *_: running)
+        runner._ingest_leftovers()
+        assert report.exists() is running
+    assert state.get_run_results("r1")
+
+
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs process groups")
+def test_a_running_job_is_told_from_one_that_ended(tmp_path, monkeypatch):
+    import subprocess
+
+    from cookdex.deleted_recipes import RUN_ID_ENV
+    from cookdex.webui_server.state import _may_be_running
+
+    job = subprocess.Popen([sys.executable, "-c", "print(1, flush=True); input()"], start_new_session=True, stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE, env={**os.environ, RUN_ID_ENV: "r1"})
+    job.stdout.readline()
+    assert _may_be_running(job.pid, "r1")
+    job.communicate(b"\n")
+    assert not _may_be_running(job.pid, "r1")
+
+
+def test_a_save_that_timed_out_but_reached_mealie_counts_as_cookdexs_own(kept_run, monkeypatch):
+    import requests
+
+    _state_, start, finish = kept_run
+    monkeypatch.setattr("cookdex.rule_tagger.remember_recipe_texts", lambda _fulls: None)
+
+    class Slow(_StampingMealie):
+        def patch_recipe(self, slug, payload):
+            super().patch_recipe(slug, payload)
+            raise requests.HTTPError("timed out")
+
+    client = Slow([{"slug": slug, "updatedAt": "t1"} for slug in ("soup", "stew")])
+    start({"soup": "t1", "stew": "t0"})  # someone edited the stew since it was kept
+    from cookdex.rule_tagger import RecipeRuleTagger
+
+    tag = {"tags": [{"id": "1", "name": "Dinner", "slug": "dinner"}]}
+    saved = RecipeRuleTagger.__new__(RecipeRuleTagger)._api_save(
+        client, {slug: client.get_recipe(slug) for slug in client.recipes}, {"soup": tag, "stew": tag})
+    assert saved == (2, 0, 0) and client.saves == 2
+    assert finish() == {"soup": client.recipes["soup"]["updatedAt"], "stew": "t0"}
+
+
+def test_a_recipe_that_cant_be_read_first_is_saved_but_not_followed(kept_run):
+    import requests
+
+    _state_, start, finish = kept_run
+    client = _StampingMealie([{"slug": "soup", "updatedAt": "t1"}])
+    client.get_recipe = Mock(side_effect=requests.ConnectionError("gone"))
+    start({"soup": "t1"})
+    kept_recipes.patch_recipe(client, "soup", {"tags": []})
+    assert client.saves == 1 and finish() == {"soup": "t1"}
+
+
+def test_a_stamp_filled_in_by_one_stage_is_followed_by_the_next(kept_run):
+    _state_, start, finish = kept_run
+    client = _StampingMealie([{"slug": "soup", "updatedAt": "t1"}])
+    start({"soup": ""})
+    kept_recipes.load_and_tidy(client, client.get_recipes())
+    kept_recipes.patch_recipe(client, "soup", {"tags": []})
+    assert finish() == {"soup": "t9-1"}
+
+
+def _cleanup(name, client, tmp_path):
+    from cookdex.deleted_recipes import RecipeArchive
+    from cookdex.recipe_deduplicator import RecipeDeduplicator
+    from cookdex.recipe_junk_filter import RecipeJunkFilter
+    from cookdex.recipe_name_normalizer import RecipeNameNormalizer
+    from cookdex.recipe_reimporter import RecipeReimporter
+
+    options = {"dry_run": True, "report_file": tmp_path / "report.json"}
+    if name in ("junk", "dedup"):
+        options["archive"] = RecipeArchive(tmp_path / "copies", client)
+    return {"junk": RecipeJunkFilter, "dedup": RecipeDeduplicator, "names": RecipeNameNormalizer,
+            "reimport": RecipeReimporter}[name](client, **options)
+
+
+@pytest.mark.parametrize("name", ["junk", "dedup", "names", "reimport"])
+def test_every_cleanup_tidies_the_list_even_in_a_preview(kept_run, tmp_path, name):
+    from cookdex.webui_server import kept
+
+    state, start, finish = kept_run
+    client = FakeMealie([{"slug": "soup", "name": "Soup", "updatedAt": "t1"}])
+    start({"soup": "", "cake": "t1"})
+    kept.keep(state, [{"slug": "cake", "updated_at": "t1"}], "admin", MEALIE)
+    _cleanup(name, client, tmp_path).run()
+    assert finish() == {"soup": "t1"}

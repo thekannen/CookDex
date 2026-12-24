@@ -131,6 +131,7 @@ class RunQueueManager:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._ingest_leftovers()
         self._thread = Thread(target=self._dispatch_loop, daemon=True, name="webui-runner")
         self._thread.start()
 
@@ -351,13 +352,39 @@ class RunQueueManager:
             if tidy_items:
                 try:
                     kept.tidy(self.state, tidy_items)
-                except Exception:  # the next run reports the same again
+                except Exception:
+                    # The file stays, so this is tried again (see _ingest_leftovers).
                     logger.exception("run %s: couldn't tidy the kept list", run_id)
+                    return results
             try:
                 path.unlink()
             except OSError:
                 pass
             return results
+
+    def _ingest_leftovers(self) -> None:
+        """Take in result files of runs that are over: CookDex stopped during the
+        run, or couldn't save what it reported. Without them, a recipe left as is
+        that the run tagged would count as changed."""
+        with self._cond:
+            running = set(self._running)
+
+        def age(path: Path) -> float:
+            try:
+                return path.stat().st_mtime
+            except OSError:  # taken in by another thread just now
+                return 0.0
+
+        for path in sorted(self.logs_dir.glob("*.result.jsonl"), key=age):
+            run_id = path.name.removesuffix(".result.jsonl")
+            if run_id not in running:
+                try:
+                    if self.state.job_may_be_running(run_id):
+                        continue
+                    self.ingest_results(run_id)
+                    self._kept_path(run_id).unlink(missing_ok=True)
+                except Exception:
+                    logger.exception("run %s failed while storing its results", run_id)
 
     def read_log(self, run_id: str, max_bytes: int = 200_000) -> str:
         record = self.state.get_run(run_id)
@@ -487,6 +514,7 @@ class RunQueueManager:
         env.update(execution.env)
         # Recipes someone chose to leave as they are; cleanup jobs skip them.
         # Passed as a file: a long list overflows an environment variable.
+        self._ingest_leftovers()
         kept_path = self._kept_path(run_id)
         kept_path.write_text(json.dumps(kept.job_env(self.state)), encoding="utf-8")
         env[KEPT_PATH_ENV_KEY] = str(kept_path)

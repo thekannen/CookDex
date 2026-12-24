@@ -228,7 +228,8 @@ def test_key_files_are_created_owner_only(tmp_path: Path, monkeypatch: pytest.Mo
     assert key_path.stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize("typed, is_key", [("+/v7" * 10 + "+/s=", True), ("-_v7" * 10 + "-_s=", True), ("-_v7" * 10 + "-_s", False)])
+@pytest.mark.parametrize("typed, is_key", [("+/v7" * 10 + "+/s=", True), ("-_v7" * 10 + "-_s=", True), ("-_v7" * 10 + "-_s", False),
+                                           ("-_v7 " * 10 + "-_s=", True), ("'" + "-_v7" * 10 + "-_s='", True)])
 def test_a_master_key_is_read_the_same_whatever_the_library_accepts(typed: str, is_key: bool) -> None:
     """cryptography 51 refuses the first and accepts the last, the other way round from 50.
 

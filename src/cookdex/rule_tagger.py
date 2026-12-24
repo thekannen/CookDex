@@ -383,6 +383,7 @@ class RecipeRuleTagger:
             if retry and all(item.get("id") in have[field] for field, items in additions[slug].items() for item in items):
                 # The first PATCH timed out but Mealie applied it; its new
                 # updatedAt is CookDex's own, not someone else's edit.
+                kept_recipes.own_edit_applied(recipe)
                 return "saved", slug, recipe
             if stamp(recipe) != stamp(by_slug[slug]):
                 return "changed", slug, None

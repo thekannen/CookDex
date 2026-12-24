@@ -685,7 +685,7 @@ class RecipeJunkFilter:
         review_candidates: list[dict[str, str]] = []
         facts, scan_failed = self._inspect_all(recipes)
         print(f"[info] Strength: {self.strength}.", flush=True)
-        kept = kept_recipes.load_and_tidy(recipes)
+        kept = kept_recipes.load_and_tidy(self.client, recipes)
         left_as_is = 0
         for recipe in recipes:
             slug = str(recipe.get("slug") or "")

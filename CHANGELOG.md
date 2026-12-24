@@ -4,6 +4,10 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.6-beta.1] - 2026-12-24
+
+The first 2026.12.6 beta: published as `beta` and `v2026.12.6-beta.1` only; `latest` stays on 2026.12.5. Upgrading needs no action.
+
 ### Fixed
 
 - **The "Leave as is" list keeps itself up to date** — recipes that are no longer in Mealie drop off it after a cleanup or its preview (for choices made from this version on), and one saved without a "last changed" time gets one, so it's checked again after you edit it (#225).

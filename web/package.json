@@ -1,7 +1,7 @@
 {
   "name": "cookdex-web",
   "private": true,
-  "version": "2026.12.5",
+  "version": "2026.12.6-beta.1",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

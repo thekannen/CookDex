@@ -356,7 +356,7 @@ class RecipeReimporter:
 
         # Filter to recipes with a valid source URL.
         candidates: list[tuple[str, str, str]] = []  # (slug, name, url)
-        kept = kept_recipes.load_and_tidy(recipes)
+        kept = kept_recipes.load_and_tidy(self.client, recipes)
         left_as_is = 0
         for r in recipes:
             url = _extract_url(r)

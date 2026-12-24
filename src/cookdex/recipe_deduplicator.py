@@ -198,7 +198,7 @@ class RecipeDeduplicator:
         groups = _group_duplicates(recipes)
         # Recipes someone chose to leave as they are aren't removed, and a kept
         # copy isn't renamed.
-        kept = kept_recipes.load_and_tidy(recipes)
+        kept = kept_recipes.load_and_tidy(self.client, recipes)
         kept_keepers: set[str] = set()
         if kept:
             for group in groups:

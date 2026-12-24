@@ -44,6 +44,11 @@ def reset_module_state():
     if categorizer:
         categorizer._chatgpt_format_index.clear()
         categorizer._chatgpt_no_temperature.clear()
+    kept_recipes = sys.modules.get("cookdex.kept_recipes")
+    if kept_recipes:
+        assert hasattr(kept_recipes, "_live")
+        kept_recipes._live = None
+        kept_recipes._unconfirmed.clear()
     provider = sys.modules.get("cookdex.webui_server.routers.provider")
     if provider:
         provider._status_cache.update({"key": None, "at": 0.0, "value": None})

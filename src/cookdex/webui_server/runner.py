@@ -16,12 +16,13 @@ from uuid import uuid4
 
 from ..config import REPO_ROOT
 from ..deleted_recipes import RUN_ID_ENV, TRIGGERED_BY_ENV
+from ..kept_recipes import PATH_ENV_KEY as KEPT_PATH_ENV_KEY, TIDY_KIND
 from ..mealie_backup import backup_timeout_seconds
 from ..mealie_slots import LANE_ENV, SLOTS_DIR_ENV
 from ..reporting import PROGRESS_PREFIX, RESULT_PATH_ENV, read_results
 from .env_catalog import DEFAULT_MAX_RUN_DURATION_SECONDS, MAX_RUN_DURATION_SECONDS_CAP
 from .run_grading import grade_run
-from . import lanes
+from . import kept, lanes
 from .state import StateStore, utc_now_iso
 from .tasks import WORKFLOW_TASK, TaskRegistry
 
@@ -342,8 +343,16 @@ class RunQueueManager:
             path = self._result_path(run_id)
             if not path.exists():
                 return self.state.get_run_results(run_id)
-            results = read_results(path)
+            recorded = read_results(path)
+            # Kept-list upkeep isn't something the run did, so it isn't shown with it.
+            results = [entry for entry in recorded if entry.get("kind") != TIDY_KIND]
             self.state.set_run_results(run_id, results)
+            tidy_items = [item for entry in recorded if entry.get("kind") == TIDY_KIND for item in entry["items"]]
+            if tidy_items:
+                try:
+                    kept.tidy(self.state, tidy_items)
+                except Exception:  # the next run reports the same again
+                    logger.exception("run %s: couldn't tidy the kept list", run_id)
             try:
                 path.unlink()
             except OSError:
@@ -478,9 +487,6 @@ class RunQueueManager:
         env.update(execution.env)
         # Recipes someone chose to leave as they are; cleanup jobs skip them.
         # Passed as a file: a long list overflows an environment variable.
-        from . import kept
-        from ..kept_recipes import PATH_ENV_KEY as KEPT_PATH_ENV_KEY
-
         kept_path = self._kept_path(run_id)
         kept_path.write_text(json.dumps(kept.job_env(self.state)), encoding="utf-8")
         env[KEPT_PATH_ENV_KEY] = str(kept_path)

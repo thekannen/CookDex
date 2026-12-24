@@ -18,9 +18,12 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .recipe_text_cache import normalize_stamp, stamp
+from .reporting import emit_items
 
 ENV_KEY = "COOKDEX_KEPT_RECIPES"
 PATH_ENV_KEY = "COOKDEX_KEPT_RECIPES_PATH"
+# The result entry that tells the web UI how to tidy its list (webui_server.kept.tidy).
+TIDY_KIND = "kept_tidy"
 
 
 def load(env: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -39,6 +42,26 @@ def load(env: Mapping[str, str] | None = None) -> dict[str, str]:
     except ValueError:
         return {}
     return {str(slug): normalize_stamp(value) for slug, value in data.items()} if isinstance(data, dict) else {}
+
+
+def load_and_tidy(recipes: list[dict[str, Any]]) -> dict[str, str]:
+    """The kept list, after comparing it with *recipes*, everything Mealie has.
+
+    Reports kept recipes that are gone, and when a recipe kept without a stamp
+    last changed; without one it would stay kept through every later edit.
+    When none of the kept recipes are there, nothing is reported as gone: that
+    looks like another Mealie, and the choices would be lost.
+    """
+    kept = load()
+    found = {slug: recipe for recipe in recipes if (slug := str(recipe.get("slug") or "")) in kept}
+    items: list[dict[str, Any]] = [
+        {"slug": slug, "updated_at": stamp(recipe)} for slug, recipe in found.items() if not kept[slug] and stamp(recipe)
+    ]
+    if found:
+        items += [{"slug": slug, "gone": True} for slug in kept if slug not in found]
+    if items:
+        emit_items(TIDY_KIND, items)
+    return kept
 
 
 def is_kept(recipe: Mapping[str, Any], kept: Mapping[str, str]) -> bool:

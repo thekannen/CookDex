@@ -510,7 +510,7 @@ class RecipeNameNormalizer:
         total = len(recipes)
 
         actions: list[NameAction] = []
-        kept = kept_recipes.load()
+        kept = kept_recipes.load_and_tidy(recipes)
         left_as_is = 0
         slugs = {str(r.get("slug") or "") for r in recipes}
         for r in recipes:

@@ -61,6 +61,21 @@ def test_the_public_key_is_made_when_only_the_private_key_is_there(tmp_path: Pat
     assert (tmp_path / "id_test.pub").read_text().split()[:2] == expected
 
 
+@pytest.mark.parametrize(
+    ("ssh_says", "status", "ok", "expected"),
+    [
+        ("channel 0: open failed: administratively prohibited: open failed", 255, False, "AllowTcpForwarding yes"),
+        ("channel 0: open failed: connect failed: Connection refused", 255, True, "nothing answers on localhost:5432"),
+        ("Connection reset by peer", 255, True, "Couldn't check that the key can reach port 5432: Connection reset"),
+        ("", 0, True, "The key can reach port 5432"),
+    ],
+)
+def test_forwarding_is_checked_before_reporting_success(tmp_path: Path, ssh_says: str, status: int, ok: bool, expected: str) -> None:
+    result = _run(tmp_path, f'ssh() {{ echo "{ssh_says}" >&2; return {status}; }}; check_forwarding tunnel@mealie.lan')
+    assert (result.returncode == 0) is ok, result.stderr
+    assert expected in result.stdout
+
+
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck isn't installed")
 def test_shellcheck_is_clean() -> None:
     result = subprocess.run(["shellcheck", str(SCRIPT)], capture_output=True, text=True, check=False)

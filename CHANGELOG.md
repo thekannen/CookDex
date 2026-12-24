@@ -7,6 +7,9 @@ All notable changes to CookDex are documented here.
 ### Fixed
 
 - **The "Leave as is" list keeps itself up to date** — recipes that are no longer in Mealie drop off it after a cleanup or its preview, and one saved without a "last changed" time gets one, so it's checked again after you edit it (#225).
+- **Clearer reasons when the database tunnel doesn't work** — CookDex now says when the SSH host doesn't allow forwarding, when nothing answers on the database port, when the host's key is of a new type, and when the host is refusing connections for a while after failed logins (#240).
+- **A Mealie host that's switched off is noticed in 10 seconds**, not over a minute, when connecting over SSH (#240).
+- **The tunnel setup script checks that forwarding works**, so it no longer reports success on a host that has it turned off (#240).
 
 ### Internal
 

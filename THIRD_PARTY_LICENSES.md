@@ -33,7 +33,7 @@ The direct runtime dependencies in `pyproject.toml`, including the `db` extra, w
 | `python-dotenv` | 1.2.4 | BSD-3-Clause |
 | `python-slugify` | 9.2.1 | MIT |
 | `PyYAML` | 6.0.5 | MIT |
-| `rapidfuzz` | 3.14.7 | MIT |
+| `rapidfuzz` | 4.0.1 | MIT |
 | `recipe-scrapers` | 15.14.0 | MIT |
 | `requests` | 2.34.2 | Apache-2.0 |
 | `sshtunnel` (`db` extra) | 0.5.1 | MIT |

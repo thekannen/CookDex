@@ -13,6 +13,7 @@ All notable changes to CookDex are documented here.
 
 ### Internal
 
+- RapidFuzz 4, used to spot near-duplicate foods and match parsed ingredients to Mealie's. It finds the same matches as before.
 - One CI job tests the exact package versions the Docker image installs, and web app tests no longer write run logs into the repo (#241).
 - Minor and patch updates to the Python and web packages, including FastAPI, Starlette, uvicorn, urllib3 (GHSA-rhw4-jf8v-p749), Radix and Vite.
 

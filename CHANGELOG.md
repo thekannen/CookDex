@@ -4,9 +4,9 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
-## [2026.12.6-beta.1] - 2026-12-24
+## [2026.12.6] - 2026-12-24
 
-The first 2026.12.6 beta: published as `beta` and `v2026.12.6-beta.1` only; `latest` stays on 2026.12.5. Upgrading needs no action.
+"Leave as is" that lasts, and clearer database tunnel errors: published as `latest` and `v2026.12.6`. Upgrading needs nothing from you.
 
 ### Fixed
 
@@ -23,6 +23,10 @@ The first 2026.12.6 beta: published as `beta` and `v2026.12.6-beta.1` only; `lat
 - One CI job tests the exact package versions the Docker image installs, and web app tests no longer write run logs into the repo (#241).
 - Minor and patch updates to the Python and web packages, including FastAPI, Starlette, uvicorn, urllib3 (GHSA-rhw4-jf8v-p749), Radix and Vite.
 - cryptography 51, used to encrypt saved secrets and make the self-signed certificate.
+
+## [2026.12.6-beta.1] - 2026-12-24
+
+Published as `beta` and `v2026.12.6-beta.1` only. The same changes as 2026.12.6 above.
 
 ## [2026.12.5] - 2026-12-22
 

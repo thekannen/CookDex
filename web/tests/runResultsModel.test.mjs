@@ -224,7 +224,7 @@ test("withoutKept hides recipes left as is until they change", async () => {
     renames: [{ slug: "plum-jam", updated_at: "t1" }, { slug: "constructor", updated_at: "t1" }],
     categorize: [],
   };
-  const kept = { "about-us": "t1", contact: "t0", "chili-2": "t1", "plum-jam": "" };
+  const kept = { "about-us": "t1", contact: "t0", "chili-2": "t2", "plum-jam": "" }; // t2: tagged by CookDex since the scan
   const out = withoutKept(collected, kept);
   assert.deepEqual(out.deleteGroups.junk.map((item) => item.slug), ["contact"]); // changed since: shown again
   assert.deepEqual(out.deleteGroups.duplicate.map((item) => item.slug), ["soup-2"]);

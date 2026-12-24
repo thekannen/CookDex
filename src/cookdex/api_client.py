@@ -803,6 +803,8 @@ class MealieApiClient:
                 last_exc = exc
                 continue
             return data if isinstance(data, dict) else {}
+        from .kept_recipes import own_edit  # imports this module
+
         # Mealie 3.28 has no tool merge route. Move recipe links through the
         # supported recipe API, verifying them before removing the source.
         tools = {str(t.get("id")): t for t in self.list_tools()}
@@ -822,7 +824,7 @@ class MealieApiClient:
             updated = [t for t in links if str(t.get("id")) != source_id]
             if not any(str(t.get("id")) == target_id for t in updated):
                 updated.append(tools[target_id])
-            self.patch_recipe(ref, {"tools": updated})
+            own_edit(self, str(current.get("slug") or ref), lambda: self.patch_recipe(ref, {"tools": updated}), read=current)
             saved = self.get_recipe(ref)
             ids = {str(t.get("id")) for t in saved.get("tools") or []}
             if source_id in ids or target_id not in ids:

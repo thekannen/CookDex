@@ -10,6 +10,7 @@ from pathlib import Path
 import requests
 from json_repair import loads as repair_json_loads
 
+from . import kept_recipes
 from .api_client import MealieApiClient
 from .atomic_write import atomic_write_text
 from .categorize_preview import PROMPT_VERSION, SuggestionCache, digest, load_preview, save_preview
@@ -771,7 +772,12 @@ Recipes:
 
         Raises requests.RequestException when Mealie can't be reached at all.
         """
-        return self.client.request("PATCH", f"/recipes/{recipe_slug}", json=payload, timeout=60)
+        return kept_recipes.own_edit(
+            self.client,
+            recipe_slug,
+            lambda: self.client.request("PATCH", f"/recipes/{recipe_slug}", json=payload, timeout=60),
+            lambda response: response.json() if response.status_code == 200 else None,
+        )
 
     def _throttle(self):
         """Enforce minimum delay between API requests across all threads."""

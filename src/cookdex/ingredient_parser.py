@@ -11,6 +11,7 @@ from typing import Any
 
 import requests
 
+from . import kept_recipes
 from .api_client import MealieApiClient, _short_text, mealie_unreachable
 from .atomic_write import atomic_write_text
 from .config import env_or_config, preview_only, resolve_mealie_api_key, resolve_mealie_url, to_bool
@@ -100,7 +101,7 @@ class ReviewTagManager:
             print(f"[dry-run] Would tag '{slug}' with '{self._tag_name}'", flush=True)
             return True
         try:
-            self._client.patch_recipe(slug, {"tags": new_tags})
+            kept_recipes.patch_recipe(self._client, slug, {"tags": new_tags})
             return True
         except requests.RequestException as exc:
             print(f"[warn] Failed to tag '{slug}': {_short_text(str(exc))}", flush=True)
@@ -116,7 +117,7 @@ class ReviewTagManager:
             print(f"[dry-run] Would untag '{slug}' from '{self._tag_name}'", flush=True)
             return True
         try:
-            self._client.patch_recipe(slug, {"tags": new_tags})
+            kept_recipes.patch_recipe(self._client, slug, {"tags": new_tags})
             return True
         except requests.RequestException as exc:
             print(f"[warn] Failed to untag '{slug}': {_short_text(str(exc))}", flush=True)
@@ -1528,7 +1529,7 @@ def run_parser(client: MealieApiClient, config: ParserRunConfig) -> ParserRunSum
                     )
                     continue
                 try:
-                    client.patch_recipe_ingredients(slug, normalized)
+                    kept_recipes.own_edit(client, slug, lambda: client.patch_recipe_ingredients(slug, normalized))
                 except requests.RequestException as exc:
                     send_to_review(
                         slug,

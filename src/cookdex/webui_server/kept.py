@@ -55,15 +55,16 @@ def forget(state: StateStore, slugs: Iterable[str]) -> int:
 
 
 def tidy(state: StateStore, items: Iterable[dict[str, Any]]) -> None:
-    """Apply what a job found (see cookdex.kept_recipes.load_and_tidy): drop
-    recipes that are gone, and fill in missing stamps."""
+    """Apply what a job found (see cookdex.kept_recipes): drop recipes that are
+    gone, fill in missing stamps, and follow the job's own edits. An entry
+    changed since the run started (``was`` differs) is left alone."""
     with _LOCK:
         kept = all_kept(state)
         for item in items:
             slug = str(item.get("slug") or "")
             if item.get("gone"):
                 kept.pop(slug, None)
-            elif slug in kept and not kept[slug]["updated_at"]:
+            elif slug in kept and kept[slug]["updated_at"] == str(item.get("was") or ""):
                 kept[slug]["updated_at"] = normalize_stamp(item.get("updated_at"))
         state.set_document(_DOC_KEY, kept)
 
@@ -74,9 +75,12 @@ def job_env(state: StateStore) -> dict[str, str]:
 
 
 def covers(item: dict[str, Any], kept: dict[str, dict[str, Any]]) -> bool:
-    """Whether a flagged item is one that was left as is and hasn't changed since."""
+    """Whether a flagged item is one that was left as is and hasn't changed since.
+
+    The item can be from a scan older than the stamp, which CookDex's own edits
+    move along; only a newer one means the recipe changed."""
     entry = kept.get(str(item.get("slug") or ""))
     if entry is None:
         return False
     marked, seen = str(entry.get("updated_at") or ""), str(item.get("updated_at") or "")
-    return not marked or not seen or marked == seen
+    return not marked or not seen or seen <= marked

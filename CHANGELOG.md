@@ -11,6 +11,7 @@ All notable changes to CookDex are documented here.
 ### Internal
 
 - One CI job tests the exact package versions the Docker image installs, and web app tests no longer write run logs into the repo (#241).
+- Minor and patch updates to the Python and web packages, including FastAPI, Starlette, uvicorn, urllib3 (GHSA-rhw4-jf8v-p749), Radix and Vite.
 
 ## [2026.12.5] - 2026-12-22
 

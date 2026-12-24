@@ -11,11 +11,14 @@ All notable changes to CookDex are documented here.
 - **A Mealie host that's switched off is noticed in 10 seconds**, not over a minute, when connecting over SSH (#240).
 - **The tunnel setup script checks that forwarding works**, so it no longer reports success on a host that has it turned off (#240).
 
+- **A master key you set yourself keeps working after updates** — cryptography 51 reads some keys differently, such as those from `openssl rand -base64 32`, which would have left saved secrets unreadable. CookDex now reads them the same way whatever the version. Keys CookDex made for itself were never affected.
+
 ### Internal
 
 - RapidFuzz 4, used to spot near-duplicate foods and match parsed ingredients to Mealie's. It finds the same matches as before.
 - One CI job tests the exact package versions the Docker image installs, and web app tests no longer write run logs into the repo (#241).
 - Minor and patch updates to the Python and web packages, including FastAPI, Starlette, uvicorn, urllib3 (GHSA-rhw4-jf8v-p749), Radix and Vite.
+- cryptography 51, used to encrypt saved secrets and make the self-signed certificate.
 
 ## [2026.12.5] - 2026-12-22
 

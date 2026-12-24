@@ -20,7 +20,7 @@ The direct runtime dependencies in `pyproject.toml`, including the `db` extra, w
 |---|---|---|
 | `apscheduler` | 3.11.4 | MIT |
 | `beautifulsoup4` | 4.15.0 | MIT |
-| `cryptography` | 50.0.2 | Apache-2.0 OR BSD-3-Clause |
+| `cryptography` | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
 | `fastapi` | 0.168.4 | MIT |
 | `ingredient-parser-nlp` | 2.10.0 | MIT |
 | `json-repair` | 0.64.10 | MIT |

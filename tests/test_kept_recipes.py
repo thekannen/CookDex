@@ -116,14 +116,77 @@ def test_library_hides_kept_recipes_until_they_change(tmp_path, monkeypatch):
         assert client.get("/cookdex/api/v1/library").json()["kept"] == {}
 
 
-def test_jobs_get_the_kept_list(tmp_path):
-    from cookdex.webui_server import kept
+def _state(tmp_path):
     from cookdex.webui_server.state import StateStore
 
     state = StateStore(tmp_path / "state.db")
     state.initialize([])
+    return state
+
+
+def test_jobs_get_the_kept_list(tmp_path):
+    from cookdex.webui_server import kept
+
+    state = _state(tmp_path)
     kept.keep(state, [{"slug": "a", "name": "A", "kind": "junk", "updated_at": "t1"}], "admin")
     assert kept.job_env(state) == {"a": "t1"}
+
+
+def _reported(tmp_path, monkeypatch, kept, recipes):
+    """What a job that read *recipes* reports for this kept list."""
+    from cookdex.reporting import RESULT_PATH_ENV, read_results
+
+    path = tmp_path / "tidy.jsonl"
+    path.unlink(missing_ok=True)
+    monkeypatch.setenv(RESULT_PATH_ENV, str(path))
+    monkeypatch.setenv(kept_recipes.ENV_KEY, json.dumps(kept))
+    assert kept_recipes.load_and_tidy(recipes) == kept
+    return [item for entry in read_results(path) for item in entry["items"]]
+
+
+def test_a_job_reports_kept_recipes_that_are_gone_or_have_no_stamp(tmp_path, monkeypatch):
+    recipes = [{"slug": "soup", "updatedAt": "t2"}, {"slug": "stew", "updatedAt": "t2"}, {"slug": "toast", "updatedAt": "t2"}]
+    assert _reported(tmp_path, monkeypatch, {"soup": "t1", "stew": "", "cake": "t1"}, recipes) == [
+        {"slug": "stew", "updated_at": "t2"}, {"slug": "cake", "gone": True},
+    ]
+    assert _reported(tmp_path, monkeypatch, {"soup": "t1"}, recipes) == []
+    # None of them there: another Mealie, or an empty answer, not a clear-out.
+    assert _reported(tmp_path, monkeypatch, {"cake": "t1", "pie": ""}, recipes) == []
+    assert _reported(tmp_path, monkeypatch, {"soup": "t1"}, []) == []
+
+
+def test_tidying_changes_only_what_was_reported(tmp_path):
+    from cookdex.webui_server import kept
+
+    state = _state(tmp_path)
+    kept.keep(state, [{"slug": "soup", "updated_at": "t1"}, {"slug": "stew"}, {"slug": "cake", "updated_at": "t1"}], "admin")
+    kept.tidy(state, [
+        {"slug": "stew", "updated_at": "t2"}, {"slug": "cake", "gone": True},
+        {"slug": "soup", "updated_at": "t9"},  # kept again, with a stamp, while the job ran
+        {"slug": "pie", "updated_at": "t2"},  # forgotten while the job ran
+    ])
+    assert kept.job_env(state) == {"soup": "t1", "stew": "t2"}
+    assert kept.all_kept(state)["stew"]["by"] == "admin"
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_finished_run_tidies_the_list_and_hides_the_report(tmp_path, monkeypatch, broken):
+    from cookdex.webui_server import kept
+    from cookdex.webui_server.runner import RunQueueManager
+
+    state = _state(tmp_path)
+    kept.keep(state, [{"slug": "soup", "updated_at": "t1"}, {"slug": "cake", "updated_at": "t1"}], "admin")
+    state.create_run("r1", "clean-recipes", {"dry_run": True}, "admin", None, "r1.log")
+    entries = [
+        {"source": "x", "kind": kept_recipes.TIDY_KIND, "items": [{"slug": "cake", "gone": True}]},
+        {"source": "x", "summary": {"Total": 1}},
+    ]
+    (tmp_path / "r1.result.jsonl").write_text("\n".join(map(json.dumps, entries)), encoding="utf-8")
+    if broken:  # the run's own results still count
+        monkeypatch.setattr(kept, "tidy", lambda *_: 1 / 0)
+    runner = RunQueueManager(state, None, dict, tmp_path)
+    assert runner.ingest_results("r1") == state.get_run_results("r1") == [entries[1]]
+    assert set(kept.all_kept(state)) == ({"soup", "cake"} if broken else {"soup"})
 
 
 def test_a_reviewed_rename_skips_a_recipe_left_as_is_since(tmp_path, monkeypatch):
@@ -159,10 +222,8 @@ def test_two_clicks_at_once_both_count(tmp_path, monkeypatch, action):
     from threading import Barrier, BrokenBarrierError, Thread
 
     from cookdex.webui_server import kept
-    from cookdex.webui_server.state import StateStore
 
-    state = StateStore(tmp_path / "state.db")
-    state.initialize([])
+    state = _state(tmp_path)
     slugs = ("pancakes", "waffles")
     if action == "keep":
         expected = set(slugs)

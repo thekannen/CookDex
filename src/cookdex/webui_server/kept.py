@@ -54,6 +54,20 @@ def forget(state: StateStore, slugs: Iterable[str]) -> int:
     return removed
 
 
+def tidy(state: StateStore, items: Iterable[dict[str, Any]]) -> None:
+    """Apply what a job found (see cookdex.kept_recipes.load_and_tidy): drop
+    recipes that are gone, and fill in missing stamps."""
+    with _LOCK:
+        kept = all_kept(state)
+        for item in items:
+            slug = str(item.get("slug") or "")
+            if item.get("gone"):
+                kept.pop(slug, None)
+            elif slug in kept and not kept[slug]["updated_at"]:
+                kept[slug]["updated_at"] = normalize_stamp(item.get("updated_at"))
+        state.set_document(_DOC_KEY, kept)
+
+
 def job_env(state: StateStore) -> dict[str, str]:
     """What a job needs: each kept slug and when the recipe last changed."""
     return {slug: str(entry.get("updated_at") or "") for slug, entry in all_kept(state).items()}

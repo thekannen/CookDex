@@ -4,8 +4,13 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The "Leave as is" list keeps itself up to date** — recipes that are no longer in Mealie drop off it after a cleanup or its preview, and one saved without a "last changed" time gets one, so it's checked again after you edit it (#225).
+
 ### Internal
 
+- One CI job tests the exact package versions the Docker image installs, and web app tests no longer write run logs into the repo (#241).
 - Minor and patch updates to the Python and web packages, including FastAPI, Starlette, uvicorn, urllib3 (GHSA-rhw4-jf8v-p749), Radix and Vite.
 
 ## [2026.12.5] - 2026-12-22

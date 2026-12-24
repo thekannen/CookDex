@@ -128,6 +128,31 @@ add_key_volume() {
   fi
 }
 
+# Whether the key can really forward to the database port. The login alone
+# doesn't tell: some systems (Alpine) turn forwarding off for everyone.
+check_forwarding() {
+  local target="$1" said
+  # Keeps what ssh says and drops what the database sends.
+  if said="$(ssh -i "$KEY_PATH" -o BatchMode=yes -o ConnectTimeout=5 -W "localhost:$DB_PORT" "$target" \
+    2>&1 >/dev/null </dev/null)"; then
+    ok "The key can reach port $DB_PORT"
+    return 0
+  fi
+  case "$said" in
+    *"administratively prohibited"*)
+      err "$target can log in, but the SSH server there doesn't allow forwarding, which the tunnel needs."
+      echo "      On the Mealie host, set this in /etc/ssh/sshd_config, restart the SSH server, then run this script again:"
+      echo "      AllowTcpForwarding yes"
+      return 1
+      ;;
+    *"open failed"*)
+      warn "Forwarding is allowed, but nothing answers on localhost:$DB_PORT there. Check that Mealie's database"
+      echo "      is running and that its port is published on the Mealie host."
+      ;;
+    *) warn "Couldn't check that the key can reach port $DB_PORT: ${said:-ssh gave no reason}" ;;
+  esac
+}
+
 # tests/test_setup_db_tunnel.py sources the script for the functions above.
 if [ "${COOKDEX_TUNNEL_FUNCTIONS_ONLY:-}" = 1 ]; then
   return 0
@@ -239,6 +264,7 @@ else
   err "SSH verification failed. Check that the key was copied correctly."
   exit 1
 fi
+check_forwarding "$SSH_USER@$MEALIE_HOST" || exit 1
 
 # ── Step 3: Volume mount ────────────────────────────────────────
 step "3/5: Docker Volume Mount"

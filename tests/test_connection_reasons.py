@@ -29,6 +29,7 @@ def _named(name: str, base: type[BaseException] = Exception) -> type[BaseExcepti
         (_named("PasswordRequiredException")("Private key file is encrypted"), "can't be used"),
         (_named("AuthenticationException")("Authentication failed."), "refused the login"),
         (_named("NoValidConnectionsError")("Unable to connect to port 22"), "Couldn't reach the SSH host"),
+        (_named("SSHException")("Error reading SSH protocol banner"), "wait a minute"),
         (socket.gaierror(8, "nodename nor servname provided"), "Couldn't reach"),
         (_named("BaseSSHTunnelForwarderError")("Could not establish session to SSH gateway"), "Detect says which"),
     ],

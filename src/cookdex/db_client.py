@@ -223,6 +223,78 @@ class SSHHostUnreachableError(Exception):
     """The SSH host didn't answer."""
 
 
+class SSHConnectionDroppedError(Exception):
+    """The SSH host ended the connection before a login could be tried."""
+
+
+class SSHForwardingRefusedError(Exception):
+    """The login worked, but the SSH host won't forward to the database's address."""
+
+
+class DatabasePortClosedError(Exception):
+    """The SSH host tried to reach the database, and nothing answered."""
+
+
+SSH_CONNECT_TIMEOUT = 10.0
+
+
+def _connect_ssh_host(ssh_host: str, port: int = 22) -> socket.socket:
+    """Connect with a time limit: paramiko and sshtunnel would wait as long as the OS does."""
+    try:
+        return socket.create_connection((ssh_host, port), timeout=SSH_CONNECT_TIMEOUT)
+    except OSError as exc:
+        raise SSHHostUnreachableError(f"Couldn't reach '{ssh_host}'.") from exc
+
+
+class _ConnectedSocket(socket.socket):
+    """A connected socket for sshtunnel, which calls connect() on any it is given."""
+
+    def connect(self, _address: Any) -> None:
+        return None
+
+
+def _tunnel_class() -> Any:
+    """sshtunnel's forwarder, with a time limit on its connect and a reason when it fails.
+
+    sshtunnel logs why it couldn't connect and then raises one general error.
+    The errors raised here are ones it doesn't catch, so they reach the caller
+    without a second connection to ask again: OpenSSH 9.8+ counts connections
+    that don't log in against the client's address (PerSourcePenalties).
+    """
+    import paramiko  # type: ignore[import]
+    from sshtunnel import SSHTunnelForwarder  # type: ignore[import]
+
+    class Tunnel(SSHTunnelForwarder):
+        def _get_transport(self) -> Any:
+            if self.ssh_proxy:  # a ProxyCommand from ~/.ssh/config makes its own connection
+                return super()._get_transport()
+            sock = _connect_ssh_host(self.ssh_host, self.ssh_port)
+            self.ssh_proxy = _ConnectedSocket(fileno=sock.detach())
+            try:
+                return super()._get_transport()
+            finally:
+                self.ssh_proxy = None
+
+        def _connect_to_gateway(self) -> None:
+            try:
+                super()._connect_to_gateway()
+            except (paramiko.SSHException, OSError, EOFError) as exc:
+                transport = getattr(self, "_transport", None)
+                if transport is not None:
+                    transport.close()
+                reason = str(exc).lower()
+                if "bad host key" in reason or "no acceptable host key" in reason:
+                    # Only the trusted key's type is asked for, so a host with other types has none to show.
+                    raise HostKeyChangedError(f"Host key for '{self.ssh_host}' has changed.") from exc
+                if "protocol banner" in reason or isinstance(exc, (EOFError, ConnectionError)):
+                    raise SSHConnectionDroppedError(f"'{self.ssh_host}' ended the connection before the login.") from exc
+                raise
+            if not self.is_active:  # sshtunnel keeps a refused login to itself
+                raise SSHLoginRefusedError(f"'{self.ssh_host}' refused the login.")
+
+    return Tunnel
+
+
 def host_key_fingerprint(key: Any) -> str:
     """The key's SHA256 fingerprint, written as ssh-keygen -l shows it."""
     import base64
@@ -274,33 +346,23 @@ def check_or_trust_host_key(ssh_host: str, key: Any) -> bool:
     return False
 
 
-def _server_host_key(
-    ssh_host: str, *, port: int = 22, timeout: float = 10.0, key_types: tuple[str, ...] = ()
-) -> Any:
+def _server_host_key(ssh_host: str, *, port: int = 22) -> Any:
     """The key *ssh_host* shows, read in a key exchange that never logs in.
 
     OpenSSH 9.8+ counts a connection that doesn't log in against the
     client's address (PerSourcePenalties), so the tunnel calls this only
-    on first use and once to explain a failed connect, never on every run.
+    on first use, never on every run.
     """
     import paramiko  # type: ignore[import]
 
-    # Connected here so the connect has a timeout too; paramiko's own
-    # Transport((host, port)) would wait as long as the OS does.
-    sock = socket.create_connection((ssh_host, port), timeout=timeout)
+    sock = _connect_ssh_host(ssh_host, port)
     try:
         transport = paramiko.Transport(sock)
     except Exception:
         sock.close()
         raise
     try:
-        if key_types:  # ask for the key type CookDex has, as the tunnel does
-            # An RSA key is stored as "ssh-rsa", but paramiko 5 only knows its signature types.
-            signature_types = {"ssh-rsa": ("rsa-sha2-512", "rsa-sha2-256")}
-            transport.get_security_options().key_types = [
-                name for kind in key_types for name in signature_types.get(kind, (kind,))
-            ]
-        transport.start_client(timeout=timeout)
+        transport.start_client(timeout=SSH_CONNECT_TIMEOUT)
         return transport.get_remote_server_key()
     finally:
         transport.close()
@@ -328,29 +390,27 @@ def tunnel_host_key(ssh_host: str) -> Any:
     return key
 
 
-def explain_tunnel_failure(ssh_host: str, exc: BaseException) -> None:
-    """After a tunnel failed: raise the reason, when it can be told.
+def explain_forwarding_failure(tunnel: Any, config: DBConfig, exc: BaseException) -> None:
+    """After the database didn't answer through an open tunnel: raise the reason, when it can be told.
 
-    sshtunnel only says it couldn't connect, so one key exchange tells a
-    changed key, a refused login and a host that's down apart. Returns
-    quietly when the failure was something else, such as an unusable key file.
+    The database driver only sees its connection close. Asking for the same
+    forward once more, over the login already made, gives SSH's own answer.
     """
-    stored_keys = _stored_host_keys(ssh_host)
-    no_session = type(exc).__name__ == "BaseSSHTunnelForwarderError"
+    if "fatal:" in str(exc).lower():
+        return  # the database itself answered
+    import paramiko  # type: ignore[import]
+
     try:
-        shown = _server_host_key(ssh_host, key_types=tuple(stored_keys))
-    except OSError:
-        if no_session:
-            raise SSHHostUnreachableError(f"Couldn't reach '{ssh_host}'.") from exc
-        return
+        tunnel._transport.open_channel(
+            "direct-tcpip", (config.host, int(config.port)), ("127.0.0.1", 0), timeout=3
+        ).close()
+    except paramiko.ChannelException as refused:
+        if refused.code == paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED:
+            raise SSHForwardingRefusedError("The SSH host won't forward to the database.") from exc
+        if refused.code == paramiko.OPEN_FAILED_CONNECT_FAILED:
+            raise DatabasePortClosedError("Nothing answered at the database's address.") from exc
     except Exception:
-        return
-    stored = stored_keys.get(shown.get_name())
-    if stored is not None and stored != shown:
-        raise HostKeyChangedError(f"Host key for '{ssh_host}' has changed.") from exc
-    if stored is not None and no_session:
-        # The host answered with the right key, so what's left is the login.
-        raise SSHLoginRefusedError(f"'{ssh_host}' refused the login.") from exc
+        return  # no answer, or the login is gone: the driver's own error stands
 
 
 def describe_connection_error(exc: BaseException, *, ssh: str = "", database: str = "") -> str:
@@ -381,6 +441,22 @@ def describe_connection_error(exc: BaseException, *, ssh: str = "", database: st
         return f"The SSH key file can't be used{via}: it isn't a private key CookDex can read, or it has a passphrase."
     if names & {"AuthenticationException", "SSHLoginRefusedError"} or ("authentication failed" in text and "password authentication" not in text):
         return f"The SSH host refused the login{via}. Check the user, and that the key is in its authorized_keys."
+    if "SSHConnectionDroppedError" in names or "protocol banner" in text:
+        return (
+            f"The SSH host ended the connection before the login{via}. Newer SSH servers do this for a while after "
+            "several refused logins: wait a minute, then try again. If it goes on, check the SSH server's log."
+        )
+    if "SSHForwardingRefusedError" in names:
+        return (
+            f"The SSH login worked, but the host won't forward to {database or 'the database'}. Check that its "
+            "sshd_config has AllowTcpForwarding yes, and that the key may reach this address: "
+            "the setup script's key only reaches localhost:5432."
+        )
+    if "DatabasePortClosedError" in names:
+        return (
+            f"The SSH login worked, but nothing answered at {database or 'the database'}. Check the database's address "
+            "and port as seen from the SSH host, and that it is running."
+        )
     if "SSHHostUnreachableError" in names:
         return f"Couldn't reach the SSH host{via}. Check the address and port, and that it is running."
     if "password authentication failed" in text:
@@ -438,8 +514,12 @@ class DBWrapper:
                     password=config.password,
                     connect_timeout=10,
                 )
-            except Exception:
-                self.close()
+            except Exception as exc:
+                try:
+                    if self._tunnel is not None:
+                        explain_forwarding_failure(self._tunnel, config, exc)
+                finally:
+                    self.close()
                 raise
             self.conn.autocommit = False
         else:
@@ -464,7 +544,7 @@ class DBWrapper:
             return pg_host, pg_port
 
         try:
-            from sshtunnel import SSHTunnelForwarder  # type: ignore[import]
+            tunnel_class = _tunnel_class()
         except ImportError as exc:
             raise RuntimeError(
                 "sshtunnel is required for auto SSH tunnel.  "
@@ -488,7 +568,7 @@ class DBWrapper:
         print(f"[db] Opening SSH tunnel -> {ssh_user}@{ssh_host} -> {pg_host}:{pg_port}", flush=True)
         print(f"[db] SSH key: {ssh_key} (exists={os.path.isfile(ssh_key)})", flush=True)
 
-        tunnel = SSHTunnelForwarder(
+        tunnel = tunnel_class(
             ssh_host,
             ssh_username=ssh_user,
             ssh_pkey=ssh_key,
@@ -500,11 +580,7 @@ class DBWrapper:
             ssh_host_key=host_key,
             set_keepalive=10,
         )
-        try:
-            tunnel.start()
-        except Exception as exc:
-            explain_tunnel_failure(ssh_host, exc)
-            raise
+        tunnel.start()
         self._tunnel = tunnel
         print(f"[db] Tunnel up on localhost:{tunnel.local_bind_port}", flush=True)
         return "127.0.0.1", tunnel.local_bind_port

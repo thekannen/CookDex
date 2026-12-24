@@ -8,9 +8,9 @@ The web app bundles these fonts through [Fontsource](https://fontsource.org). Th
 
 | Font | Package | Version | License | Copyright |
 |---|---|---|---|---|
-| Inter | `@fontsource-variable/inter` | 5.3.0 | OFL-1.1 | Copyright 2016 The Inter Project Authors ([rsms/inter](https://github.com/rsms/inter)) |
-| Bricolage Grotesque | `@fontsource/bricolage-grotesque` | 5.3.0 | OFL-1.1 | Copyright 2022 The Bricolage Grotesque Project Authors ([ateliertriay/bricolage](https://github.com/ateliertriay/bricolage)) |
-| Cascadia Code | `@fontsource/cascadia-code` | 5.3.0 | OFL-1.1 | Copyright Microsoft Corporation ([microsoft/cascadia-code](https://github.com/microsoft/cascadia-code)). Fontsource's package names "Google Inc." in its license file; Microsoft is the upstream author. |
+| Inter | `@fontsource-variable/inter` | 5.3.2 | OFL-1.1 | Copyright 2016 The Inter Project Authors ([rsms/inter](https://github.com/rsms/inter)) |
+| Bricolage Grotesque | `@fontsource/bricolage-grotesque` | 5.3.2 | OFL-1.1 | Copyright 2022 The Bricolage Grotesque Project Authors ([ateliertriay/bricolage](https://github.com/ateliertriay/bricolage)) |
+| Cascadia Code | `@fontsource/cascadia-code` | 5.3.1 | OFL-1.1 | Copyright Microsoft Corporation ([microsoft/cascadia-code](https://github.com/microsoft/cascadia-code)). Fontsource's package names "Google Inc." in its license file; Microsoft is the upstream author. |
 
 ## Python packages
 
@@ -18,32 +18,32 @@ The direct runtime dependencies in `pyproject.toml`, including the `db` extra, w
 
 | Package | Version | License |
 |---|---|---|
-| `apscheduler` | 3.11.3 | MIT |
+| `apscheduler` | 3.11.4 | MIT |
 | `beautifulsoup4` | 4.15.0 | MIT |
-| `cryptography` | 50.0.2 | Apache-2.0 OR BSD-3-Clause |
-| `fastapi` | 0.165.0 | MIT |
+| `cryptography` | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
+| `fastapi` | 0.168.4 | MIT |
 | `ingredient-parser-nlp` | 2.10.0 | MIT |
-| `json-repair` | 0.64.9 | MIT |
+| `json-repair` | 0.64.10 | MIT |
 | `langdetect` | 1.0.9 | Apache-2.0 (its license and notice files; the package metadata also says MIT) |
 | `lark` | 1.3.1 | MIT |
-| `lxml` | 6.2.0 | BSD-3-Clause |
+| `lxml` | 6.2.1 | BSD-3-Clause |
 | `paramiko` (`db` extra) | 5.1.0 | LGPL-2.1 |
 | `psycopg2-binary` (`db` extra) | 2.9.13 | LGPL-3.0-or-later, with an OpenSSL linking exception |
 | `pydantic` | 2.14.4 | MIT |
 | `python-dotenv` | 1.2.4 | BSD-3-Clause |
-| `python-slugify` | 9.2.0 | MIT |
-| `PyYAML` | 6.0.4 | MIT |
-| `rapidfuzz` | 3.14.6 | MIT |
+| `python-slugify` | 9.2.1 | MIT |
+| `PyYAML` | 6.0.5 | MIT |
+| `rapidfuzz` | 4.0.1 | MIT |
 | `recipe-scrapers` | 15.14.0 | MIT |
 | `requests` | 2.34.2 | Apache-2.0 |
 | `sshtunnel` (`db` extra) | 0.5.1 | MIT |
-| `starlette` | 1.10.0 | BSD-3-Clause |
+| `starlette` | 1.11.2 | BSD-3-Clause |
 | `text-unidecode` | 1.3 | Dual: Artistic License, or GPL version 2 or later |
 | `titlecase` | 2.4.1 | MIT |
 | `tzdata` | 2026.6 | Apache-2.0 |
 | `tzlocal` | 5.4.5 | MIT |
-| `urllib3` | 2.8.0 | MIT |
-| `uvicorn` | 0.55.0 | BSD-3-Clause |
+| `urllib3` | 2.8.1 | MIT |
+| `uvicorn` | 0.58.0 | BSD-3-Clause |
 | `w3lib` | 2.6.0 | BSD-3-Clause |
 
 Two of these are LGPL: `psycopg2-binary` and `paramiko`. Both are used only for the direct database connection. `text-unidecode` lets you choose between the Artistic License and the GPL.
@@ -54,8 +54,8 @@ The `dependencies` in `web/package.json`, other than the fonts above. The versio
 
 | Package | Version | License |
 |---|---|---|
-| `@radix-ui/react-dialog` | 1.3.1 | MIT |
-| `@tanstack/react-query` | 5.108.4 | MIT |
+| `@radix-ui/react-dialog` | 1.3.6 | MIT |
+| `@tanstack/react-query` | 5.108.9 | MIT |
 | `date-fns` | 4.4.0 | MIT |
 | `react` | 18.3.1 | MIT |
 | `react-dom` | 18.3.1 | MIT |

@@ -98,7 +98,7 @@ export function withoutKept(collected, kept) {
   const covered = (item) => {
     if (!Object.prototype.hasOwnProperty.call(kept, item.slug)) return false;
     const marked = kept[item.slug];
-    return !marked || !item.updated_at || marked === item.updated_at;
+    return !marked || !item.updated_at || item.updated_at <= marked;
   };
   const deleteGroups = {};
   for (const [group, items] of Object.entries(collected.deleteGroups)) deleteGroups[group] = items.filter((item) => !covered(item));

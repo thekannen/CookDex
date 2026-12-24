@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import importlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+
+from cookdex.webui_server import settings
 
 BASE = "/cookdex/api/v1"
 CSRF = {"X-Requested-With": "XMLHttpRequest"}
@@ -60,6 +63,10 @@ def make_app(tmp_path: Path, monkeypatch, **env: str | None):
             monkeypatch.delenv(key, raising=False)
         else:
             monkeypatch.setenv(key, value)
+    # Run logs normally go to the repo's logs/ folder. Patched before the reload
+    # below, so the app imports this version.
+    load_settings = settings.load_webui_settings
+    monkeypatch.setattr(settings, "load_webui_settings", lambda: replace(load_settings(), logs_dir=tmp_path / "logs"))
     app_module = importlib.import_module("cookdex.webui_server.app")
     importlib.reload(app_module)
     return app_module.create_app(), config_root

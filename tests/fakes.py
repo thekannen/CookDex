@@ -30,6 +30,8 @@ class FakeResponse:
 class FakeMealie:
     """Recipes held by slug. Records every delete, and the last patch sent to each address."""
 
+    base_url = "http://mealie.test/api"
+
     def __init__(self, recipes=()) -> None:
         self.recipes = {r["slug"]: r for r in recipes}
         self.deleted: list[str] = []
@@ -40,6 +42,9 @@ class FakeMealie:
 
     def get_recipe(self, slug):
         return dict(self.recipes[slug])
+
+    def recipe_exists(self, slug):
+        return slug in self.recipes
 
     def delete_recipe(self, slug):
         self.deleted.append(slug)

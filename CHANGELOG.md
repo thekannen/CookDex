@@ -4,6 +4,30 @@ All notable changes to CookDex are documented here.
 
 ## [Unreleased]
 
+## [2026.12.6] - 2026-12-24
+
+"Leave as is" that lasts, and clearer database tunnel errors: published as `latest` and `v2026.12.6`. Upgrading needs nothing from you.
+
+### Fixed
+
+- **The "Leave as is" list keeps itself up to date** — recipes that are no longer in Mealie drop off it after a cleanup or its preview (for choices made from this version on), and one saved without a "last changed" time gets one, so it's checked again after you edit it (#225).
+- **"Leave as is" survives CookDex's own edits** — tagging a recipe, tidying its yield or parsing its ingredients no longer puts it back up for review. Your own edits in Mealie still do (#225).
+- **Clearer reasons when the database tunnel doesn't work** — CookDex now says when the SSH host doesn't allow forwarding, when nothing answers on the database port, when the host's key is of a new type, and when the host is refusing connections for a while after failed logins (#240).
+- **A Mealie host that's switched off is noticed in 10 seconds**, not over a minute, when connecting over SSH (#240).
+- **The tunnel setup script checks that forwarding works**, so it no longer reports success on a host that has it turned off (#240).
+- **A master key you set yourself keeps working after updates** — cryptography 51 reads some keys differently, such as those from `openssl rand -base64 32`, which would have left saved secrets unreadable. CookDex now reads them the same way whatever the version. Keys CookDex made for itself were never affected.
+
+### Internal
+
+- RapidFuzz 4, used to spot near-duplicate foods and match parsed ingredients to Mealie's. It finds the same matches as before.
+- One CI job tests the exact package versions the Docker image installs, and web app tests no longer write run logs into the repo (#241).
+- Minor and patch updates to the Python and web packages, including FastAPI, Starlette, uvicorn, urllib3 (GHSA-rhw4-jf8v-p749), Radix and Vite.
+- cryptography 51, used to encrypt saved secrets and make the self-signed certificate.
+
+## [2026.12.6-beta.1] - 2026-12-24
+
+Published as `beta` and `v2026.12.6-beta.1` only. The same changes as 2026.12.6 above.
+
 ## [2026.12.5] - 2026-12-22
 
 Connect Mealie by signing in: published as `latest` and `v2026.12.5`. Upgrading needs nothing from you.

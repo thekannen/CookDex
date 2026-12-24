@@ -29,6 +29,9 @@ def _named(name: str, base: type[BaseException] = Exception) -> type[BaseExcepti
         (_named("PasswordRequiredException")("Private key file is encrypted"), "can't be used"),
         (_named("AuthenticationException")("Authentication failed."), "refused the login"),
         (_named("NoValidConnectionsError")("Unable to connect to port 22"), "Couldn't reach the SSH host"),
+        (_named("SSHException")("Error reading SSH protocol banner"), "wait a minute"),
+        (_named("SSHForwardingRefusedError")("no"), "AllowTcpForwarding yes"),
+        (_named("DatabasePortClosedError")("no"), "nothing answered at the database"),
         (socket.gaierror(8, "nodename nor servname provided"), "Couldn't reach"),
         (_named("BaseSSHTunnelForwarderError")("Could not establish session to SSH gateway"), "Detect says which"),
     ],
@@ -36,7 +39,7 @@ def _named(name: str, base: type[BaseException] = Exception) -> type[BaseExcepti
 def test_ssh_refusals_are_explained(exc: BaseException, expected: str) -> None:
     reason = describe_connection_error(exc, ssh="cookdex@mealie.lan")
     assert expected in reason
-    assert "cookdex@mealie.lan" in reason or "Detect" in reason
+    assert "cookdex@mealie.lan" in reason or "Detect" in reason or "The SSH login worked" in reason
 
 
 def test_database_refusals_are_explained_without_the_url() -> None:

@@ -44,6 +44,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from . import kept_recipes
 from .api_client import MealieApiClient
 from .atomic_write import atomic_write_text
 from .config import env_or_config, resolve_repo_path, to_bool
@@ -305,7 +306,7 @@ class YieldNormalizer:
 
         def _patch(action: YieldAction) -> tuple[YieldAction, bool, str]:
             try:
-                self.client.patch_recipe(action.slug, action.payload)
+                kept_recipes.patch_recipe(self.client, action.slug, action.payload)
                 return action, True, ""
             except Exception as exc:
                 return action, False, str(exc)

@@ -16,12 +16,13 @@ from uuid import uuid4
 
 from ..config import REPO_ROOT
 from ..deleted_recipes import RUN_ID_ENV, TRIGGERED_BY_ENV
+from ..kept_recipes import PATH_ENV_KEY as KEPT_PATH_ENV_KEY, TIDY_KIND
 from ..mealie_backup import backup_timeout_seconds
 from ..mealie_slots import LANE_ENV, SLOTS_DIR_ENV
 from ..reporting import PROGRESS_PREFIX, RESULT_PATH_ENV, read_results
 from .env_catalog import DEFAULT_MAX_RUN_DURATION_SECONDS, MAX_RUN_DURATION_SECONDS_CAP
 from .run_grading import grade_run
-from . import lanes
+from . import kept, lanes
 from .state import StateStore, utc_now_iso
 from .tasks import WORKFLOW_TASK, TaskRegistry
 
@@ -130,6 +131,7 @@ class RunQueueManager:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._ingest_leftovers()
         self._thread = Thread(target=self._dispatch_loop, daemon=True, name="webui-runner")
         self._thread.start()
 
@@ -342,13 +344,47 @@ class RunQueueManager:
             path = self._result_path(run_id)
             if not path.exists():
                 return self.state.get_run_results(run_id)
-            results = read_results(path)
+            recorded = read_results(path)
+            # Kept-list upkeep isn't something the run did, so it isn't shown with it.
+            results = [entry for entry in recorded if entry.get("kind") != TIDY_KIND]
             self.state.set_run_results(run_id, results)
+            tidy_items = [item for entry in recorded if entry.get("kind") == TIDY_KIND for item in entry["items"]]
+            if tidy_items:
+                try:
+                    kept.tidy(self.state, tidy_items)
+                except Exception:
+                    # The file stays, so this is tried again (see _ingest_leftovers).
+                    logger.exception("run %s: couldn't tidy the kept list", run_id)
+                    return results
             try:
                 path.unlink()
             except OSError:
                 pass
             return results
+
+    def _ingest_leftovers(self) -> None:
+        """Take in result files of runs that are over: CookDex stopped during the
+        run, or couldn't save what it reported. Without them, a recipe left as is
+        that the run tagged would count as changed."""
+        with self._cond:
+            running = set(self._running)
+
+        def age(path: Path) -> float:
+            try:
+                return path.stat().st_mtime
+            except OSError:  # taken in by another thread just now
+                return 0.0
+
+        for path in sorted(self.logs_dir.glob("*.result.jsonl"), key=age):
+            run_id = path.name.removesuffix(".result.jsonl")
+            if run_id not in running:
+                try:
+                    if self.state.job_may_be_running(run_id):
+                        continue
+                    self.ingest_results(run_id)
+                    self._kept_path(run_id).unlink(missing_ok=True)
+                except Exception:
+                    logger.exception("run %s failed while storing its results", run_id)
 
     def read_log(self, run_id: str, max_bytes: int = 200_000) -> str:
         record = self.state.get_run(run_id)
@@ -478,9 +514,7 @@ class RunQueueManager:
         env.update(execution.env)
         # Recipes someone chose to leave as they are; cleanup jobs skip them.
         # Passed as a file: a long list overflows an environment variable.
-        from . import kept
-        from ..kept_recipes import PATH_ENV_KEY as KEPT_PATH_ENV_KEY
-
+        self._ingest_leftovers()
         kept_path = self._kept_path(run_id)
         kept_path.write_text(json.dumps(kept.job_env(self.state)), encoding="utf-8")
         env[KEPT_PATH_ENV_KEY] = str(kept_path)

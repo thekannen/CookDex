@@ -1,6 +1,8 @@
 """Settings saves, stored keys and secrets: T14, B17, S2, S10, B32."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,6 +16,7 @@ from fastapi.testclient import TestClient
 from cookdex.webui_server import settings as webui_settings
 from cookdex.webui_server.env_catalog import ENV_VAR_SPECS
 from cookdex.webui_server.routers import settings_api
+from cookdex.webui_server.security import SecretCipher
 from tests.webapp import BASE, OWNER, make_app
 from tests.webapp import CSRF as _CSRF
 from tests.webapp import login_as as login
@@ -223,3 +226,17 @@ def test_key_files_are_created_owner_only(tmp_path: Path, monkeypatch: pytest.Mo
     assert modes[".master_key"] == 0o600 and modes[key_path.name] == 0o600
     assert master_key_path.stat().st_mode & 0o777 == 0o600
     assert key_path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("typed, is_key", [("+/v7" * 10 + "+/s=", True), ("-_v7" * 10 + "-_s=", True), ("-_v7" * 10 + "-_s", False),
+                                           ("-_v7 " * 10 + "-_s=", True), ("'" + "-_v7" * 10 + "-_s='", True)])
+def test_a_master_key_is_read_the_same_whatever_the_library_accepts(typed: str, is_key: bool) -> None:
+    """cryptography 51 refuses the first and accepts the last, the other way round from 50.
+
+    A key read differently after an upgrade can't decrypt the secrets saved with it.
+    """
+    key = webui_settings._normalize_fernet_key(typed)
+    derived = base64.urlsafe_b64encode(hashlib.sha256(typed.encode()).digest())
+    assert key == (typed if is_key else derived.decode())  # kept as typed: it also signs Discover's terms acceptance
+    saved = Fernet(b"-_v7" * 10 + b"-_s=" if is_key else derived).encrypt(b"token").decode()
+    assert SecretCipher(key).decrypt(saved) == "token"

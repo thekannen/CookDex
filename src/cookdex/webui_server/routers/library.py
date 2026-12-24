@@ -415,7 +415,8 @@ def keep_recipes(
     services: Services = Depends(require_services),
 ) -> dict[str, Any]:
     """Leave these recipes as they are: cleanups skip them until they change in Mealie."""
-    added = kept_store.keep(services.state, [item.model_dump() for item in payload.items], str(session["username"]))
+    mealie_url = str(build_runtime_env(services.state, services.cipher).get("MEALIE_URL") or "")
+    added = kept_store.keep(services.state, [item.model_dump() for item in payload.items], str(session["username"]), mealie_url)
     return {"kept": added}
 
 

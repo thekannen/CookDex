@@ -337,6 +337,18 @@ def test_one_failed_yield_update_keeps_the_others(mealie_db, monkeypatch):
     assert rows == {"first": "4 servings", "bad": None, "last": "6 servings"}
 
 
+def test_database_writes_leave_a_recipes_changed_time_alone(mealie_db, monkeypatch):
+    """A recipe kept with "Leave as is" stays kept until its changed time moves (see kept_recipes.own_edit)."""
+    home = mealie_db.group("Home")
+    recipe = mealie_db.recipe(home, "chili", update_at="2026-12-01 10:00:00")
+    changed = "SELECT update_at FROM recipes WHERE slug = 'chili'"
+    before = mealie_db.sql(changed)
+    with mealie_db.client(home, monkeypatch) as db:
+        db.bulk_update_yield([{"recipe_id": recipe, "recipe_servings": 8.0}])
+        assert db.link_tag(recipe, db.ensure_tag("Dinner", home, dry_run=False), dry_run=False)
+    assert mealie_db.sql(changed) == before and before[0][0]
+
+
 def test_yield_update_by_api_recipe_id_and_group_scope(mealie_db, monkeypatch):
     home, other = mealie_db.group("Home"), mealie_db.group("Neighbours")
     mine = mealie_db.recipe(home, "chili")

@@ -570,6 +570,12 @@ def test_owner_confirmed_live_run_does_not_change_task_policy(make_app):
         assert schedule.status_code == 403
 
 
+def test_app_tests_keep_run_logs_out_of_the_repo(make_app, tmp_path: Path):
+    app, _ = make_app()
+    with TestClient(app):
+        assert app.state.services.settings.logs_dir.is_relative_to(tmp_path)
+
+
 def test_master_key_auto_generated(make_app, tmp_path: Path):
     """When MO_WEBUI_MASTER_KEY is unset, a key file is auto-generated next to the state DB."""
     db_path = tmp_path / "db" / "state.db"

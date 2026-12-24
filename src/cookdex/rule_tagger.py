@@ -53,6 +53,7 @@ from typing import Any, Callable, Optional
 
 import requests as _requests
 
+from . import kept_recipes
 from .api_client import MealieApiClient
 from .config import preview_only, resolve_mealie_api_key, resolve_mealie_url
 from .db_client import MealieDBClient, db_fallback_warning, is_db_enabled, wants_db
@@ -382,6 +383,7 @@ class RecipeRuleTagger:
             if retry and all(item.get("id") in have[field] for field, items in additions[slug].items() for item in items):
                 # The first PATCH timed out but Mealie applied it; its new
                 # updatedAt is CookDex's own, not someone else's edit.
+                kept_recipes.own_edit_applied(recipe)
                 return "saved", slug, recipe
             if stamp(recipe) != stamp(by_slug[slug]):
                 return "changed", slug, None
@@ -392,7 +394,7 @@ class RecipeRuleTagger:
                 if items
             }
             try:
-                updated = client.patch_recipe(slug, body)
+                updated = kept_recipes.patch_recipe(client, slug, body, read=recipe)
             except _requests.HTTPError as exc:
                 return "error", slug, str(getattr(exc.response, "status_code", None) or exc)
             except _requests.RequestException as exc:

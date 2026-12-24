@@ -34,8 +34,8 @@ def _ed25519(path: Path):
 
 
 class _Server(paramiko.ServerInterface):
-    def __init__(self, allowed) -> None:
-        self.allowed = allowed
+    def __init__(self, allowed, forwarding) -> None:
+        self.allowed, self.forwarding = allowed, forwarding
         self.targets: dict[int, tuple[str, int]] = {}
 
     def get_allowed_auths(self, username):
@@ -46,7 +46,7 @@ class _Server(paramiko.ServerInterface):
 
     def check_channel_direct_tcpip_request(self, chanid, origin, destination):
         self.targets[chanid] = destination
-        return paramiko.OPEN_SUCCEEDED
+        return self.forwarding
 
 
 class SshHost:
@@ -54,9 +54,13 @@ class SshHost:
 
     def __init__(self, host_key, allowed) -> None:
         self.host_key, self.allowed = host_key, allowed
+        self.forwarding = paramiko.OPEN_SUCCEEDED
+        self.dropping = False  # as OpenSSH does for a while after failed logins
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         self.transports: list = []
+        self.servers: list = []
+        self.connections = 0
         self.serving = Thread(target=self._serve, daemon=True)
         self.serving.start()
 
@@ -66,13 +70,18 @@ class SshHost:
                 conn, _ = self.listener.accept()
             except OSError:
                 return
+            self.connections += 1
             Thread(target=self._session, args=(conn,), daemon=True).start()
 
     def _session(self, conn) -> None:
+        if self.dropping:
+            conn.close()
+            return
         transport = paramiko.Transport(conn)
         self.transports.append(transport)
         transport.add_server_key(self.host_key)
-        server = _Server(self.allowed)
+        server = _Server(self.allowed, self.forwarding)
+        self.servers.append(server)
         try:
             transport.start_server(server=server)
             while (channel := transport.accept(20)) is not None:
@@ -158,6 +167,7 @@ def test_the_tunnel_carries_traffic_and_trusts_the_host_once(tunnel_setup, capsy
     open_tunnel, _host = tunnel_setup
     for first in (True, False):
         wrapper, endpoint = open_tunnel()
+        assert wrapper._tunnel.ssh_proxy is None  # the socket lent to sshtunnel isn't used twice
         try:
             with closing(socket.create_connection(endpoint, timeout=5)) as conn:
                 conn.sendall(b"mealie")
@@ -167,24 +177,40 @@ def test_the_tunnel_carries_traffic_and_trusts_the_host_once(tunnel_setup, capsy
         assert ("Trusted 127.0.0.1's SSH host key" in capsys.readouterr().out) is first
 
 
+def test_a_proxy_command_from_the_ssh_config_makes_its_own_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sshtunnel
+
+    monkeypatch.setattr(sshtunnel.SSHTunnelForwarder, "_get_transport", lambda self: self.ssh_proxy)
+    monkeypatch.setattr(db_client, "_connect_ssh_host", lambda *_a: pytest.fail("connected past the proxy"))
+    tunnel_class = db_client._tunnel_class()
+    tunnel = tunnel_class.__new__(tunnel_class)
+    tunnel.ssh_proxy = proxy = object()
+    tunnel.is_alive = False  # never started; sshtunnel looks when the object is freed
+    assert tunnel._get_transport() is proxy and tunnel.ssh_proxy is proxy
+
+
 def test_a_different_host_key_is_refused_by_name(tunnel_setup, tmp_path: Path) -> None:
     open_tunnel, host = tunnel_setup
     open_tunnel()[0]._tunnel.stop()
     host.host_key = _ed25519(tmp_path / "rebuilt")
+    before = host.connections
     with pytest.raises(db_client.HostKeyChangedError) as failure:
         open_tunnel()
     assert "key changed" in describe_connection_error(failure.value, ssh=SSH, database="mealie")
+    assert host.connections == before + 1  # newer SSH servers penalise extra ones
 
 
 @pytest.mark.parametrize("known", [True, False])
 def test_a_refused_login_says_so(tunnel_setup, tmp_path: Path, known: bool) -> None:
     """#241: it said "refused the login, its key changed, or it didn't answer"."""
-    open_tunnel, _host = tunnel_setup
+    open_tunnel, host = tunnel_setup
     _ed25519(tmp_path / "stranger")
     if known:
         open_tunnel()[0]._tunnel.stop()
-    with pytest.raises(Exception) as failure:
+    before = host.connections
+    with pytest.raises(db_client.SSHLoginRefusedError) as failure:
         open_tunnel("stranger")
+    assert host.connections == before + (1 if known else 2)  # first contact also reads the host's key
     message = describe_connection_error(failure.value, ssh=SSH, database="mealie")
     assert message.startswith(f"The SSH host refused the login ({SSH}).")
 
@@ -210,3 +236,67 @@ def test_an_rsa_host_is_explained_too(tunnel_setup, tmp_path: Path, rebuilt: boo
         host.host_key = paramiko.RSAKey.generate(2048)
     with pytest.raises(db_client.HostKeyChangedError if rebuilt else db_client.SSHLoginRefusedError):
         open_tunnel("login" if rebuilt else "stranger")
+
+
+def test_a_host_offering_only_a_new_key_type_is_a_changed_key(tunnel_setup) -> None:
+    open_tunnel, host = tunnel_setup
+    open_tunnel()[0]._tunnel.stop()
+    host.host_key = paramiko.RSAKey.generate(2048)
+    with pytest.raises(db_client.HostKeyChangedError):
+        open_tunnel()
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_host_dropping_connections_says_to_wait(tunnel_setup, known: bool) -> None:
+    open_tunnel, host = tunnel_setup
+    if known:
+        open_tunnel()[0]._tunnel.stop()
+    host.dropping = True
+    with pytest.raises(Exception) as failure:
+        open_tunnel()
+    message = describe_connection_error(failure.value, ssh=SSH, database="mealie")
+    assert message.startswith(f"The SSH host ended the connection before the login ({SSH}).")
+    assert "wait a minute" in message
+
+
+def test_a_host_that_never_answers_is_given_up_on(tunnel_setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host that's switched off: sshtunnel's own connect waited over a minute."""
+    open_tunnel, _host = tunnel_setup
+    open_tunnel()[0]._tunnel.stop()
+    waits = []
+
+    def silent(_address, timeout=None):
+        waits.append(timeout)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(db_client.socket, "create_connection", silent)
+    with pytest.raises(db_client.SSHHostUnreachableError):
+        open_tunnel()
+    assert waits == [db_client.SSH_CONNECT_TIMEOUT]  # tried once, with a limit
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED, "won't forward to mealie"),
+        (paramiko.OPEN_FAILED_CONNECT_FAILED, "nothing answered at mealie"),
+        (paramiko.OPEN_FAILED_RESOURCE_SHORTAGE, "Couldn't connect to mealie"),
+    ],
+)
+def test_a_login_that_works_but_a_forward_that_doesnt_is_explained(
+    tunnel_setup, monkeypatch: pytest.MonkeyPatch, answer: int, expected: str
+) -> None:
+    """Alpine turns forwarding off for everyone; the database driver only says the connection closed."""
+    pytest.importorskip("psycopg2")
+    open_tunnel, host = tunnel_setup
+    wrapper = open_tunnel()[0]
+    wrapper._tunnel.stop()
+    host.forwarding = answer
+    tunnels, explain = [], db_client.explain_forwarding_failure
+    monkeypatch.setattr(db_client, "explain_forwarding_failure", lambda tunnel, *rest: (tunnels.append(tunnel), explain(tunnel, *rest)))
+    with pytest.raises(Exception) as failure:
+        DBWrapper(wrapper.config)
+    assert not tunnels[0].is_active and not tunnels[0].is_alive  # nothing left open
+    # The setup script's key reaches only the database, so that's all it may ask for.
+    assert {target for server in host.servers for target in server.targets.values()} == {("127.0.0.1", wrapper.config.port)}
+    assert expected in describe_connection_error(failure.value, ssh=SSH, database="mealie")

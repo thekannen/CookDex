@@ -56,12 +56,30 @@ def new_session_token() -> str:
     return secrets.token_urlsafe(48)
 
 
+def fernet_key_bytes(key: str) -> bytes | None:
+    """The 32 bytes a Fernet key stands for, or None when it isn't one.
+
+    Decided here, not by Fernet: what it accepts changes between versions
+    (cryptography 51 refuses the "+" and "/" that `openssl rand -base64 32`
+    gives, and accepts a missing "="). A key read differently after an
+    upgrade can't decrypt the secrets already saved with it.
+    """
+    try:
+        raw = base64.b64decode(key.encode("utf-8").translate(bytes.maketrans(b"-_", b"+/")))
+    except ValueError:
+        return None
+    return raw if len(raw) == 32 else None
+
+
 @dataclass(frozen=True)
 class SecretCipher:
     key: str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_fernet", Fernet(self.key.encode("utf-8")))
+        raw = fernet_key_bytes(self.key)
+        if raw is None:
+            raise ValueError("Not a Fernet key.")
+        object.__setattr__(self, "_fernet", Fernet(base64.urlsafe_b64encode(raw)))
 
     def encrypt(self, value: str) -> str:
         return self._fernet.encrypt(value.encode("utf-8")).decode("utf-8")

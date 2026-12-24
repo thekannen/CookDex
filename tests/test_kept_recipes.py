@@ -107,6 +107,13 @@ def test_library_hides_kept_recipes_until_they_change(tmp_path, monkeypatch):
         listed = client.get("/cookdex/api/v1/library/kept").json()["items"]
         assert listed[0]["slug"] == "forked-uat-batch-1" and listed[0]["by"] == "admin"
 
+        # CookDex tagged it after that scan: the older scan doesn't flag it again.
+        from cookdex.webui_server import kept as kept_store
+
+        kept_store.tidy(state, [{"slug": item["slug"], "was": "t1", "updated_at": "t2"}])
+        assert "not-recipes" not in ids()
+        kept_store.keep(state, [{"slug": item["slug"], "name": item["name"], "kind": "junk", "updated_at": "t1"}], "admin")
+
         # Changed in Mealie since: flagged again.
         state.set_run_results("p1", [{"source": "x", "kind": "recipe_delete", "items": [{**item, "updated_at": "t2"}]}])
         assert "not-recipes" in ids()
@@ -255,3 +262,122 @@ def test_two_clicks_at_once_both_count(tmp_path, monkeypatch, action):
     for thread in threads:
         thread.join()
     assert set(read(state)) == expected
+
+
+class _StampingMealie(FakeMealie):
+    """Moves updatedAt on every save, as Mealie does."""
+
+    saves = 0
+
+    def patch_recipe(self, slug, payload):
+        self.saves += 1
+        recipe = self.recipes[slug]
+        recipe.update(payload, updatedAt=f"saved-{self.saves}")
+        return dict(recipe)
+
+
+@pytest.fixture
+def kept_run(tmp_path, monkeypatch):
+    """Start a run with a kept list; returns the state, and what applying the run's report leaves."""
+    from cookdex.reporting import RESULT_PATH_ENV, read_results
+    from cookdex.webui_server import kept
+
+    state = _state(tmp_path)
+    listed, results = tmp_path / "run.kept.json", tmp_path / "run.jsonl"
+
+    def start(entries):
+        kept.keep(state, [{"slug": slug, "updated_at": at} for slug, at in entries.items()], "admin")
+        listed.write_text(json.dumps(kept.job_env(state)), encoding="utf-8")
+        monkeypatch.setenv(kept_recipes.PATH_ENV_KEY, str(listed))
+        monkeypatch.setenv(RESULT_PATH_ENV, str(results))
+        monkeypatch.setattr(kept_recipes, "_live", None)  # a run is its own process
+
+    def finish():
+        kept.tidy(state, [item for entry in read_results(results) for item in entry["items"]])
+        return kept.job_env(state)
+
+    return state, start, finish
+
+
+def test_a_jobs_own_edits_dont_put_a_kept_recipe_up_for_review(kept_run):
+    _state_, start, finish = kept_run
+    client = _StampingMealie([{"slug": slug, "updatedAt": at} for slug, at in
+                              {"soup": "t1", "stew": "t2", "cake": "t2", "toast": "t1"}.items()])
+    start({"soup": "t1", "stew": "t1", "cake": ""})  # someone edited the stew since it was kept
+    for slug in ("soup", "stew", "cake", "toast", "soup"):
+        assert kept_recipes.patch_recipe(client, slug, {"tags": []})["slug"] == slug
+    now = {"soup": "saved-5", "stew": "t1", "cake": "saved-3"}
+    assert kept_recipes.load() == now  # what the run's next stage reads
+    assert kept_recipes.is_kept(client.recipes["soup"], now) and not kept_recipes.is_kept(client.recipes["stew"], now)
+    assert finish() == now
+
+
+def test_a_choice_made_while_the_job_ran_wins(kept_run):
+    from cookdex.webui_server import kept
+
+    state, start, finish = kept_run
+    client = _StampingMealie([{"slug": slug, "updatedAt": "t1"} for slug in ("soup", "stew")])
+    start({"soup": "t1", "stew": "t1"})
+    for slug in ("soup", "stew"):
+        kept_recipes.patch_recipe(client, slug, {"tags": []})
+    kept.keep(state, [{"slug": "soup", "updated_at": "t5"}], "admin")
+    kept.forget(state, ["stew"])
+    assert finish() == {"soup": "t5"}
+
+
+def test_a_failed_save_or_an_unreadable_answer_leaves_the_list_alone(kept_run):
+    import requests
+
+    _state_, start, finish = kept_run
+    client = _StampingMealie([{"slug": "soup", "updatedAt": "t1"}])
+    start({"soup": "t1"})
+
+    def fail():
+        raise requests.ConnectionError("gone")
+
+    with pytest.raises(requests.ConnectionError):
+        kept_recipes.own_edit(client, "soup", fail)
+    assert kept_recipes.own_edit(client, "soup", lambda: "answer", json.loads) == "answer"
+    assert finish() == {"soup": "t1"}
+
+
+def _yields(client):
+    from cookdex.yield_normalizer import YieldAction, YieldNormalizer
+
+    action = YieldAction("soup", "Soup", "set_text", "4 servings", 4.0, {"recipeYield": "4 servings"})
+    YieldNormalizer(client, dry_run=False, apply=True)._apply_concurrent([action])
+
+
+def _tags(client):
+    from cookdex.rule_tagger import RecipeRuleTagger
+
+    additions = {"soup": {"tags": [{"id": "1", "name": "Dinner", "slug": "dinner"}]}}
+    RecipeRuleTagger.__new__(RecipeRuleTagger)._api_save(client, {"soup": client.get_recipe("soup")}, additions)
+
+
+def _ai_categories(client):
+    from cookdex.categorizer_core import MealieCategorizer
+    from tests.fakes import FakeResponse
+
+    client.request = lambda _method, _path, json, timeout: FakeResponse(200, client.patch_recipe("soup", json))
+    categorizer = MealieCategorizer.__new__(MealieCategorizer)
+    categorizer.client = client
+    assert categorizer._patch_recipe("soup", {"tags": []}).status_code == 200
+
+
+def _review_tag(client):
+    from cookdex.ingredient_parser import ReviewTagManager
+
+    manager = ReviewTagManager(client, "Needs Review", dry_run=False)
+    manager._tag, manager._resolved = {"id": "1", "name": "Needs Review", "slug": "needs-review"}, True
+    assert manager.ensure_tagged("soup", [])
+
+
+@pytest.mark.parametrize("job", [_yields, _tags, _ai_categories, _review_tag])
+def test_each_job_that_adds_details_leaves_a_kept_recipe_kept(kept_run, monkeypatch, job):
+    _state_, start, finish = kept_run
+    monkeypatch.setattr("cookdex.rule_tagger.remember_recipe_texts", lambda _fulls: None)
+    client = _StampingMealie([{"slug": "soup", "updatedAt": "t1"}])
+    start({"soup": "t1"})
+    job(client)
+    assert client.saves == 1 and finish() == {"soup": "saved-1"}
